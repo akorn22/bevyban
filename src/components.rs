@@ -15,3 +15,8 @@ pub struct HudText;
 
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq, Hash, Deref, DerefMut, Default)]
 pub struct GridPos(pub IVec2);
+
+#[derive(Component)]
+pub struct LevelRoot;
+
+

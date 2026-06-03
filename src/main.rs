@@ -4,9 +4,9 @@ pub mod resources;
 pub mod spawner;
 
 use crate::components::{BoxTile, GridPos, HudText, Player};
-use crate::levels::{LevelPack, SokobanLoader};
+use crate::levels::{LevelPack, SokobanLevelLoader};
 use crate::resources::{DynamicLevel, MoveType, StaticLevel};
-use crate::spawner::{load_levels, spawn_camera, spawn_hud, spawn_when_loaded, TILE_SIZE};
+use crate::spawner::{load_levels, spawn_camera, spawn_hud, spawn_level, TargetLevel, TILE_SIZE};
 use bevy::camera_controller::pan_camera::PanCameraPlugin;
 use bevy::prelude::*;
 
@@ -14,7 +14,7 @@ fn main() {
     App::new()
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
-                title: "Sokoban".into(),
+                title: "BevyBan".into(),
                 resolution: (800, 600).into(),
                 ..default()
             }),
@@ -22,12 +22,13 @@ fn main() {
         }))
         .add_plugins(PanCameraPlugin)
         .init_asset::<LevelPack>()
-        .init_asset_loader::<SokobanLoader>()
+        .init_asset_loader::<SokobanLevelLoader>()
         .insert_resource(StaticLevel::default())
+        .insert_resource(TargetLevel {level: 1, spawned: false})
         .add_systems(Startup, (spawn_hud, spawn_camera, load_levels))
         .add_systems(
             Update,
-            (player_input, sync_transforms, update_hud, spawn_when_loaded),
+            (player_input, sync_transforms, update_hud, spawn_level),
         )
         .run();
 }
@@ -36,11 +37,24 @@ fn player_input(
     keyboard: Res<ButtonInput<KeyCode>>,
     static_lvl: Res<StaticLevel>,
     mut dynamic_lvl: If<ResMut<DynamicLevel>>,
+    mut target_level: ResMut<TargetLevel>,
 ) {
     if keyboard.just_pressed(KeyCode::KeyU) {
         if dynamic_lvl.len() > 1 {
             dynamic_lvl.pop();
         }
+        return;
+    }
+
+    if keyboard.just_pressed(KeyCode::KeyN) {
+        target_level.level += 1;
+        target_level.spawned = false;
+        return;
+    }
+
+    if keyboard.just_pressed(KeyCode::KeyM) {
+        target_level.level = target_level.level.saturating_sub(1);
+        target_level.spawned = false;
         return;
     }
 

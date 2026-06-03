@@ -132,7 +132,7 @@ use bevy::asset::{io::Reader, AssetLoader, LoadContext};
 use bevy::prelude::*;
 
 #[derive(Default, Reflect, Debug)]
-pub struct SokobanLoader;
+pub struct SokobanLevelLoader;
 
 use bevy::tasks::ConditionalSendFuture;
 
@@ -157,7 +157,7 @@ impl fmt::Display for LevelLoadError {
 
 impl std::error::Error for LevelLoadError {}
 
-impl AssetLoader for SokobanLoader {
+impl AssetLoader for SokobanLevelLoader {
     type Asset = LevelPack;
     type Settings = ();
     type Error = LevelLoadError;

@@ -1,9 +1,11 @@
 use std::collections::HashMap;
-use crate::components::{BoxTile, Goal, GridPos, HudText, Player};
+use crate::components::{BoxTile, Goal, GridPos, HudText, LevelRoot, Player};
 use crate::levels::{EntityKind, LevelIR, LevelPack, Tile};
 use crate::resources::{DynamicLevel, MoveState, MoveType, StaticLevel};
 use bevy::camera_controller::pan_camera::PanCamera;
+use bevy::ecs::relationship::RelatedSpawnerCommands;
 use bevy::prelude::*;
+use bevy::prelude::Visibility::Visible;
 
 pub const TILE_SIZE: f32 = 48.0;
 
@@ -23,9 +25,15 @@ pub const BOX_COLOR: Color = Color::srgb(0.8, 0.5, 0.2);
 
 pub const GOAL_COLOR: Color = Color::srgb(0.9, 0.2, 0.2);
 
-#[derive(Resource)]
+#[derive(Resource, Debug)]
 pub struct CurrentLevelPack {
     pub handle: Handle<LevelPack>,
+}
+
+#[derive(Resource, Debug)]
+pub struct TargetLevel {
+    pub level: usize,
+    pub spawned: bool
 }
 
 pub fn load_levels(mut commands: Commands, asset_server: Res<AssetServer>) {
@@ -34,13 +42,14 @@ pub fn load_levels(mut commands: Commands, asset_server: Res<AssetServer>) {
     commands.insert_resource(CurrentLevelPack { handle });
 }
 
-pub fn spawn_when_loaded(
+pub fn spawn_level(
     mut commands: Commands,
+    mut target_level: ResMut<TargetLevel>,
     packs: Res<Assets<LevelPack>>,
     pack: Res<CurrentLevelPack>,
-    mut spawned: Local<bool>,
+    level_entities: Query<Entity, With<LevelRoot>>,
 ) {
-    if *spawned {
+    if target_level.spawned {
         return;
     }
 
@@ -48,13 +57,20 @@ pub fn spawn_when_loaded(
         return;
     };
 
-    spawn_from_ir(&mut commands, &pack.levels[0]);    
+    if let Some(level) = &pack.levels.get(target_level.level) {
+        for entity in &level_entities {
+            commands.entity(entity).despawn_children().despawn();
+        }
+        spawn_from_ir(&mut commands, level);
+    } else {
+        target_level.level = target_level.level.saturating_sub(1);
+    }
     
-    *spawned = true;
+    target_level.spawned = true;
 }
 
 pub fn spawn_from_ir(commands: &mut Commands, ir: &LevelIR) {
-    let mut static_lvl =  StaticLevel::default();
+    let mut static_lvl = StaticLevel::default();
     let mut dynamic_lvl = DynamicLevel::default();
     let mut boxes = HashMap::new();
     let mut player = GridPos::default();
@@ -62,50 +78,56 @@ pub fn spawn_from_ir(commands: &mut Commands, ir: &LevelIR) {
     static_lvl.width = ir.width;
     static_lvl.height = ir.height;
 
+    let level_root = commands
+        .spawn((LevelRoot, Transform::default(), Visible))
+        .id();
+
     let idx = |x: usize, y: usize| y * ir.width + x;
 
-    // Tiles
-    for y in 0..ir.height {
-        for x in 0..ir.width {
-            let pos = GridPos(IVec2::new(x as i32, y as i32));
+    commands.entity(level_root).with_children(|parent| {
+        // Tiles
+        for y in 0..ir.height {
+            for x in 0..ir.width {
+                let pos = GridPos(IVec2::new(x as i32, y as i32));
 
-            spawn_floor(commands, pos, ir.width, ir.height);
+                spawn_floor(parent, pos, ir.width, ir.height);
 
-            match ir.tiles[idx(x, y)] {
-                Tile::Wall => {
-                    static_lvl.walls.insert(pos);
-                    spawn_wall(commands, pos, ir.width, ir.height);
+                match ir.tiles[idx(x, y)] {
+                    Tile::Wall => {
+                        static_lvl.walls.insert(pos);
+                        spawn_wall(parent, pos, ir.width, ir.height);
+                    }
+
+                    Tile::Goal => {
+                        static_lvl.goals.insert(pos);
+                        spawn_goal(parent, pos, ir.width, ir.height);
+                    }
+
+                    Tile::Floor => {}
                 }
-
-                Tile::Goal => {
-                    static_lvl.goals.insert(pos);
-                    spawn_goal(commands, pos, ir.width, ir.height);
-                }
-
-                Tile::Floor => {}
             }
         }
-    }
 
-    // Entities
-    for (pos, kind) in &ir.entities {
-        let grid = GridPos(*pos);
+        // Entities
+        for (pos, kind) in &ir.entities {
+            let grid = GridPos(*pos);
 
-        match kind {
-            EntityKind::Player => {
-                spawn_player(commands, grid, ir.width, ir.height);
-                player = grid;
-            }
+            match kind {
+                EntityKind::Player => {
+                    spawn_player(parent, grid, ir.width, ir.height);
+                    player = grid;
+                }
 
-            EntityKind::Box => {
-                let e = spawn_box(commands, grid, ir.width, ir.height);
-                boxes.insert(grid, e);
+                EntityKind::Box => {
+                    let e = spawn_box(parent, grid, ir.width, ir.height);
+                    boxes.insert(grid, e);
+                }
             }
         }
-    }
-    
-    dynamic_lvl.push((MoveType::Init, MoveState {player, boxes}));
-    
+    });
+
+    dynamic_lvl.push((MoveType::Init, MoveState { player, boxes }));
+
     commands.insert_resource(static_lvl);
     commands.insert_resource(dynamic_lvl);
 }
@@ -127,21 +149,21 @@ pub fn spawn_hud(mut commands: Commands) {
     ));
 }
 
-fn spawn_floor(commands: &mut Commands, pos: GridPos, width: usize, height: usize) {
+fn spawn_floor(commands: &mut RelatedSpawnerCommands<ChildOf>, pos: GridPos, width: usize, height: usize) {
     commands.spawn((
         Sprite::from_color(FLOOR_COLOR, Vec2::splat(TILE_SIZE - 2.0)),
         Transform::from_translation(pos.to_world(width, height, Z_FLOOR)),
     ));
 }
 
-fn spawn_wall(commands: &mut Commands, pos: GridPos, width: usize, height: usize) {
+fn spawn_wall(commands: &mut RelatedSpawnerCommands<ChildOf>, pos: GridPos, width: usize, height: usize) {
     commands.spawn((
         Sprite::from_color(WALL_COLOR, Vec2::splat(TILE_SIZE - 2.0)),
         Transform::from_translation(pos.to_world(width, height, Z_WALL)),
     ));
 }
 
-fn spawn_player(commands: &mut Commands, pos: GridPos, width: usize, height: usize) {
+fn spawn_player(commands: &mut RelatedSpawnerCommands<ChildOf>, pos: GridPos, width: usize, height: usize) {
     commands.spawn((
         Player,
         Sprite::from_color(PLAYER_COLOR, Vec2::splat(TILE_SIZE - 12.0)),
@@ -149,7 +171,7 @@ fn spawn_player(commands: &mut Commands, pos: GridPos, width: usize, height: usi
     ));
 }
 
-fn spawn_goal(commands: &mut Commands, pos: GridPos, width: usize, height: usize) {
+fn spawn_goal(commands: &mut RelatedSpawnerCommands<ChildOf>, pos: GridPos, width: usize, height: usize) {
     commands.spawn((
         Goal,
         Sprite::from_color(GOAL_COLOR, Vec2::splat(TILE_SIZE - 6.0)),
@@ -157,11 +179,10 @@ fn spawn_goal(commands: &mut Commands, pos: GridPos, width: usize, height: usize
     ));
 }
 
-fn spawn_box(commands: &mut Commands, pos: GridPos, width: usize, height: usize) -> Entity {
+fn spawn_box(commands: &mut RelatedSpawnerCommands<ChildOf>, pos: GridPos, width: usize, height: usize) -> Entity {
     commands
         .spawn((
             BoxTile,
-            pos,
             Sprite::from_color(BOX_COLOR, Vec2::splat(TILE_SIZE - 12.0)),
             Transform::from_translation(pos.to_world(width, height, Z_BOX)),
         ))
