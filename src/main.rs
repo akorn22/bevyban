@@ -1,0 +1,153 @@
+pub mod components;
+pub mod levels;
+pub mod resources;
+pub mod spawner;
+
+use crate::components::{BoxTile, GridPos, HudText, Player};
+use crate::levels::{LevelPack, SokobanLoader};
+use crate::resources::{DynamicLevel, MoveType, StaticLevel};
+use crate::spawner::{load_levels, spawn_camera, spawn_hud, spawn_when_loaded, TILE_SIZE};
+use bevy::camera_controller::pan_camera::PanCameraPlugin;
+use bevy::prelude::*;
+
+fn main() {
+    App::new()
+        .add_plugins(DefaultPlugins.set(WindowPlugin {
+            primary_window: Some(Window {
+                title: "Sokoban".into(),
+                resolution: (800, 600).into(),
+                ..default()
+            }),
+            ..default()
+        }))
+        .add_plugins(PanCameraPlugin)
+        .init_asset::<LevelPack>()
+        .init_asset_loader::<SokobanLoader>()
+        .insert_resource(StaticLevel::default())
+        .add_systems(Startup, (spawn_hud, spawn_camera, load_levels))
+        .add_systems(
+            Update,
+            (player_input, sync_transforms, update_hud, spawn_when_loaded),
+        )
+        .run();
+}
+
+fn player_input(
+    keyboard: Res<ButtonInput<KeyCode>>,
+    static_lvl: Res<StaticLevel>,
+    mut dynamic_lvl: If<ResMut<DynamicLevel>>,
+) {
+    if keyboard.just_pressed(KeyCode::KeyU) {
+        if dynamic_lvl.len() > 1 {
+            dynamic_lvl.pop();
+        }
+        return;
+    }
+
+    let Some(direction) = match_input(&keyboard) else {
+        return;
+    };
+
+    let current_state = dynamic_lvl.last().unwrap();
+    let mut lvl_snapshot = current_state.1.clone();
+    let target = GridPos(*lvl_snapshot.player + direction);
+
+    if static_lvl.walls.contains(&target) {
+        return;
+    }
+
+    let mut move_type = MoveType::Move;
+
+    if let Some(box_entity) = lvl_snapshot.boxes.remove(&target) {
+        let next = GridPos(*target + direction);
+
+        if static_lvl.walls.contains(&next) || lvl_snapshot.boxes.contains_key(&next) {
+            lvl_snapshot.boxes.insert(target, box_entity);
+            return;
+        }
+
+        lvl_snapshot.boxes.insert(next, box_entity);
+
+        move_type = MoveType::Push;
+    }
+
+    lvl_snapshot.player = target;
+    dynamic_lvl.push((move_type, lvl_snapshot));
+}
+
+fn sync_transforms(
+    static_lvl: Res<StaticLevel>,
+    dynamic_lvl: If<Res<DynamicLevel>>,
+    mut player_query: Query<&mut Transform, (With<Player>, Without<BoxTile>)>,
+    mut box_query: Query<(Entity, &mut Transform), (With<BoxTile>, Without<Player>)>,
+) {
+    let Ok(mut player_transform) = player_query.single_mut() else {
+        return;
+    };
+    let level = &dynamic_lvl.last().unwrap().1;
+
+    player_transform.translation =
+        grid_to_world(level.player, static_lvl.width, static_lvl.height, 2.0);
+
+    for (entity, mut transform) in &mut box_query {
+        if let Some((grid_pos, _)) = level.boxes.iter().find(|(_, e)| **e == entity) {
+            transform.translation =
+                grid_to_world(*grid_pos, static_lvl.width, static_lvl.height, 1.0);
+        }
+    }
+}
+
+fn update_hud(
+    static_lvl: Res<StaticLevel>,
+    dynamic_lvl: If<Res<DynamicLevel>>,
+    mut query: Query<&mut Text, With<HudText>>,
+) {
+    let mut text = query.single_mut().unwrap();
+
+    let (moves, pushes) = dynamic_lvl
+        .iter()
+        .fold((0, 0), |(moves, pushes), i| match i.0 {
+            MoveType::Init => (moves, pushes),
+            MoveType::Move => (moves + 1, pushes),
+            MoveType::Push => (moves, pushes + 1),
+        });
+    let won = dynamic_lvl
+        .last()
+        .unwrap()
+        .1
+        .boxes
+        .keys()
+        .all(|pos| static_lvl.goals.contains(pos));
+
+    text.0 = if won {
+        format!("Victory! Moves: {} | Pushes: {}", moves, pushes)
+    } else {
+        format!("Moves: {} | Pushes: {}", moves, pushes)
+    };
+}
+
+fn match_input(keyboard: &ButtonInput<KeyCode>) -> Option<IVec2> {
+    if keyboard.just_pressed(KeyCode::ArrowUp) || keyboard.just_pressed(KeyCode::KeyK) {
+        Some((0, -1).into())
+    } else if keyboard.just_pressed(KeyCode::ArrowDown) || keyboard.just_pressed(KeyCode::KeyJ) {
+        Some((0, 1).into())
+    } else if keyboard.just_pressed(KeyCode::ArrowLeft) || keyboard.just_pressed(KeyCode::KeyH) {
+        Some((-1, 0).into())
+    } else if keyboard.just_pressed(KeyCode::ArrowRight) || keyboard.just_pressed(KeyCode::KeyL) {
+        Some((1, 0).into())
+    } else {
+        None
+    }
+}
+
+fn grid_to_world(pos: GridPos, width: usize, height: usize, z: f32) -> Vec3 {
+    let offset_x = -(width as f32 * TILE_SIZE) / 2.0 + TILE_SIZE / 2.0;
+
+    let offset_y = (height as f32 * TILE_SIZE) / 2.0 - TILE_SIZE / 2.0;
+
+    Vec3::new(
+        offset_x + pos.x as f32 * TILE_SIZE,
+        offset_y - pos.y as f32 * TILE_SIZE,
+        z,
+    )
+}

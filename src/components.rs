@@ -1,0 +1,17 @@
+use bevy::math::IVec2;
+use bevy::prelude::{Component, Deref, DerefMut};
+
+#[derive(Component)]
+pub struct Player;
+
+#[derive(Component)]
+pub struct Goal;
+
+#[derive(Component)]
+pub struct BoxTile;
+
+#[derive(Component)]
+pub struct HudText;
+
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq, Hash, Deref, DerefMut, Default)]
+pub struct GridPos(pub IVec2);
