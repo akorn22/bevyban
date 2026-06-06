@@ -24,7 +24,7 @@ fn main() {
         .init_asset::<LevelPack>()
         .init_asset_loader::<SokobanLevelLoader>()
         .insert_resource(StaticLevel::default())
-        .insert_resource(TargetLevel {level: 1, spawned: false})
+        .insert_resource(TargetLevel {level: 0, spawned: false})
         .add_systems(Startup, (spawn_hud, spawn_camera, load_levels))
         .add_systems(
             Update,
@@ -39,22 +39,30 @@ fn player_input(
     mut dynamic_lvl: If<ResMut<DynamicLevel>>,
     mut target_level: ResMut<TargetLevel>,
 ) {
-    if keyboard.just_pressed(KeyCode::KeyU) {
-        if dynamic_lvl.len() > 1 {
-            dynamic_lvl.pop();
-        }
-        return;
-    }
-
     if keyboard.just_pressed(KeyCode::KeyN) {
+        info!("Loading next level");
         target_level.level += 1;
         target_level.spawned = false;
         return;
     }
 
     if keyboard.just_pressed(KeyCode::KeyM) {
+        info!("Loading previous level");
         target_level.level = target_level.level.saturating_sub(1);
         target_level.spawned = false;
+        return;
+    }
+
+    if keyboard.just_pressed(KeyCode::KeyR) {
+        info!("Reloading level");
+        target_level.spawned = false;
+        return;
+    }
+
+    if keyboard.just_pressed(KeyCode::KeyU) {
+        if dynamic_lvl.len() > 1 {
+            dynamic_lvl.pop();
+        }
         return;
     }
 

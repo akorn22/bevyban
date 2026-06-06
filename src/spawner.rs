@@ -37,7 +37,7 @@ pub struct TargetLevel {
 }
 
 pub fn load_levels(mut commands: Commands, asset_server: Res<AssetServer>) {
-    let handle: Handle<LevelPack> = asset_server.load("levels/XSokoban_90.xsb");
+    let handle: Handle<LevelPack> = asset_server.load("levels/easy.xsb");
 
     commands.insert_resource(CurrentLevelPack { handle });
 }
@@ -52,17 +52,23 @@ pub fn spawn_level(
     if target_level.spawned {
         return;
     }
+    
+    info!("Loading level");
 
     let Some(pack) = packs.get(&pack.handle) else {
+        warn!("No pack found for handle {:?}", pack.handle);
         return;
     };
 
     if let Some(level) = &pack.levels.get(target_level.level) {
+        info!("Despawning old level entities");
         for entity in &level_entities {
             commands.entity(entity).despawn_children().despawn();
         }
         spawn_from_ir(&mut commands, level);
+        info!("Successfully loaded new level");
     } else {
+        info!("No next level found");
         target_level.level = target_level.level.saturating_sub(1);
     }
     
