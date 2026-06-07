@@ -1,14 +1,13 @@
-use bevy::math::IVec2;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Tile {
+#[derive(Clone, Copy, Debug)]
+pub enum T {
     Wall,
-    Floor,
-    Goal,
+    Floor(E),
+    Goal(E),
 }
 
 #[derive(Clone, Copy, Debug)]
-pub enum EntityKind {
+pub enum E {
+    None,
     Player,
     Box,
 }
@@ -17,16 +16,14 @@ pub enum EntityKind {
 pub struct LevelIR {
     pub width: usize,
     pub height: usize,
-    pub tiles: Vec<Tile>,
-    pub entities: Vec<(IVec2, EntityKind)>,
+    pub tiles: Vec<T>,
 }
 
-fn build_ir(rows: &[Vec<char>]) -> LevelIR {
+fn build_ir(rows: &[Vec<char>]) -> Result<LevelIR> {
     let height = rows.len();
     let width = rows.iter().map(|r| r.len()).max().unwrap_or(0);
 
-    let mut tiles = vec![Tile::Floor; width * height];
-    let mut entities = Vec::new();
+    let mut tiles = vec![T::Floor(E::None); width * height];
 
     let idx = |x: usize, y: usize| y * width + x;
 
@@ -34,42 +31,24 @@ fn build_ir(rows: &[Vec<char>]) -> LevelIR {
         for x in 0..width {
             let ch = *row.get(x).unwrap_or(&' ');
 
-            let pos = IVec2::new(x as i32, y as i32);
-
-            match ch {
-                '#' => tiles[idx(x, y)] = Tile::Wall,
-
-                '.' => tiles[idx(x, y)] = Tile::Goal,
-
-                '@' => {
-                    entities.push((pos, EntityKind::Player));
-                }
-
-                '$' => {
-                    entities.push((pos, EntityKind::Box));
-                }
-
-                '*' => {
-                    tiles[idx(x, y)] = Tile::Goal;
-                    entities.push((pos, EntityKind::Box));
-                }
-
-                '+' => {
-                    tiles[idx(x, y)] = Tile::Goal;
-                    entities.push((pos, EntityKind::Player));
-                }
-
-                _ => {}
+            tiles[idx(x, y)] = match ch {
+                '#' => T::Wall,
+                '.' => T::Goal(E::None),
+                '@' => T::Floor(E::Player),
+                '$' => T::Floor(E::Box),
+                '*' => T::Goal(E::Box),
+                '+' => T::Goal(E::Player),
+                ' ' => T::Floor(E::None),
+                _ => return Err(format!("Invalid character '{}'", ch).into()),
             }
         }
     }
 
-    LevelIR {
+    Ok(LevelIR {
         width,
         height,
         tiles,
-        entities,
-    }
+    })
 }
 
 pub fn parse_sok(input: &str) -> Vec<LevelIR> {
@@ -85,7 +64,7 @@ pub fn parse_sok(input: &str) -> Vec<LevelIR> {
 
         if line.is_empty() {
             if !current.is_empty() {
-                levels.push(build_ir(&current));
+                levels.push(build_ir(&current).unwrap());
                 current.clear();
             }
             continue;
@@ -95,7 +74,7 @@ pub fn parse_sok(input: &str) -> Vec<LevelIR> {
     }
 
     if !current.is_empty() {
-        let level = build_ir(&current);
+        let level = build_ir(&current).unwrap();
         validate(&level);
         levels.push(level);
     }
@@ -105,16 +84,16 @@ pub fn parse_sok(input: &str) -> Vec<LevelIR> {
 
 fn validate(ir: &LevelIR) {
     let players = ir
-        .entities
+        .tiles
         .iter()
-        .filter(|e| matches!(e.1, EntityKind::Player))
+        .filter(|e| matches!(e, T::Floor(E::Player) | T::Goal(E::Player)))
         .count();
     let boxes = ir
-        .entities
+        .tiles
         .iter()
-        .filter(|e| matches!(e.1, EntityKind::Box))
+        .filter(|e| matches!(e, T::Floor(E::Box) | T::Goal(E::Box)))
         .count();
-    let goals = ir.tiles.iter().filter(|t| matches!(t, Tile::Goal)).count();
+    let goals = ir.tiles.iter().filter(|t| matches!(t, T::Goal(_))).count();
 
     assert_eq!(players, 1, "Expected exactly one player");
     assert_eq!(boxes, goals, "Boxes must equal goals");
@@ -128,7 +107,7 @@ pub struct LevelPack {
     pub levels: Vec<LevelIR>,
 }
 
-use bevy::asset::{io::Reader, AssetLoader, LoadContext};
+use bevy::asset::{AssetLoader, LoadContext, io::Reader};
 use bevy::prelude::*;
 
 #[derive(Default, Reflect, Debug)]

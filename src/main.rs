@@ -1,12 +1,13 @@
 pub mod components;
 pub mod levels;
 pub mod resources;
+pub mod solver;
 pub mod spawner;
 
 use crate::components::{BoxTile, GridPos, HudText, Player};
 use crate::levels::{LevelPack, SokobanLevelLoader};
-use crate::resources::{DynamicLevel, MoveType, StaticLevel};
-use crate::spawner::{load_levels, spawn_camera, spawn_hud, spawn_level, TargetLevel, TILE_SIZE};
+use crate::resources::{DynamicLevel, MoveType, Pos, StaticLevel};
+use crate::spawner::{TILE_SIZE, TargetLevel, load_levels, spawn_camera, spawn_hud, spawn_level};
 use bevy::camera_controller::pan_camera::PanCameraPlugin;
 use bevy::prelude::*;
 
@@ -24,7 +25,10 @@ fn main() {
         .init_asset::<LevelPack>()
         .init_asset_loader::<SokobanLevelLoader>()
         .insert_resource(StaticLevel::default())
-        .insert_resource(TargetLevel {level: 0, spawned: false})
+        .insert_resource(TargetLevel {
+            level: 0,
+            spawned: false,
+        })
         .add_systems(Startup, (spawn_hud, spawn_camera, load_levels))
         .add_systems(
             Update,
@@ -72,7 +76,11 @@ fn player_input(
 
     let current_state = dynamic_lvl.last().unwrap();
     let mut lvl_snapshot = current_state.1.clone();
-    let target = GridPos(*lvl_snapshot.player + direction);
+
+    let target = lvl_snapshot
+        .player
+        .add_dir(direction, static_lvl.width, static_lvl.height)
+        .unwrap();
 
     if static_lvl.walls.contains(&target) {
         return;
@@ -80,14 +88,14 @@ fn player_input(
 
     let mut move_type = MoveType::Move;
 
+    let next = target
+        .add_dir(direction, static_lvl.width, static_lvl.height)
+        .unwrap();
     if let Some(box_entity) = lvl_snapshot.boxes.remove(&target) {
-        let next = GridPos(*target + direction);
-
-        if static_lvl.walls.contains(&next) || lvl_snapshot.boxes.contains_key(&next) {
+        if static_lvl.walls.contains(&next) || lvl_snapshot.boxes.get(&next).is_some() {
             lvl_snapshot.boxes.insert(target, box_entity);
             return;
         }
-
         lvl_snapshot.boxes.insert(next, box_entity);
 
         move_type = MoveType::Push;
@@ -109,12 +117,12 @@ fn sync_transforms(
     let level = &dynamic_lvl.last().unwrap().1;
 
     player_transform.translation =
-        grid_to_world(level.player, static_lvl.width, static_lvl.height, 2.0);
+        grid_to_world(level.player.0, static_lvl.width, static_lvl.height, 2.0);
 
     for (entity, mut transform) in &mut box_query {
         if let Some((grid_pos, _)) = level.boxes.iter().find(|(_, e)| **e == entity) {
             transform.translation =
-                grid_to_world(*grid_pos, static_lvl.width, static_lvl.height, 1.0);
+                grid_to_world(grid_pos.0, static_lvl.width, static_lvl.height, 1.0);
         }
     }
 }
@@ -162,9 +170,10 @@ fn match_input(keyboard: &ButtonInput<KeyCode>) -> Option<IVec2> {
     }
 }
 
-fn grid_to_world(pos: GridPos, width: usize, height: usize, z: f32) -> Vec3 {
-    let offset_x = -(width as f32 * TILE_SIZE) / 2.0 + TILE_SIZE / 2.0;
+fn grid_to_world(pos: usize, width: usize, height: usize, z: f32) -> Vec3 {
+    let pos = IVec2::new((pos % width) as i32, (pos / width) as i32);
 
+    let offset_x = -(width as f32 * TILE_SIZE) / 2.0 + TILE_SIZE / 2.0;
     let offset_y = (height as f32 * TILE_SIZE) / 2.0 - TILE_SIZE / 2.0;
 
     Vec3::new(

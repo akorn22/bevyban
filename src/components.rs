@@ -18,5 +18,3 @@ pub struct GridPos(pub IVec2);
 
 #[derive(Component)]
 pub struct LevelRoot;
-
-
