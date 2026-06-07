@@ -1,8 +1,9 @@
 use bevy::math::IVec2;
 use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::{Deref, DerefMut, Entity, Resource};
+use bevy::tasks::Task;
 
-#[derive(Resource, Default, Debug)]
+#[derive(Resource, Default, Debug, Clone)]
 pub struct StaticLevel {
     pub(crate) walls: HashSet<Pos>,
     pub(crate) goals: HashSet<Pos>,
@@ -39,4 +40,13 @@ impl Pos {
 
         Ok(Pos(target as usize))
     }
+}
+
+#[derive(Resource, Debug)]
+pub struct SolutionTask(pub Task<Option<Vec<IVec2>>>);
+
+#[derive(Resource, Debug)]
+pub struct Solution {
+    pub s: Vec<IVec2>,
+    pub i: usize,
 }
