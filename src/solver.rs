@@ -5,6 +5,7 @@ use rand::prelude::StdRng;
 use rand::{RngExt, SeedableRng};
 use std::collections::VecDeque;
 use std::hash::{Hash, Hasher};
+use std::rc::Rc;
 use std::sync::OnceLock;
 
 static ZOBRIST: OnceLock<Zobrist> = OnceLock::new();
@@ -19,7 +20,7 @@ const DIRS: [IVec2; 4] = [
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Move {
     pub player: Pos,
-    pub boxes: HashSet<Pos>,
+    pub boxes: Rc<HashSet<Pos>>,
 }
 
 impl Hash for Move {
@@ -28,7 +29,7 @@ impl Hash for Move {
 
         let mut h = z.player[self.player.0];
 
-        for &pos in &self.boxes {
+        for &pos in &*self.boxes {
             h ^= z.boxes[pos.0];
         }
 
@@ -58,7 +59,7 @@ impl From<&MoveState> for Move {
     fn from(state: &MoveState) -> Self {
         Move {
             player: state.player,
-            boxes: state.boxes.keys().copied().collect(),
+            boxes: Rc::new(state.boxes.keys().copied().collect()),
         }
     }
 }
@@ -100,7 +101,7 @@ pub fn brute_force(map: StaticLevel, init: MoveState) -> Option<Vec<IVec2>> {
 }
 
 fn is_solved(map: &StaticLevel, state: &Move) -> bool {
-    for k in &state.boxes {
+    for k in &*state.boxes {
         if !map.goals.contains(k) {
             return false;
         }
@@ -120,28 +121,36 @@ fn apply_move(map: &StaticLevel, state: &Move, dir: IVec2) -> Option<(IVec2, Mov
         return None;
     }
 
-    let mut boxes = state.boxes.clone();
-
-    if boxes.contains(&next_player) {
-        let next_box = next_player.add_dir(dir, map.width, map.height).unwrap();
-
-        if map.walls.contains(&next_box) {
-            return None;
-        }
-
-        if boxes.contains(&next_box) {
-            return None;
-        }
-
-        boxes.remove(&next_player);
-        boxes.insert(next_box);
+    if !state.boxes.contains(&next_player) {
+        return Some((
+            dir,
+            Move {
+                player: next_player,
+                boxes: state.boxes.clone(),
+            },
+        ));
     }
+
+    let next_box = next_player.add_dir(dir, map.width, map.height).unwrap();
+
+    if map.walls.contains(&next_box) {
+        return None;
+    }
+
+    if state.boxes.contains(&next_box) {
+        return None;
+    }
+
+    let mut boxes = (*state.boxes).clone();
+
+    boxes.remove(&next_player);
+    boxes.insert(next_box);
 
     Some((
         dir,
         Move {
             player: next_player,
-            boxes,
+            boxes: Rc::new(boxes),
         },
     ))
 }
