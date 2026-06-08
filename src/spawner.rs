@@ -1,4 +1,4 @@
-use crate::components::{BoxTile, Goal, GridPos, HudText, LevelRoot, Player};
+use crate::components::{BoxTile, Goal, GridPos, HudText, LevelRoot, Player, ProgressText};
 use crate::levels::{E, LevelIR, LevelPack, T};
 use crate::resources::{DynamicLevel, MoveState, MoveType, Pos, StaticLevel};
 use bevy::camera_controller::pan_camera::PanCamera;
@@ -150,16 +150,27 @@ pub fn spawn_camera(mut commands: Commands) {
 }
 
 pub fn spawn_hud(mut commands: Commands) {
-    commands.spawn((
-        Text::new("Moves: 0 | Pushes: 0"),
-        Node {
+    commands
+        .spawn((Node {
             position_type: PositionType::Absolute,
             top: px(10),
             left: px(10),
+            flex_direction: FlexDirection::Column,
+            column_gap: px(5),
             ..default()
-        },
-        HudText,
-    ));
+        },))
+        .with_children(|parent| {
+            parent.spawn((Text::new("Moves: 0 | Pushes: 0"), HudText));
+
+            parent.spawn((
+                Text::new(""),
+                TextFont {
+                    font_size: 12.0,
+                    ..default()
+                },
+                ProgressText,
+            ));
+        });
 }
 
 fn spawn_floor(

@@ -1,7 +1,9 @@
+use crate::solver::ProgressReport;
 use bevy::math::IVec2;
 use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::{Deref, DerefMut, Entity, Resource};
 use bevy::tasks::Task;
+use crossbeam::channel::Receiver;
 
 #[derive(Resource, Default, Debug, Clone)]
 pub struct StaticLevel {
@@ -43,7 +45,10 @@ impl Pos {
 }
 
 #[derive(Resource, Debug)]
-pub struct SolutionTask(pub Task<Option<Vec<IVec2>>>);
+pub struct SolutionTask {
+    pub task: Task<Option<Vec<IVec2>>>,
+    pub receiver: Receiver<ProgressReport>,
+}
 
 #[derive(Resource, Debug)]
 pub struct Solution {

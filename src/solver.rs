@@ -1,6 +1,7 @@
 use crate::resources::{MoveState, Pos, StaticLevel};
 use bevy::math::IVec2;
 use bevy::platform::collections::{HashMap, HashSet};
+use crossbeam::channel::Sender;
 use rand::prelude::StdRng;
 use rand::{RngExt, SeedableRng};
 use std::collections::VecDeque;
@@ -21,6 +22,11 @@ const DIRS: [IVec2; 4] = [
 pub struct Move {
     pub player: Pos,
     pub boxes: Rc<HashSet<Pos>>,
+}
+
+pub struct ProgressReport {
+    pub visited: usize,
+    pub frontier: usize,
 }
 
 impl Hash for Move {
@@ -68,14 +74,28 @@ pub fn prime_zobrist_values() {
     ZOBRIST.set(Zobrist::new(10_000)).unwrap();
 }
 
-pub fn brute_force(map: StaticLevel, init: MoveState) -> Option<Vec<IVec2>> {
+pub fn brute_force(
+    map: StaticLevel,
+    init: MoveState,
+    c: Sender<ProgressReport>,
+) -> Option<Vec<IVec2>> {
     let mut queue = VecDeque::from([Move::from(&init)]);
     let mut visited = HashSet::new();
     let mut parent: HashMap<Move, (Move, IVec2)> = HashMap::new();
+    let mut iterations: usize = 0;
 
     visited.insert(Move::from(&init));
 
     while let Some(state) = queue.pop_front() {
+        if iterations % 1000 == 0 {
+            c.try_send(ProgressReport {
+                visited: visited.len(),
+                frontier: queue.len(),
+            })
+            .ok();
+        }
+        iterations += 1;
+
         if is_solved(&map, &state) {
             let mut end = state;
             let mut path = Vec::new();

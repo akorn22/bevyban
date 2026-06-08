@@ -4,7 +4,7 @@ pub mod resources;
 pub mod solver;
 pub mod spawner;
 
-use crate::components::{BoxTile, HudText, Player};
+use crate::components::{BoxTile, HudText, Player, ProgressText};
 use crate::levels::{LevelPack, SokobanLevelLoader};
 use crate::resources::{DynamicLevel, MoveType, Solution, SolutionTask, StaticLevel};
 use crate::solver::{brute_force, prime_zobrist_values};
@@ -40,9 +40,15 @@ fn main() {
         )
         .add_systems(
             Update,
-            (player_input, sync_transforms, update_hud, spawn_level),
+            (
+                player_input,
+                sync_transforms,
+                update_hud,
+                spawn_level,
+                check_solution,
+            ),
         )
-        .add_systems(FixedUpdate, (check_solution, execute_solution))
+        .add_systems(FixedUpdate, (execute_solution, update_solver_progress))
         .run();
 }
 
@@ -92,9 +98,10 @@ fn player_input(
     if keyboard.just_pressed(KeyCode::KeyZ) {
         info!("Solving level");
         let thread_pool = AsyncComputeTaskPool::get();
-        let s = static_lvl.clone();
-        let task = thread_pool.spawn(async { brute_force(s, lvl_snapshot) });
-        commands.insert_resource(SolutionTask(task));
+        let static_lvl = static_lvl.clone();
+        let (sender, receiver) = crossbeam::channel::bounded(1);
+        let task = thread_pool.spawn(async { brute_force(static_lvl, lvl_snapshot, sender) });
+        commands.insert_resource(SolutionTask { task, receiver });
         return;
     }
 
@@ -153,7 +160,7 @@ fn sync_transforms(
 }
 
 fn check_solution(mut solution: If<ResMut<SolutionTask>>, mut commands: Commands) {
-    if let Some(t) = check_ready(&mut solution.0.0) {
+    if let Some(t) = check_ready(&mut solution.task) {
         info!("Finished solving");
 
         match t {
@@ -166,6 +173,16 @@ fn check_solution(mut solution: If<ResMut<SolutionTask>>, mut commands: Commands
         }
 
         commands.remove_resource::<SolutionTask>();
+    }
+}
+
+fn update_solver_progress(
+    solution: If<Res<SolutionTask>>,
+    mut query: Query<&mut Text, With<ProgressText>>,
+) {
+    let mut text = query.single_mut().unwrap();
+    for p in solution.receiver.try_iter() {
+        text.0 = format!("Visited: {} | Frontier: {}", p.visited, p.frontier,);
     }
 }
 

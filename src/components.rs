@@ -13,6 +13,9 @@ pub struct BoxTile;
 #[derive(Component)]
 pub struct HudText;
 
+#[derive(Component)]
+pub struct ProgressText;
+
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq, Hash, Deref, DerefMut, Default)]
 pub struct GridPos(pub IVec2);
 
