@@ -1674,6 +1674,7 @@ version = "0.1.0"
 dependencies = [
  "bevy",
  "crossbeam",
+ "fixedbitset",
  "rand 0.10.1",
 ]
 

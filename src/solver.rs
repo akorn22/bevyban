@@ -1,8 +1,9 @@
 use crate::resources::{MoveState, Pos, StaticLevel};
 use bevy::math::IVec2;
+use bevy::platform::collections::HashMap;
 use bevy::platform::collections::hash_map::Entry;
-use bevy::platform::collections::{HashMap, HashSet};
 use crossbeam::channel::Sender;
+use fixedbitset::FixedBitSet;
 use rand::prelude::StdRng;
 use rand::{RngExt, SeedableRng};
 use std::collections::VecDeque;
@@ -22,7 +23,7 @@ const DIRS: [IVec2; 4] = [
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Move {
     pub player: Pos,
-    pub boxes: Rc<HashSet<Pos>>,
+    pub boxes: Rc<FixedBitSet>,
 }
 
 pub struct ProgressReport {
@@ -36,8 +37,8 @@ impl Hash for Move {
 
         let mut h = z.player[self.player.0];
 
-        for &pos in &*self.boxes {
-            h ^= z.boxes[pos.0];
+        for pos in self.boxes.ones() {
+            h ^= z.boxes[pos];
         }
 
         state.write_u64(h);
@@ -62,11 +63,16 @@ impl Zobrist {
     }
 }
 
-impl From<&MoveState> for Move {
-    fn from(state: &MoveState) -> Self {
+impl Move {
+    fn from_movestate(state: &MoveState, capacity: Option<usize>) -> Self {
+        let mut boxes = FixedBitSet::with_capacity(capacity.unwrap_or(64));
+        for b in state.boxes.keys().map(|s| s.0) {
+            boxes.insert(b)
+        }
+
         Move {
             player: state.player,
-            boxes: Rc::new(state.boxes.keys().copied().collect()),
+            boxes: Rc::new(boxes),
         }
     }
 }
@@ -80,7 +86,7 @@ pub fn brute_force(
     init: MoveState,
     c: Sender<ProgressReport>,
 ) -> Option<Vec<IVec2>> {
-    let init = Move::from(&init);
+    let init = Move::from_movestate(&init, Some(map.height * map.width));
 
     let mut queue = VecDeque::from([init.clone()]);
     let mut parent: HashMap<Move, Option<(Move, IVec2)>> = HashMap::new();
@@ -126,8 +132,8 @@ pub fn brute_force(
 }
 
 fn is_solved(map: &StaticLevel, state: &Move) -> bool {
-    for k in &*state.boxes {
-        if !map.goals.contains(k) {
+    for k in state.boxes.ones() {
+        if !map.goals.contains(&Pos(k)) {
             return false;
         }
     }
@@ -146,7 +152,7 @@ fn apply_move(map: &StaticLevel, state: &Move, dir: IVec2) -> Option<(IVec2, Mov
         return None;
     }
 
-    if !state.boxes.contains(&next_player) {
+    if !state.boxes.contains(next_player.0) {
         return Some((
             dir,
             Move {
@@ -162,14 +168,14 @@ fn apply_move(map: &StaticLevel, state: &Move, dir: IVec2) -> Option<(IVec2, Mov
         return None;
     }
 
-    if state.boxes.contains(&next_box) {
+    if state.boxes.contains(next_box.0) {
         return None;
     }
 
     let mut boxes = (*state.boxes).clone();
 
-    boxes.remove(&next_player);
-    boxes.insert(next_box);
+    boxes.remove(next_player.0);
+    boxes.insert(next_box.0);
 
     Some((
         dir,
