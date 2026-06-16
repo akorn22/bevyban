@@ -33,14 +33,14 @@ pub enum MoveType {
 pub struct Pos(pub usize);
 
 impl Pos {
-    pub fn add_dir(self, dir: IVec2, width: usize, height: usize) -> Result<Pos, String> {
+    pub fn add_dir(self, dir: IVec2, width: usize, height: usize) -> Option<Pos> {
         let target = self.0 as isize + dir.x as isize + dir.y as isize * width as isize;
 
         if target < 0 || target >= (width * height) as isize {
-            return Err("Out of bounds".to_string());
+            return None;
         }
 
-        Ok(Pos(target as usize))
+        Some(Pos(target as usize))
     }
 }
 
