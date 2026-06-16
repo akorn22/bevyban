@@ -1,5 +1,6 @@
 use crate::resources::{MoveState, Pos, StaticLevel};
 use bevy::math::IVec2;
+use bevy::platform::collections::hash_map::Entry;
 use bevy::platform::collections::{HashMap, HashSet};
 use crossbeam::channel::Sender;
 use rand::prelude::StdRng;
@@ -79,20 +80,21 @@ pub fn brute_force(
     init: MoveState,
     c: Sender<ProgressReport>,
 ) -> Option<Vec<IVec2>> {
-    let mut queue = VecDeque::from([Move::from(&init)]);
-    let mut visited = HashSet::new();
-    let mut parent: HashMap<Move, (Move, IVec2)> = HashMap::new();
+    let init = Move::from(&init);
+
+    let mut queue = VecDeque::from([init.clone()]);
+    let mut parent: HashMap<Move, Option<(Move, IVec2)>> = HashMap::new();
+    parent.insert(init, None);
+
     let mut iterations: usize = 0;
-
-    visited.insert(Move::from(&init));
-
     while let Some(state) = queue.pop_front() {
         if iterations % 1000 == 0 {
-            c.try_send(ProgressReport {
-                visited: visited.len(),
-                frontier: queue.len(),
-            })
-            .ok();
+            _ = c
+                .try_send(ProgressReport {
+                    visited: parent.len(),
+                    frontier: queue.len(),
+                })
+                .ok();
         }
         iterations += 1;
 
@@ -100,7 +102,7 @@ pub fn brute_force(
             let mut end = state;
             let mut path = Vec::new();
 
-            while let Some((prev, dir)) = parent.get(&end) {
+            while let Some(Some((prev, dir))) = parent.get(&end) {
                 path.push(*dir);
                 end = prev.clone();
             }
@@ -110,9 +112,12 @@ pub fn brute_force(
         }
 
         for (dir, next) in successors(&map, &state) {
-            if visited.insert(next.clone()) {
-                parent.insert(next.clone(), (state.clone(), dir));
-                queue.push_back(next);
+            match parent.entry(next.clone()) {
+                Entry::Vacant(e) => {
+                    e.insert(Some((state.clone(), dir)));
+                    queue.push_back(next);
+                }
+                Entry::Occupied(_) => {}
             }
         }
     }
