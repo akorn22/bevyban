@@ -7,7 +7,7 @@ pub mod spawner;
 use crate::components::{BoxTile, HudText, Player, ProgressText};
 use crate::levels::{LevelPack, SokobanLevelLoader};
 use crate::resources::{DynamicLevel, MoveType, Solution, SolutionTask, StaticLevel};
-use crate::solver::{brute_force, prime_zobrist_values};
+use crate::solver::{bfs_solver, prime_zobrist_values};
 use crate::spawner::{TILE_SIZE, TargetLevel, load_levels, spawn_camera, spawn_hud, spawn_level};
 use bevy::camera_controller::pan_camera::PanCameraPlugin;
 use bevy::prelude::*;
@@ -100,7 +100,7 @@ fn player_input(
         let thread_pool = AsyncComputeTaskPool::get();
         let static_lvl = static_lvl.clone();
         let (sender, receiver) = crossbeam::channel::bounded(1);
-        let task = thread_pool.spawn(async { brute_force(static_lvl, lvl_snapshot, sender) });
+        let task = thread_pool.spawn(async { bfs_solver(static_lvl, lvl_snapshot, sender) });
         commands.insert_resource(SolutionTask { task, receiver });
         return;
     }

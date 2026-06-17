@@ -83,7 +83,7 @@ pub fn prime_zobrist_values() {
     ZOBRIST.set(Zobrist::new(1_000)).expect("Zobrist should be uninitialized, did you call this more than once?");
 }
 
-pub fn brute_force(
+pub fn bfs_solver(
     map: StaticLevel,
     init: MoveState,
     c: Sender<ProgressReport>,
