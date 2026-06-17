@@ -2,7 +2,6 @@ use crate::resources::{MoveState, Pos, StaticLevel};
 use bevy::math::IVec2;
 use bevy::platform::collections::HashMap;
 use bevy::platform::collections::hash_map::Entry;
-use bevy::prelude::warn;
 use crossbeam::channel::Sender;
 use fixedbitset::FixedBitSet;
 use rand::prelude::StdRng;
@@ -40,7 +39,6 @@ impl Hash for Move {
         for pos in self.boxes.ones() {
             h ^= z.boxes[pos];
         }
-
         state.write_u64(h);
     }
 }
@@ -63,21 +61,26 @@ impl Zobrist {
 }
 
 impl Move {
-    fn from_movestate(state: &MoveState, capacity: Option<usize>) -> Self {
+    fn from_movestate(state: &MoveState, map: &StaticLevel, capacity: Option<usize>) -> Self {
         let mut boxes = FixedBitSet::with_capacity(capacity.unwrap_or(64));
         for b in state.boxes.keys().map(|s| s.0) {
             boxes.insert(b)
         }
 
+        let canonical_player = reachable_tiles(map, &boxes, state.player)
+            .ones()
+            .next()
+            .expect("At least the current player position should be reachable");
+
         Move {
-            player: state.player,
+            player: Pos(canonical_player),
             boxes,
         }
     }
 }
 
 pub fn prime_zobrist_values() {
-    ZOBRIST.set(Zobrist::new(1_000)).unwrap();
+    ZOBRIST.set(Zobrist::new(1_000)).expect("Zobrist should be uninitialized, did you call this more than once?");
 }
 
 pub fn brute_force(
@@ -85,18 +88,19 @@ pub fn brute_force(
     init: MoveState,
     c: Sender<ProgressReport>,
 ) -> Option<Vec<IVec2>> {
-    let init = Move::from_movestate(&init, Some(map.height * map.width));
+    let initial_player_pos = init.player;
+    let init = Move::from_movestate(&init, &map, Some(map.height * map.width));
 
     let mut queue = VecDeque::from([init.clone()]);
-    let mut parent: HashMap<Move, Option<Move>> = HashMap::new();
-    parent.insert(init, None);
+    let mut parents: HashMap<Move, Option<Move>> = HashMap::new();
+    parents.insert(init, None);
 
     let mut iterations: usize = 0;
     while let Some(state) = queue.pop_front() {
-        if iterations % 1000 == 0 {
+        if iterations.is_multiple_of(1000) {
             _ = c
                 .try_send(ProgressReport {
-                    visited: parent.len(),
+                    visited: parents.len(),
                     frontier: queue.len(),
                 })
                 .ok();
@@ -104,18 +108,7 @@ pub fn brute_force(
         iterations += 1;
 
         if is_solved(&map, &state) {
-            let mut end = &state;
-            let mut path = Vec::new();
-
-            while let Some(Some(prev)) = parent.get(end) {
-                // path.push(*dir);
-                // TODO: implement pathfinding
-                warn!("Move: {:?}", prev.player);
-                end = prev;
-            }
-
-            path.reverse();
-            return Some(path);
+            return Some(reconstruct_path(state, initial_player_pos, &parents, &map));
         }
 
         for next in possible_pushes(
@@ -123,7 +116,7 @@ pub fn brute_force(
             &state,
             &reachable_tiles(&map, &state.boxes, state.player),
         ) {
-            match parent.entry(next.clone()) {
+            match parents.entry(next.clone()) {
                 Entry::Vacant(e) => {
                     e.insert(Some(state.clone()));
                     queue.push_back(next);
@@ -147,11 +140,7 @@ fn is_solved(map: &StaticLevel, state: &Move) -> bool {
 
 fn reachable_tiles(map: &StaticLevel, boxes: &FixedBitSet, player: Pos) -> FixedBitSet {
     let is_walkable = |pos: usize| {
-        if map.walls.contains(&Pos(pos)) || boxes.contains(pos) {
-            false
-        } else {
-            true
-        }
+        !(map.walls.contains(&Pos(pos)) || boxes.contains(pos))
     };
     let neighbors = |pos: usize| {
         DIRS.into_iter()
@@ -181,7 +170,7 @@ fn possible_pushes(
 ) -> impl Iterator<Item = Move> {
     reachable.ones().flat_map(move |player| {
         DIRS.into_iter()
-            .filter_map(move |dir| apply_push(&map, &state.boxes, Pos(player), dir))
+            .filter_map(move |dir| apply_push(map, &state.boxes, Pos(player), dir))
     })
 }
 
@@ -196,17 +185,136 @@ fn apply_push(map: &StaticLevel, boxes: &FixedBitSet, player: Pos, dir: IVec2) -
         return None;
     }
 
-    let mut boxes = (*boxes).clone();
+    let mut boxes = boxes.clone();
     boxes.remove(player.0);
     boxes.insert(destination.0);
 
-    let canonical_player = reachable_tiles(&map, &boxes, player)
+    let canonical_player = reachable_tiles(map, &boxes, player)
         .ones()
         .next()
-        .expect("The current player position must be reachable");
+        .expect("At least the current player position should be reachable");
 
     Some(Move {
         player: Pos(canonical_player),
         boxes,
     })
+}
+
+fn pushed_box(parent: &Move, child: &Move) -> Option<(Pos, Pos)> {
+    let from = parent
+        .boxes
+        .difference(&child.boxes)
+        .next()
+        .map(Pos)?;
+
+    let to = child
+        .boxes
+        .difference(&parent.boxes)
+        .next()
+        .map(Pos)?;
+
+    Some((from, to))
+}
+
+fn push_to_dir(from: Pos, to: Pos, map: &StaticLevel) -> IVec2 {
+    let from_x = from.0 % map.width;
+    let from_y = from.0 / map.width;
+
+    let to_x = to.0 % map.width;
+    let to_y = to.0 / map.width;
+
+    IVec2::new(
+        to_x as i32 - from_x as i32,
+        to_y as i32 - from_y as i32,
+    )
+}
+
+fn find_player_path(
+    map: &StaticLevel,
+    boxes: &FixedBitSet,
+    start: Pos,
+    goal: Pos,
+) -> Option<Vec<IVec2>> {
+    let mut queue = VecDeque::from([start]);
+    let mut parent: HashMap<Pos, (Pos, IVec2)> = HashMap::new();
+
+    while let Some(pos) = queue.pop_front() {
+        if pos == goal {
+            let mut cur = goal;
+            let mut path = Vec::new();
+
+            while cur != start {
+                let (prev, dir) = parent[&cur];
+                path.push(dir);
+                cur = prev;
+            }
+
+            path.reverse();
+            return Some(path);
+        }
+
+        for dir in DIRS {
+            let Some(next) = pos.add_dir(dir, map.width, map.height) else {
+                continue;
+            };
+
+            if map.walls.contains(&next)
+                || boxes.contains(next.0)
+                || parent.contains_key(&next)
+                || next == start
+            {
+                continue;
+            }
+
+            parent.insert(next, (pos, dir));
+            queue.push_back(next);
+        }
+    }
+
+    None
+}
+
+fn reconstruct_path(winning_move: Move, initial_player_pos: Pos, parents: &HashMap<Move, Option<Move>>, map: &StaticLevel) -> Vec<IVec2> {
+    let mut states = vec![winning_move.clone()];
+    let mut current = &winning_move;
+
+    while let Some(Some(parent)) = parents.get(current) {
+        states.push(parent.clone());
+        current = parent;
+    }
+
+    states.reverse();
+
+    let mut path = Vec::new();
+    let mut player = initial_player_pos;
+
+    for window in states.windows(2) {
+        let parent = &window[0];
+        let child = &window[1];
+
+        let (from, to) = pushed_box(parent, child)
+            .expect("adjacent states should differ by exactly one push");
+
+        let push_dir = push_to_dir(from, to, map);
+
+        let push_pos = from
+            .add_dir(-push_dir, map.width, map.height)
+            .expect("push position should be on board");
+
+        let walk = find_player_path(
+            map,
+            &parent.boxes,
+            player,
+            push_pos,
+        )
+            .expect("push position should be reachable");
+
+        path.extend(walk);
+        path.push(push_dir);
+
+        // After the push the player stands where the box was.
+        player = from;
+    }
+
+    path
 }
