@@ -1,4 +1,5 @@
 use crate::resources::{MoveState, Pos, StaticLevel};
+use bevy::log::info;
 use bevy::math::IVec2;
 use bevy::platform::collections::HashMap;
 use bevy::platform::collections::hash_map::Entry;
@@ -20,27 +21,18 @@ const DIRS: [IVec2; 4] = [
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct State {
-    pub player: Pos,
-    pub boxes: FixedBitSet,
+struct State {
+    canonical_player: Pos,
+    boxes: FixedBitSet,
+    zobrist: u64,
 }
 
 pub struct ProgressReport {
+    pub expanded: usize,
+    pub generated: usize,
     pub visited: usize,
     pub frontier: usize,
-}
-
-impl Hash for State {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        let z = ZOBRIST.get().unwrap();
-
-        let mut h = z.player[self.player.0];
-
-        for pos in self.boxes.ones() {
-            h ^= z.boxes[pos];
-        }
-        state.write_u64(h);
-    }
+    pub pruned_dead_square: usize,
 }
 
 #[derive(Debug)]
@@ -61,17 +53,79 @@ impl Zobrist {
 }
 
 impl State {
-    fn from_movestate(state: &MoveState, map: &StaticLevel, capacity: Option<usize>) -> Self {
-        let mut boxes = FixedBitSet::with_capacity(capacity.unwrap_or(64));
+    fn from_movestate(state: &MoveState, map: &StaticLevel, capacity: usize) -> Self {
+        let mut boxes = FixedBitSet::with_capacity(capacity);
         state.boxes.keys().for_each(|p| {
             boxes.insert(p.0);
         });
 
+        let canonical_player = compute_canonical_player(map, &boxes, state.player);
+        let zobrist = calculate_zobrist(canonical_player, &boxes);
+
         State {
-            player: canonical_player(map, &boxes, state.player),
+            canonical_player,
             boxes,
+            zobrist,
         }
     }
+
+    pub fn new(canonical_player: Pos, boxes: FixedBitSet) -> Self {
+        let zobrist = calculate_zobrist(canonical_player, &boxes);
+
+        Self {
+            canonical_player,
+            boxes,
+            zobrist,
+        }
+    }
+
+    pub fn canonical_player(&self) -> Pos {
+        self.canonical_player
+    }
+
+    pub(crate) fn set_canonical_player(&mut self, player: Pos) {
+        let zobrist = ZOBRIST.get().unwrap();
+
+        self.zobrist ^= zobrist.player[self.canonical_player.0];
+        self.zobrist ^= zobrist.player[player.0];
+
+        self.canonical_player = player;
+    }
+
+    pub fn boxes(&self) -> &FixedBitSet {
+        &self.boxes
+    }
+
+    pub(crate) fn move_box(&mut self, from: Pos, to: Pos) {
+        debug_assert!(self.boxes.contains(from.0));
+        debug_assert!(!self.boxes.contains(to.0));
+
+        let zobrist = ZOBRIST.get().unwrap();
+
+        self.zobrist ^= zobrist.boxes[from.0];
+        self.zobrist ^= zobrist.boxes[to.0];
+
+        self.boxes.remove(from.0);
+        self.boxes.insert(to.0);
+    }
+}
+
+impl Hash for State {
+    fn hash<H: Hasher>(&self, hasher: &mut H) {
+        self.zobrist.hash(hasher);
+    }
+}
+
+fn calculate_zobrist(canonical_player: Pos, boxes: &FixedBitSet) -> u64 {
+    let zobrist = ZOBRIST.get().unwrap();
+
+    let mut hash = zobrist.player[canonical_player.0];
+
+    for pos in boxes.ones() {
+        hash ^= zobrist.boxes[pos];
+    }
+
+    hash
 }
 
 struct Node {
@@ -85,17 +139,26 @@ pub fn prime_zobrist_values() {
         .expect("Zobrist should be uninitialized, did you call this more than once?");
 }
 
+enum PushResult {
+    Success(State),
+    DeadSquare,
+    Invalid,
+}
+
 pub fn bfs_solver(
     map: StaticLevel,
     init: MoveState,
     c: Sender<ProgressReport>,
 ) -> Option<Vec<IVec2>> {
     let initial_player_pos = init.player;
-    let init = State::from_movestate(&init, &map, Some(map.height * map.width));
+    let init = State::from_movestate(&init, &map, map.height * map.width);
 
     let mut nodes = Vec::<Node>::new();
     let mut visited = HashMap::<State, usize>::new();
     let mut queue = VecDeque::<usize>::new();
+    let mut generated = 0;
+    let mut pruned_dead_square = 0;
+    let goal_reachable = compute_statically_possible_squares(&map);
 
     nodes.push(Node {
         state: init.clone(),
@@ -104,42 +167,66 @@ pub fn bfs_solver(
     visited.insert(init, 0);
     queue.push_back(0);
 
-    let mut iterations: usize = 0;
+    let mut expanded: usize = 0;
     while let Some(node_idx) = queue.pop_front() {
-        if iterations.is_multiple_of(1000) {
+        if expanded.is_multiple_of(1000) {
             _ = c.try_send(ProgressReport {
                 visited: visited.len(),
                 frontier: queue.len(),
+                expanded,
+                generated,
+                pruned_dead_square,
             });
         }
-        iterations += 1;
+        expanded += 1;
 
         if is_solved(&map, &nodes[node_idx].state) {
+            _ = c.try_send(ProgressReport {
+                generated,
+                visited: visited.len(),
+                frontier: queue.len(),
+                expanded,
+                pruned_dead_square,
+            });
+
             return Some(reconstruct_path(node_idx, initial_player_pos, &nodes, &map));
         }
 
-        let successors: Vec<State> = possible_pushes(
+        for position in get_reachable_positions(
             &map,
-            &nodes[node_idx].state,
-            &reachable_tiles(
-                &map,
-                &nodes[node_idx].state.boxes,
-                nodes[node_idx].state.player,
-            ),
+            nodes[node_idx].state.boxes(),
+            nodes[node_idx].state.canonical_player(),
         )
-        .collect();
+        .ones()
+        {
+            for direction in DIRS.into_iter() {
+                match apply_push(
+                    &map,
+                    &nodes[node_idx].state,
+                    Pos(position),
+                    direction,
+                    &goal_reachable,
+                ) {
+                    PushResult::Success(next_state) => {
+                        generated += 1;
 
-        for next in successors {
-            if let Entry::Vacant(e) = visited.entry(next.clone()) {
-                let child_idx = nodes.len();
+                        if let Entry::Vacant(e) = visited.entry(next_state.clone()) {
+                            let child_idx = nodes.len();
 
-                nodes.push(Node {
-                    state: next.clone(),
-                    parent: Some(node_idx),
-                });
+                            nodes.push(Node {
+                                state: next_state,
+                                parent: Some(node_idx),
+                            });
 
-                e.insert(child_idx);
-                queue.push_back(child_idx);
+                            e.insert(child_idx);
+                            queue.push_back(child_idx);
+                        }
+                    }
+                    PushResult::DeadSquare => {
+                        pruned_dead_square += 1;
+                    }
+                    PushResult::Invalid => {}
+                }
             }
         }
     }
@@ -152,7 +239,7 @@ fn is_solved(map: &StaticLevel, state: &State) -> bool {
     state.boxes.ones().all(|k| map.goals.contains(&Pos(k)))
 }
 
-fn reachable_tiles(map: &StaticLevel, boxes: &FixedBitSet, player: Pos) -> FixedBitSet {
+fn get_reachable_positions(map: &StaticLevel, boxes: &FixedBitSet, player: Pos) -> FixedBitSet {
     let mut stack = vec![player.0];
     let mut reachable = FixedBitSet::with_capacity(map.height * map.width);
     reachable.insert(player.0);
@@ -175,36 +262,41 @@ fn reachable_tiles(map: &StaticLevel, boxes: &FixedBitSet, player: Pos) -> Fixed
     reachable
 }
 
-fn possible_pushes(
+fn apply_push(
     map: &StaticLevel,
     state: &State,
-    reachable: &FixedBitSet,
-) -> impl Iterator<Item = State> {
-    reachable.ones().flat_map(move |player| {
-        DIRS.into_iter()
-            .filter_map(move |dir| apply_push(map, &state.boxes, Pos(player), dir))
-    })
-}
+    player: Pos,
+    direction: IVec2,
+    goal_reachable: &FixedBitSet,
+) -> PushResult {
+    let Some(moved_player) = player.add_dir(direction, map.width, map.height) else {
+        return PushResult::Invalid;
+    };
 
-fn apply_push(map: &StaticLevel, boxes: &FixedBitSet, player: Pos, dir: IVec2) -> Option<State> {
-    let player = player.add_dir(dir, map.width, map.height)?;
-    let destination = player.add_dir(dir, map.width, map.height)?;
-
-    if !boxes.contains(player.0)
-        || map.walls.contains(&destination)
-        || boxes.contains(destination.0)
-    {
-        return None;
+    // Check if we move towards a box (this also removes walls)
+    if !state.boxes().contains(moved_player.0) {
+        return PushResult::Invalid;
     }
 
-    let mut boxes = boxes.clone();
-    boxes.remove(player.0);
-    boxes.insert(destination.0);
+    let Some(moved_box) = moved_player.add_dir(direction, map.width, map.height) else {
+        return PushResult::Invalid;
+    };
 
-    Some(State {
-        player: canonical_player(map, &boxes, player),
-        boxes,
-    })
+    // Check if we would move a box inside a wall/other box
+    if state.boxes().contains(moved_box.0) || map.walls.contains(&moved_box) {
+        return PushResult::Invalid;
+    }
+
+    // Check if the box would be inside our precomputed dead squares
+    if !goal_reachable.contains(moved_box.0) {
+        return PushResult::DeadSquare;
+    }
+
+    let mut next = state.clone();
+    next.move_box(moved_player, moved_box);
+    next.set_canonical_player(compute_canonical_player(map, next.boxes(), moved_player));
+
+    PushResult::Success(next)
 }
 
 fn pushed_box(parent: &State, child: &State) -> Option<(Pos, Pos)> {
@@ -316,9 +408,85 @@ fn reconstruct_path(
 }
 
 #[inline]
-fn canonical_player(map: &StaticLevel, boxes: &FixedBitSet, player: Pos) -> Pos {
-    Pos(reachable_tiles(map, boxes, player)
+fn compute_canonical_player(map: &StaticLevel, boxes: &FixedBitSet, player: Pos) -> Pos {
+    Pos(get_reachable_positions(map, boxes, player)
         .ones()
         .next()
         .expect("player position should always be reachable"))
+}
+
+fn compute_statically_possible_squares(map: &StaticLevel) -> FixedBitSet {
+    let size = map.width * map.height;
+
+    let mut reachable = FixedBitSet::with_capacity(size);
+    let mut queue = VecDeque::new();
+
+    for &goal in &map.goals {
+        reachable.insert(goal.0);
+        queue.push_back(goal);
+    }
+
+    while let Some(box_pos) = queue.pop_front() {
+        for dir in DIRS {
+            // In the forward direction:
+            //
+            // player -> box -> destination
+            //
+            // So if `box_pos` is the destination, the previous
+            // box position is behind it and the player needs to
+            // stand beyond it.
+
+            let Some(box_from) = box_pos.add_dir(-dir, map.width, map.height) else {
+                continue;
+            };
+
+            let Some(player_from) = box_from.add_dir(-dir, map.width, map.height) else {
+                continue;
+            };
+
+            if map.walls.contains(&box_from) || map.walls.contains(&player_from) {
+                continue;
+            }
+
+            if !reachable.contains(box_from.0) {
+                reachable.insert(box_from.0);
+                queue.push_back(box_from);
+            }
+        }
+    }
+
+    info!(
+        "Statically computed allowed box positions: \n{}",
+        format_bitset_map(&reachable, map)
+    );
+
+    reachable
+}
+
+fn format_bitset_map(bitset: &FixedBitSet, map: &StaticLevel) -> String {
+    let mut output = String::new();
+
+    for y in 0..map.height {
+        for x in 0..map.width {
+            let pos = Pos(y * map.width + x);
+
+            let c = if map.walls.contains(&pos) {
+                '#'
+            } else if map.goals.contains(&pos) && bitset.contains(pos.0) {
+                '*'
+            } else if map.goals.contains(&pos) {
+                '.'
+            } else if bitset.contains(pos.0) {
+                '·'
+            } else {
+                'X'
+            };
+
+            output.push(c);
+        }
+
+        output.push('\n');
+    }
+
+    output
 }

@@ -6,7 +6,7 @@ pub mod spawner;
 
 use crate::components::{BoxTile, HudText, Player, ProgressText};
 use crate::levels::{LevelPack, SokobanLevelLoader};
-use crate::resources::{DynamicLevel, MoveType, Solution, SolutionTask, StaticLevel};
+use crate::resources::{DynamicLevel, MoveState, MoveType, Solution, SolutionTask, StaticLevel};
 use crate::solver::{bfs_solver, prime_zobrist_values};
 use crate::spawner::{TILE_SIZE, TargetLevel, load_levels, spawn_camera, spawn_hud, spawn_level};
 use bevy::camera_controller::pan_camera::PanCameraPlugin;
@@ -28,7 +28,7 @@ fn main() {
         .add_plugins(PanCameraPlugin)
         .init_asset::<LevelPack>()
         .init_asset_loader::<SokobanLevelLoader>()
-        .insert_resource(Time::<Fixed>::from_duration(Duration::from_millis(250)))
+        .insert_resource(Time::<Fixed>::from_duration(Duration::from_millis(100)))
         .insert_resource(StaticLevel::default())
         .insert_resource(TargetLevel {
             level: 0,
@@ -45,10 +45,11 @@ fn main() {
                 sync_transforms,
                 update_hud,
                 spawn_level,
-                check_solution,
+                check_for_solution,
+                update_solver_progress,
             ),
         )
-        .add_systems(FixedUpdate, (execute_solution, update_solver_progress))
+        .add_systems(FixedUpdate, execute_solution)
         .run();
 }
 
@@ -93,13 +94,13 @@ fn player_input(
     }
 
     let current_state = dynamic_lvl.last().unwrap();
-    let mut lvl_snapshot = current_state.1.clone();
+    let lvl_snapshot = current_state.1.clone();
 
     if keyboard.just_pressed(KeyCode::KeyZ) {
         info!("Solving level");
         let thread_pool = AsyncComputeTaskPool::get();
         let static_lvl = static_lvl.clone();
-        let (sender, receiver) = crossbeam::channel::bounded(1);
+        let (sender, receiver) = crossbeam::channel::unbounded();
         let task = thread_pool.spawn(async { bfs_solver(static_lvl, lvl_snapshot, sender) });
         commands.insert_resource(SolutionTask { task, receiver });
         return;
@@ -109,32 +110,11 @@ fn player_input(
         return;
     };
 
-    let target = lvl_snapshot
-        .player
-        .add_dir(direction, static_lvl.width, static_lvl.height)
-        .unwrap();
+    let (_prev_move, prev_state) = dynamic_lvl.last().unwrap();
 
-    if static_lvl.walls.contains(&target) {
-        return;
+    if let Some(next) = try_move(&static_lvl, prev_state, direction) {
+        dynamic_lvl.push(next);
     }
-
-    let mut move_type = MoveType::Move;
-
-    let next = target
-        .add_dir(direction, static_lvl.width, static_lvl.height)
-        .unwrap();
-    if let Some(box_entity) = lvl_snapshot.boxes.remove(&target) {
-        if static_lvl.walls.contains(&next) || lvl_snapshot.boxes.get(&next).is_some() {
-            lvl_snapshot.boxes.insert(target, box_entity);
-            return;
-        }
-        lvl_snapshot.boxes.insert(next, box_entity);
-
-        move_type = MoveType::Push;
-    }
-
-    lvl_snapshot.player = target;
-    dynamic_lvl.push((move_type, lvl_snapshot));
 }
 
 fn sync_transforms(
@@ -159,8 +139,8 @@ fn sync_transforms(
     }
 }
 
-fn check_solution(mut solution: If<ResMut<SolutionTask>>, mut commands: Commands) {
-    if let Some(t) = check_ready(&mut solution.task) {
+fn check_for_solution(mut solution_task: If<ResMut<SolutionTask>>, mut commands: Commands) {
+    if let Some(t) = check_ready(&mut solution_task.task) {
         info!("Finished solving");
 
         match t {
@@ -181,8 +161,11 @@ fn update_solver_progress(
     mut query: Query<&mut Text, With<ProgressText>>,
 ) {
     let mut text = query.single_mut().unwrap();
-    for p in solution.receiver.try_iter() {
-        text.0 = format!("Visited: {} | Frontier: {}", p.visited, p.frontier,);
+    if let Some(p) = solution.receiver.try_iter().last() {
+        text.0 = format!(
+            "Visited: {} | Generated: {} | Expanded: {} | Frontier: {} | Pruned: {}",
+            p.visited, p.generated, p.expanded, p.frontier, p.pruned_dead_square
+        );
     }
 }
 
@@ -193,41 +176,54 @@ fn execute_solution(
     mut commands: Commands,
 ) {
     if let Some(direction) = solution.s.get(solution.i) {
-        let current_state = dynamic_lvl.last().unwrap();
-        let mut lvl_snapshot = current_state.1.clone();
+        let (_prev_move, prev_state) = dynamic_lvl.last().unwrap();
 
-        let target = lvl_snapshot
-            .player
-            .add_dir(*direction, static_lvl.width, static_lvl.height)
-            .unwrap();
-
-        if static_lvl.walls.contains(&target) {
-            return;
+        if let Some(next) = try_move(&static_lvl, prev_state, *direction) {
+            dynamic_lvl.push(next);
+            solution.i += 1;
+        } else {
+            warn!("Solver solution incorrect, can't move player");
+            warn!("Discarding solution...");
+            commands.remove_resource::<Solution>();
         }
 
-        let mut move_type = MoveType::Move;
-
-        let next = target
-            .add_dir(*direction, static_lvl.width, static_lvl.height)
-            .unwrap();
-        if let Some(box_entity) = lvl_snapshot.boxes.remove(&target) {
-            if static_lvl.walls.contains(&next) || lvl_snapshot.boxes.get(&next).is_some() {
-                lvl_snapshot.boxes.insert(target, box_entity);
-                return;
-            }
-            lvl_snapshot.boxes.insert(next, box_entity);
-
-            move_type = MoveType::Push;
-        }
-
-        lvl_snapshot.player = target;
-        dynamic_lvl.push((move_type, lvl_snapshot));
-
-        solution.i += 1;
         return;
     }
 
     commands.remove_resource::<Solution>();
+}
+
+fn try_move(
+    map: &StaticLevel,
+    state: &MoveState,
+    direction: IVec2,
+) -> Option<(MoveType, MoveState)> {
+    let moving_to = state
+        .player
+        .add_dir(direction, map.width, map.height)
+        .unwrap();
+
+    if map.walls.contains(&moving_to) {
+        return None;
+    }
+
+    let mut next_state = state.clone();
+
+    let Some(box_moved) = next_state.boxes.remove(&moving_to) else {
+        next_state.player = moving_to;
+        return Some((MoveType::Move, next_state));
+    };
+
+    let next_over = moving_to.add_dir(direction, map.width, map.height)?;
+
+    if map.walls.contains(&next_over) || next_state.boxes.contains_key(&next_over) {
+        return None;
+    }
+
+    next_state.player = moving_to;
+    next_state.boxes.insert(next_over, box_moved);
+
+    Some((MoveType::Push, next_state))
 }
 
 fn update_hud(

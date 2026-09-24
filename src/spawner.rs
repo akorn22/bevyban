@@ -37,7 +37,7 @@ pub struct TargetLevel {
 }
 
 pub fn load_levels(mut commands: Commands, asset_server: Res<AssetServer>) {
-    let handle: Handle<LevelPack> = asset_server.load("levels/easy.xsb");
+    let handle: Handle<LevelPack> = asset_server.load("levels/XSokoban_90.xsb");
 
     commands.insert_resource(CurrentLevelPack { handle });
 }
