@@ -13,8 +13,8 @@ use std::hash::Hash;
 pub trait SokobanSolver: Send {
     fn solve(
         &mut self,
-        level: StaticLevel,
-        initial: MoveState,
+        level: &StaticLevel,
+        initial: &MoveState,
         reporter: &mut dyn ProgressReporter,
     ) -> SolverResult;
 }

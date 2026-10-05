@@ -32,13 +32,8 @@ impl State {
         });
 
         let canonical_player = compute_canonical_player(map, &boxes, state.player);
-        let zobrist = calculate_zobrist_hash(canonical_player, &boxes, zobrist);
 
-        State {
-            canonical_player,
-            boxes,
-            zobrist,
-        }
+        Self::new(canonical_player, boxes, zobrist)
     }
 
     pub fn new(canonical_player: Pos, boxes: FixedBitSet, zobrist: &Zobrist) -> Self {
@@ -258,13 +253,12 @@ impl BfsConfig {
 impl SokobanSolver for BfsSolver {
     fn solve(
         &mut self,
-        level: StaticLevel,
-        initial: MoveState,
+        level: &StaticLevel,
+        initial: &MoveState,
         reporter: &mut dyn ProgressReporter,
     ) -> SolverResult {
         let initial_player_pos = initial.player;
-        let init =
-            State::from_movestate(&initial, &level, level.height * level.width, &self.zobrist);
+        let init = State::from_movestate(initial, level, level.height * level.width, &self.zobrist);
 
         // Tree of created states
         let mut nodes = Vec::<Node>::new();
@@ -278,7 +272,7 @@ impl SokobanSolver for BfsSolver {
         // Metrics
         let mut generated = 0;
         let mut pruned_dead_square = 0;
-        let goal_reachable = compute_statically_possible_squares(&level);
+        let goal_reachable = compute_statically_possible_squares(level);
 
         visited.insert(init.zobrist);
         nodes.push(Node {
@@ -318,7 +312,7 @@ impl SokobanSolver for BfsSolver {
 
             expanded += 1;
 
-            if is_solved(&level, &nodes[node_idx].state) {
+            if is_solved(level, &nodes[node_idx].state) {
                 reporter.report_progress(&ProgressReport {
                     generated,
                     visited: visited.len(),
@@ -332,7 +326,7 @@ impl SokobanSolver for BfsSolver {
                         node_idx,
                         initial_player_pos,
                         &nodes,
-                        &level,
+                        level,
                     )),
                     stats: ProgressReport {
                         generated,
@@ -345,7 +339,7 @@ impl SokobanSolver for BfsSolver {
             }
 
             for position in get_reachable_positions(
-                &level,
+                level,
                 nodes[node_idx].state.boxes(),
                 nodes[node_idx].state.canonical_player(),
             )
@@ -353,7 +347,7 @@ impl SokobanSolver for BfsSolver {
             {
                 for direction in DIRS.into_iter() {
                     match apply_push(
-                        &level,
+                        level,
                         &nodes[node_idx].state,
                         Pos(position),
                         direction,
@@ -393,7 +387,7 @@ impl SokobanSolver for BfsSolver {
     }
 }
 
-pub enum PushResult {
+enum PushResult {
     Success(State),
     DeadSquare,
     Invalid,

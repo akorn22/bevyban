@@ -37,7 +37,7 @@ pub struct TargetLevel {
 }
 
 pub fn load_levels(mut commands: Commands, asset_server: Res<AssetServer>) {
-    let handle: Handle<LevelPack> = asset_server.load("levels/XSokoban_90.xsb");
+    let handle: Handle<LevelPack> = asset_server.load("levels/Microban_155.xsb");
 
     commands.insert_resource(CurrentLevelPack { handle });
 }
@@ -165,7 +165,7 @@ pub fn spawn_hud(mut commands: Commands) {
             parent.spawn((
                 Text::new(""),
                 TextFont {
-                    font_size: 12.0,
+                    font_size: FontSize::Px(12.0),
                     ..default()
                 },
                 ProgressText,

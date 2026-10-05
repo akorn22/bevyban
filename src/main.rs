@@ -105,7 +105,11 @@ fn player_input(
         let mut solver =
             SolverConfig::Bfs(BfsConfig::new(static_lvl.width * static_lvl.height)).create();
         let task = thread_pool.spawn(async move {
-            solver.solve(static_lvl, lvl_snapshot, &mut ChannelReporter::new(sender))
+            solver.solve(
+                &static_lvl,
+                &lvl_snapshot,
+                &mut ChannelReporter::new(sender),
+            )
         });
         commands.insert_resource(SolutionTask { task, receiver });
         commands.insert_resource(ProgressStats {
@@ -227,11 +231,11 @@ fn update_solver_progress(
 
     text.0 = format!(
         "\
-Generated:\t{} ({:.0}/s)
-Visited:  \t{} ({:.0}/s)
-Expanded: \t{} ({:.0}/s)
-Pruned:   \t{} ({:.0}/s)
-Frontier: \t{} ({:.0}/s)",
+Generated: {} ({:.0}/s)
+Visited:   {} ({:.0}/s)
+Expanded:  {} ({:.0}/s)
+Pruned:    {} ({:.0}/s)
+Frontier:  {} ({:.0}/s)",
         p.generated.to_formatted_string(&Locale::de),
         generated_rate,
         p.visited.to_formatted_string(&Locale::de),

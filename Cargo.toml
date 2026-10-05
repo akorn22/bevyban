@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-bevy = { version = "0.18.1", features = ["dynamic_linking", "debug", "pan_camera"] }
+bevy = { version = "0.19.1", features = ["dynamic_linking", "debug", "pan_camera"] }
 crossbeam = "0.8.4"
 fixedbitset = "0.5.7"
 rand = "0.10.1"
@@ -24,3 +24,6 @@ debug-assertions = false
 [profile.release]
 codegen-units = 1
 lto = "thin"
+
+[workspace.lints.clippy]
+type_complexity = "allow"
