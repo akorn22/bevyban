@@ -1,0 +1,11 @@
+[package]
+name = "bevyban-solver"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+bevyban-core = { version = "0.1.0", path = "../bevyban-core" }
+async-trait = "0.1.92"
+fixedbitset = "0.5.7"
+bevy = "0.20.0-rc.2"
+rand = "0.10.3"

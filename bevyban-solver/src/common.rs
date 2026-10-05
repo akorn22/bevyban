@@ -1,9 +1,7 @@
-use crate::resources::{MoveState, Pos, StaticLevel};
+use crate::progress::{ProgressReport, ProgressReporter};
 use crate::solver::bfs::{BfsConfig, BfsSolver};
-use crate::solver::progress::{ProgressReport, ProgressReporter};
 use async_trait::async_trait;
-use bevy::math::IVec2;
-use bevy::prelude::{Deref, DerefMut};
+use bevyban_core::{Direction, MoveState, Pos, StaticLevel};
 use fixedbitset::FixedBitSet;
 use rand::prelude::StdRng;
 use rand::{RngExt, SeedableRng};
@@ -32,15 +30,15 @@ impl SolverConfig {
 }
 
 pub struct SolverResult {
-    pub solution: Option<Vec<IVec2>>,
+    pub solution: Option<Vec<Direction>>,
     pub stats: ProgressReport,
 }
 
-pub const DIRS: [IVec2; 4] = [
-    IVec2::new(-1, 0),
-    IVec2::new(1, 0),
-    IVec2::new(0, -1),
-    IVec2::new(0, 1),
+pub const DIRS: [Direction; 4] = [
+    Direction::new(-1, 0),
+    Direction::new(1, 0),
+    Direction::new(0, -1),
+    Direction::new(0, 1),
 ];
 
 #[derive(Debug)]
@@ -49,8 +47,8 @@ pub struct Zobrist {
     pub boxes: Vec<u64>,
 }
 
-#[derive(Debug, Deref, DerefMut, Copy, Clone, PartialEq, Eq, Hash)]
-pub(crate) struct ZobristHash(u64);
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
+pub struct ZobristHash(pub u64);
 
 impl Zobrist {
     pub fn new(num_positions: usize) -> Self {
@@ -72,7 +70,7 @@ pub fn calculate_zobrist_hash(
     boxes: &FixedBitSet,
     zobrist: &Zobrist,
 ) -> ZobristHash {
-    let mut hash = zobrist.player[*canonical_player];
+    let mut hash = zobrist.player[canonical_player.0];
 
     for pos in boxes.ones() {
         hash ^= zobrist.boxes[pos];

@@ -1,4 +1,4 @@
-use crate::resources::{Pos, StaticLevel};
+use bevyban_core::{Pos, StaticLevel};
 use fixedbitset::FixedBitSet;
 
 pub fn format_bitset_map(bitset: &FixedBitSet, map: &StaticLevel) -> String {

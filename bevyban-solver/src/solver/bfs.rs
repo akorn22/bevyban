@@ -1,13 +1,10 @@
-use crate::resources::{MoveState, Pos, StaticLevel};
-use crate::solver::common::{
+use crate::common::{
     DIRS, SokobanSolver, SolverResult, Zobrist, ZobristHash, calculate_zobrist_hash,
 };
-use crate::solver::debug::{format_bitset_map, rss_mb};
-use crate::solver::progress::{ProgressReport, ProgressReporter};
+use crate::progress::{ProgressReport, ProgressReporter};
 use async_trait::async_trait;
-use bevy::log::info;
-use bevy::math::IVec2;
 use bevy::platform::collections::{HashMap, HashSet};
+use bevyban_core::{Direction, MoveState, Pos, StaticLevel};
 use fixedbitset::FixedBitSet;
 use std::collections::VecDeque;
 use std::hash::{Hash, Hasher};
@@ -27,7 +24,7 @@ impl State {
         zobrist: &Zobrist,
     ) -> Self {
         let mut boxes = FixedBitSet::with_capacity(capacity);
-        state.boxes.keys().for_each(|p| {
+        state.boxes.iter().for_each(|p| {
             boxes.insert(p.0);
         });
 
@@ -50,9 +47,9 @@ impl State {
         self.canonical_player
     }
 
-    pub(crate) fn set_canonical_player(&mut self, player: Pos, zobrist: &Zobrist) {
-        *self.zobrist ^= zobrist.player[*self.canonical_player];
-        *self.zobrist ^= zobrist.player[*player];
+    pub fn set_canonical_player(&mut self, player: Pos, zobrist: &Zobrist) {
+        self.zobrist.0 ^= zobrist.player[self.canonical_player.0];
+        self.zobrist.0 ^= zobrist.player[player.0];
 
         self.canonical_player = player;
     }
@@ -61,15 +58,15 @@ impl State {
         &self.boxes
     }
 
-    pub(crate) fn move_box(&mut self, from: Pos, to: Pos, zobrist: &Zobrist) {
-        debug_assert!(self.boxes.contains(*from));
-        debug_assert!(!self.boxes.contains(*to));
+    pub fn move_box(&mut self, from: Pos, to: Pos, zobrist: &Zobrist) {
+        debug_assert!(self.boxes.contains(from.0));
+        debug_assert!(!self.boxes.contains(to.0));
 
-        *self.zobrist ^= zobrist.boxes[*from];
-        *self.zobrist ^= zobrist.boxes[*to];
+        self.zobrist.0 ^= zobrist.boxes[from.0];
+        self.zobrist.0 ^= zobrist.boxes[to.0];
 
-        self.boxes.remove(*from);
-        self.boxes.insert(*to);
+        self.boxes.remove(from.0);
+        self.boxes.insert(to.0);
     }
 }
 
@@ -122,14 +119,14 @@ fn pushed_box(parent: &State, child: &State) -> Option<(Pos, Pos)> {
     Some((from, to))
 }
 
-fn push_to_dir(from: Pos, to: Pos, map: &StaticLevel) -> IVec2 {
+fn push_to_dir(from: Pos, to: Pos, map: &StaticLevel) -> Direction {
     let from_x = from.0 % map.width;
     let from_y = from.0 / map.width;
 
     let to_x = to.0 % map.width;
     let to_y = to.0 / map.width;
 
-    IVec2::new(to_x as i32 - from_x as i32, to_y as i32 - from_y as i32)
+    Direction::new(to_x as i8 - from_x as i8, to_y as i8 - from_y as i8)
 }
 
 fn find_player_path(
@@ -137,9 +134,9 @@ fn find_player_path(
     boxes: &FixedBitSet,
     start: Pos,
     goal: Pos,
-) -> Option<Vec<IVec2>> {
+) -> Option<Vec<Direction>> {
     let mut queue = VecDeque::from([start]);
-    let mut parent: HashMap<Pos, (Pos, IVec2)> = HashMap::new();
+    let mut parent: HashMap<Pos, (Pos, Direction)> = HashMap::new();
 
     while let Some(pos) = queue.pop_front() {
         if pos == goal {
@@ -182,7 +179,7 @@ fn reconstruct_path(
     initial_player_pos: Pos,
     nodes: &[Node],
     map: &StaticLevel,
-) -> Vec<IVec2> {
+) -> Vec<Direction> {
     let mut indices = Vec::<usize>::new();
     let mut current = Some(winning_idx);
 
@@ -293,23 +290,6 @@ impl SokobanSolver for BfsSolver {
                 });
             }
 
-            // Debug memory report
-            if expanded.is_multiple_of(100_000) {
-                info!("Memory usage total (mb): {}", rss_mb());
-                info!(
-                    "Nodes (mb):              {}",
-                    size_of::<Node>() * nodes.len() / (1024 * 1024)
-                );
-                info!(
-                    "HashEntries (mb):        {}",
-                    size_of::<ZobristHash>() * visited.len() / (1024 * 1024)
-                );
-                info!(
-                    "Queue (mb):              {}",
-                    size_of::<ZobristHash>() * visited.len() / (1024 * 1024)
-                );
-            }
-
             expanded += 1;
 
             if is_solved(level, &nodes[node_idx].state) {
@@ -397,7 +377,7 @@ fn apply_push(
     map: &StaticLevel,
     state: &State,
     player: Pos,
-    direction: IVec2,
+    direction: Direction,
     goal_reachable: &FixedBitSet,
     zobrist: &Zobrist,
 ) -> PushResult {
@@ -415,12 +395,12 @@ fn apply_push(
     };
 
     // Check if we would move a box inside a wall/other box
-    if state.boxes().contains(*moved_box) || map.walls.contains(&moved_box) {
+    if state.boxes().contains(moved_box.0) || map.walls.contains(&moved_box) {
         return PushResult::Invalid;
     }
 
     // Check if the box would be inside our precomputed dead squares
-    if !goal_reachable.contains(*moved_box) {
+    if !goal_reachable.contains(moved_box.0) {
         return PushResult::DeadSquare;
     }
 
@@ -473,11 +453,6 @@ fn compute_statically_possible_squares(map: &StaticLevel) -> FixedBitSet {
             }
         }
     }
-
-    info!(
-        "Statically computed allowed box positions: \n{}",
-        format_bitset_map(&reachable, map)
-    );
 
     reachable
 }

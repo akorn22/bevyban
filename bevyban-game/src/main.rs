@@ -1,20 +1,21 @@
 pub mod components;
-pub mod levels;
+pub mod loader;
 pub mod resources;
 pub mod solver;
 pub mod spawner;
 
 use crate::components::{BoxTile, HudText, Player, ProgressText};
-use crate::levels::{LevelPack, SokobanLevelLoader};
-use crate::resources::{DynamicLevel, MoveState, MoveType, Solution, SolutionTask, StaticLevel};
-use crate::solver::bfs::BfsConfig;
-use crate::solver::common::SolverConfig;
-use crate::solver::progress::ChannelReporter;
+use crate::loader::{LevelPack, SokobanLevelLoader};
+use crate::resources::{DynamicLevel, MoveEntityState, Solution, SolutionTask, StaticLevel};
+use crate::solver::ChannelReporter;
 use crate::spawner::{TILE_SIZE, TargetLevel, load_levels, spawn_camera, spawn_hud, spawn_level};
 use bevy::camera_controller::pan_camera::PanCameraPlugin;
 use bevy::prelude::*;
 use bevy::tasks::AsyncComputeTaskPool;
 use bevy::tasks::futures::check_ready;
+use bevyban_core::{Direction, MoveState, MoveType};
+use bevyban_solver::common::SolverConfig;
+use bevyban_solver::solver::bfs::BfsConfig;
 use num_format::{Locale, ToFormattedString};
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
@@ -95,21 +96,20 @@ fn player_input(
     }
 
     let current_state = dynamic_lvl.last().unwrap();
-    let lvl_snapshot = current_state.1.clone();
+    let state = MoveState {
+        player: current_state.1.player,
+        boxes: current_state.1.boxes.iter().map(|x| x.0.clone()).collect(),
+    };
 
     if keyboard.just_pressed(KeyCode::KeyZ) {
         info!("Solving level");
         let thread_pool = AsyncComputeTaskPool::get();
-        let static_lvl = static_lvl.clone();
+        let static_lvl = static_lvl.0.clone();
         let (sender, receiver) = crossbeam::channel::unbounded();
         let mut solver =
             SolverConfig::Bfs(BfsConfig::new(static_lvl.width * static_lvl.height)).create();
         let task = thread_pool.spawn(async move {
-            solver.solve(
-                &static_lvl,
-                &lvl_snapshot,
-                &mut ChannelReporter::new(sender),
-            )
+            solver.solve(&static_lvl, &state, &mut ChannelReporter::new(sender))
         });
         commands.insert_resource(SolutionTask { task, receiver });
         commands.insert_resource(ProgressStats {
@@ -275,9 +275,9 @@ fn execute_solution(
 
 fn try_move(
     map: &StaticLevel,
-    state: &MoveState,
-    direction: IVec2,
-) -> Option<(MoveType, MoveState)> {
+    state: &MoveEntityState,
+    direction: Direction,
+) -> Option<(MoveType, MoveEntityState)> {
     let moving_to = state
         .player
         .add_dir(direction, map.width, map.height)
@@ -313,7 +313,7 @@ fn update_hud(
 ) {
     let mut text = query.single_mut().unwrap();
 
-    let (moves, pushes) = dynamic_lvl
+    let (moves, pushes) = (*dynamic_lvl)
         .iter()
         .fold((0, 0), |(moves, pushes), i| match i.0 {
             MoveType::Init => (moves, pushes),
@@ -335,15 +335,15 @@ fn update_hud(
     };
 }
 
-fn match_input(keyboard: &ButtonInput<KeyCode>) -> Option<IVec2> {
+fn match_input(keyboard: &ButtonInput<KeyCode>) -> Option<Direction> {
     if keyboard.just_pressed(KeyCode::ArrowUp) || keyboard.just_pressed(KeyCode::KeyK) {
-        Some((0, -1).into())
+        Some(Direction::UP)
     } else if keyboard.just_pressed(KeyCode::ArrowDown) || keyboard.just_pressed(KeyCode::KeyJ) {
-        Some((0, 1).into())
+        Some(Direction::DOWN)
     } else if keyboard.just_pressed(KeyCode::ArrowLeft) || keyboard.just_pressed(KeyCode::KeyH) {
-        Some((-1, 0).into())
+        Some(Direction::LEFT)
     } else if keyboard.just_pressed(KeyCode::ArrowRight) || keyboard.just_pressed(KeyCode::KeyL) {
-        Some((1, 0).into())
+        Some(Direction::RIGHT)
     } else {
         None
     }

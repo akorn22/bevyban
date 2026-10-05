@@ -1,11 +1,14 @@
 use crate::components::{BoxTile, Goal, GridPos, HudText, LevelRoot, Player, ProgressText};
-use crate::levels::{E, LevelIR, LevelPack, T};
-use crate::resources::{DynamicLevel, MoveState, MoveType, Pos, StaticLevel};
+use crate::loader::LevelPack;
+use crate::resources::MoveEntityState;
+use crate::resources::{DynamicLevel, StaticLevel};
 use bevy::camera_controller::pan_camera::PanCamera;
 use bevy::ecs::relationship::RelatedSpawnerCommands;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::Visibility::Visible;
 use bevy::prelude::*;
+use bevyban_core::level::{Occupant, Tile};
+use bevyban_core::{LevelIR, MoveType, Pos};
 
 pub const TILE_SIZE: f32 = 48.0;
 
@@ -99,38 +102,38 @@ pub fn spawn_from_ir(commands: &mut Commands, ir: &LevelIR) {
                 spawn_floor(parent, pos, ir.width, ir.height);
 
                 match ir.tiles[idx] {
-                    T::Wall => {
+                    Tile::Wall => {
                         static_lvl.walls.insert(Pos(idx));
                         spawn_wall(parent, pos, ir.width, ir.height);
                     }
 
-                    T::Goal(e) => {
+                    Tile::Goal(e) => {
                         match e {
-                            E::Box => {
+                            Occupant::Box => {
                                 let e = spawn_box(parent, pos, ir.width, ir.height);
                                 boxes.insert(Pos(idx), e);
                             }
-                            E::Player => {
+                            Occupant::Player => {
                                 spawn_player(parent, pos, ir.width, ir.height);
                                 player = Pos(idx);
                             }
-                            E::None => {}
+                            Occupant::None => {}
                         }
                         static_lvl.goals.insert(Pos(idx));
                         spawn_goal(parent, pos, ir.width, ir.height);
                     }
 
-                    T::Floor(e) => {
+                    Tile::Floor(e) => {
                         match e {
-                            E::Box => {
+                            Occupant::Box => {
                                 let e = spawn_box(parent, pos, ir.width, ir.height);
                                 boxes.insert(Pos(idx), e);
                             }
-                            E::Player => {
+                            Occupant::Player => {
                                 spawn_player(parent, pos, ir.width, ir.height);
                                 player = Pos(idx);
                             }
-                            E::None => {}
+                            Occupant::None => {}
                         }
                         spawn_floor(parent, pos, ir.width, ir.height);
                     }
@@ -139,7 +142,7 @@ pub fn spawn_from_ir(commands: &mut Commands, ir: &LevelIR) {
         }
     });
 
-    dynamic_lvl.push((MoveType::Init, MoveState { player, boxes }));
+    dynamic_lvl.push((MoveType::Init, MoveEntityState { player, boxes }));
 
     commands.insert_resource(static_lvl);
     commands.insert_resource(dynamic_lvl);

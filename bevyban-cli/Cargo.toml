@@ -1,0 +1,8 @@
+[package]
+name = "bevyban-cli"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+bevyban-core = { version = "0.1.0", path = "../bevyban-core" }
+bevyban-solver = { version = "0.1.0", path = "../bevyban-solver" }
