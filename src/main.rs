@@ -13,7 +13,9 @@ use bevy::camera_controller::pan_camera::PanCameraPlugin;
 use bevy::prelude::*;
 use bevy::tasks::AsyncComputeTaskPool;
 use bevy::tasks::futures::check_ready;
-use std::time::Duration;
+use num_format::{Locale, ToFormattedString};
+use std::collections::VecDeque;
+use std::time::{Duration, Instant};
 
 fn main() {
     App::new()
@@ -103,6 +105,9 @@ fn player_input(
         let (sender, receiver) = crossbeam::channel::unbounded();
         let task = thread_pool.spawn(async { bfs_solver(static_lvl, lvl_snapshot, sender) });
         commands.insert_resource(SolutionTask { task, receiver });
+        commands.insert_resource(ProgressStats {
+            samples: VecDeque::new(),
+        });
         return;
     }
 
@@ -153,20 +158,88 @@ fn check_for_solution(mut solution_task: If<ResMut<SolutionTask>>, mut commands:
         }
 
         commands.remove_resource::<SolutionTask>();
+        commands.remove_resource::<ProgressStats>();
     }
+}
+
+#[derive(Resource)]
+struct ProgressStats {
+    samples: VecDeque<(Instant, usize, usize, usize, usize, usize)>,
 }
 
 fn update_solver_progress(
     solution: If<Res<SolutionTask>>,
+    mut stats: ResMut<ProgressStats>,
     mut query: Query<&mut Text, With<ProgressText>>,
 ) {
-    let mut text = query.single_mut().unwrap();
-    if let Some(p) = solution.receiver.try_iter().last() {
-        text.0 = format!(
-            "Visited: {} | Generated: {} | Expanded: {} | Frontier: {} | Pruned: {}",
-            p.visited, p.generated, p.expanded, p.frontier, p.pruned_dead_square
-        );
+    let Some(p) = solution.receiver.try_iter().last() else {
+        return;
+    };
+
+    let now = Instant::now();
+
+    stats.samples.push_back((
+        now,
+        p.visited,
+        p.generated,
+        p.expanded,
+        p.pruned_dead_square,
+        p.frontier,
+    ));
+
+    // Keep the last 2 seconds.
+    let window = Duration::from_secs(2);
+
+    while stats
+        .samples
+        .front()
+        .is_some_and(|(time, ..)| now.duration_since(*time) > window)
+    {
+        stats.samples.pop_front();
     }
+
+    let mut text = query.single_mut().unwrap();
+
+    let Some(&(old_time, old_visited, old_generated, old_expanded, old_pruned, old_frontier)) =
+        stats.samples.front()
+    else {
+        return;
+    };
+
+    let dt = now.duration_since(old_time).as_secs_f64();
+
+    let rate = |current: usize, old: usize| {
+        if dt > 0.0 {
+            (current as f64 - old as f64) / dt
+        } else {
+            0.0
+        }
+    };
+
+    let visited_rate = rate(p.visited, old_visited);
+    let generated_rate = rate(p.generated, old_generated);
+    let expanded_rate = rate(p.expanded, old_expanded);
+    let pruned_rate = rate(p.pruned_dead_square, old_pruned);
+    let frontier_rate = rate(p.frontier, old_frontier);
+
+    text.0 = format!(
+        "\
+Generated:\t{} ({:.0}/s)
+Visited:  \t{} ({:.0}/s)
+Expanded: \t{} ({:.0}/s)
+Pruned:   \t{} ({:.0}/s)
+Frontier: \t{} ({:.0}/s)",
+        p.generated.to_formatted_string(&Locale::de),
+        generated_rate,
+        p.visited.to_formatted_string(&Locale::de),
+        visited_rate,
+        p.expanded.to_formatted_string(&Locale::de),
+        expanded_rate,
+        p.pruned_dead_square.to_formatted_string(&Locale::de),
+        pruned_rate,
+        p.frontier.to_formatted_string(&Locale::de),
+        frontier_rate,
+    );
 }
 
 fn execute_solution(
