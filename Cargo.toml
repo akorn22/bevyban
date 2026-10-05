@@ -9,6 +9,7 @@ crossbeam = "0.8.4"
 fixedbitset = "0.5.7"
 rand = "0.10.1"
 num-format = "0.4.4"
+async-trait = "0.1.92"
 
 
 [profile.dev]

@@ -1,4 +1,5 @@
-use crate::solver::ProgressReport;
+use crate::solver::common::SolverResult;
+use crate::solver::progress::ProgressReport;
 use bevy::math::IVec2;
 use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::{Deref, DerefMut, Entity, Resource};
@@ -29,7 +30,7 @@ pub enum MoveType {
     Push,
 }
 
-#[derive(Debug, Clone, Copy, Eq, PartialEq, Hash)]
+#[derive(Debug, Clone, Copy, Eq, PartialEq, Hash, Deref, DerefMut)]
 pub struct Pos(pub usize);
 
 impl Pos {
@@ -46,7 +47,7 @@ impl Pos {
 
 #[derive(Resource, Debug)]
 pub struct SolutionTask {
-    pub task: Task<Option<Vec<IVec2>>>,
+    pub task: Task<SolverResult>,
     pub receiver: Receiver<ProgressReport>,
 }
 

@@ -7,7 +7,9 @@ pub mod spawner;
 use crate::components::{BoxTile, HudText, Player, ProgressText};
 use crate::levels::{LevelPack, SokobanLevelLoader};
 use crate::resources::{DynamicLevel, MoveState, MoveType, Solution, SolutionTask, StaticLevel};
-use crate::solver::{bfs_solver, prime_zobrist_values};
+use crate::solver::bfs::BfsConfig;
+use crate::solver::common::SolverConfig;
+use crate::solver::progress::ChannelReporter;
 use crate::spawner::{TILE_SIZE, TargetLevel, load_levels, spawn_camera, spawn_hud, spawn_level};
 use bevy::camera_controller::pan_camera::PanCameraPlugin;
 use bevy::prelude::*;
@@ -36,10 +38,7 @@ fn main() {
             level: 0,
             spawned: false,
         })
-        .add_systems(
-            Startup,
-            (spawn_hud, spawn_camera, load_levels, prime_zobrist_values),
-        )
+        .add_systems(Startup, (spawn_hud, spawn_camera, load_levels))
         .add_systems(
             Update,
             (
@@ -103,7 +102,11 @@ fn player_input(
         let thread_pool = AsyncComputeTaskPool::get();
         let static_lvl = static_lvl.clone();
         let (sender, receiver) = crossbeam::channel::unbounded();
-        let task = thread_pool.spawn(async { bfs_solver(static_lvl, lvl_snapshot, sender) });
+        let mut solver =
+            SolverConfig::Bfs(BfsConfig::new(static_lvl.width * static_lvl.height)).create();
+        let task = thread_pool.spawn(async move {
+            solver.solve(static_lvl, lvl_snapshot, &mut ChannelReporter::new(sender))
+        });
         commands.insert_resource(SolutionTask { task, receiver });
         commands.insert_resource(ProgressStats {
             samples: VecDeque::new(),
@@ -148,7 +151,7 @@ fn check_for_solution(mut solution_task: If<ResMut<SolutionTask>>, mut commands:
     if let Some(t) = check_ready(&mut solution_task.task) {
         info!("Finished solving");
 
-        match t {
+        match t.solution {
             None => {
                 warn!("No solution found")
             }
