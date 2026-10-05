@@ -62,6 +62,10 @@ pub fn parse_sok(input: &str) -> Vec<LevelIR> {
             continue;
         }
 
+        if line.starts_with("'") {
+            continue;
+        }
+
         if line.is_empty() {
             if !current.is_empty() {
                 levels.push(build_ir(&current).unwrap());
