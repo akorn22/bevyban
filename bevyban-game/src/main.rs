@@ -90,7 +90,7 @@ fn player_input(
 
     if keyboard.just_pressed(KeyCode::KeyU) {
         if dynamic_lvl.len() > 1 {
-            dynamic_lvl.pop();
+            dynamic_lvl.0.0.pop();
         }
         return;
     }
@@ -98,7 +98,7 @@ fn player_input(
     let current_state = dynamic_lvl.last().unwrap();
     let state = MoveState {
         player: current_state.1.player,
-        boxes: current_state.1.boxes.iter().map(|x| x.0.clone()).collect(),
+        boxes: current_state.1.boxes.iter().map(|x| *x.0).collect(),
     };
 
     if keyboard.just_pressed(KeyCode::KeyZ) {
@@ -122,10 +122,10 @@ fn player_input(
         return;
     };
 
-    let (_prev_move, prev_state) = dynamic_lvl.last().unwrap();
+    let (_prev_move, prev_state) = dynamic_lvl.0.last().unwrap();
 
     if let Some(next) = try_move(&static_lvl, prev_state, direction) {
-        dynamic_lvl.push(next);
+        dynamic_lvl.0.0.push(next);
     }
 }
 
@@ -141,12 +141,12 @@ fn sync_transforms(
     let level = &dynamic_lvl.last().unwrap().1;
 
     player_transform.translation =
-        grid_to_world(level.player.0, static_lvl.width, static_lvl.height, 2.0);
+        grid_to_world(level.player.0, static_lvl.0.width, static_lvl.0.height, 2.0);
 
     for (entity, mut transform) in &mut box_query {
         if let Some((grid_pos, _)) = level.boxes.iter().find(|(_, e)| **e == entity) {
             transform.translation =
-                grid_to_world(grid_pos.0, static_lvl.width, static_lvl.height, 1.0);
+                grid_to_world(grid_pos.0, static_lvl.0.width, static_lvl.0.height, 1.0);
         }
     }
 }
@@ -259,7 +259,7 @@ fn execute_solution(
         let (_prev_move, prev_state) = dynamic_lvl.last().unwrap();
 
         if let Some(next) = try_move(&static_lvl, prev_state, *direction) {
-            dynamic_lvl.push(next);
+            dynamic_lvl.0.0.push(next);
             solution.i += 1;
         } else {
             warn!("Solver solution incorrect, can't move player");
@@ -280,10 +280,10 @@ fn try_move(
 ) -> Option<(MoveType, MoveEntityState)> {
     let moving_to = state
         .player
-        .add_dir(direction, map.width, map.height)
+        .add_dir(direction, map.0.width, map.0.height)
         .unwrap();
 
-    if map.walls.contains(&moving_to) {
+    if map.0.walls.contains(&moving_to) {
         return None;
     }
 
@@ -294,9 +294,9 @@ fn try_move(
         return Some((MoveType::Move, next_state));
     };
 
-    let next_over = moving_to.add_dir(direction, map.width, map.height)?;
+    let next_over = moving_to.add_dir(direction, map.0.width, map.0.height)?;
 
-    if map.walls.contains(&next_over) || next_state.boxes.contains_key(&next_over) {
+    if map.0.walls.contains(&next_over) || next_state.boxes.contains_key(&next_over) {
         return None;
     }
 
@@ -326,7 +326,7 @@ fn update_hud(
         .1
         .boxes
         .keys()
-        .all(|pos| static_lvl.goals.contains(pos));
+        .all(|pos| static_lvl.0.goals.contains(pos));
 
     text.0 = if won {
         format!("Victory! Moves: {} | Pushes: {}", moves, pushes)
