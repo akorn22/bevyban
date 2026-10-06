@@ -32,6 +32,31 @@ pub struct MoveState {
     pub boxes: Vec<Pos>,
 }
 
+impl MoveState {
+    pub fn move_player(&mut self, dir: Direction, level: &StaticLevel) -> Option<MoveType> {
+        let mut t = MoveType::Move;
+        let moved_player = self.player.add_dir(dir, level.width, level.height)?;
+
+        if level.walls.contains(&moved_player) {
+            return None;
+        }
+
+        if let Some(box_idx) = self.boxes.iter().position(|&x| x == moved_player) {
+            let moved_box = moved_player.add_dir(dir, level.width, level.height)?;
+
+            if level.walls.contains(&moved_box) || self.boxes.contains(&moved_box) {
+                return None;
+            }
+
+            self.boxes[box_idx] = moved_box;
+            t = MoveType::Push;
+        }
+
+        self.player = moved_player;
+        Some(t)
+    }
+}
+
 #[derive(Debug)]
 pub enum MoveType {
     Init,

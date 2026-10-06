@@ -9,3 +9,10 @@ async-trait = "0.1.92"
 fixedbitset = "0.5.7"
 bevy = "0.20.0-rc.2"
 rand = "0.10.3"
+
+[dev-dependencies]
+criterion = "0.8.2"
+
+[[bench]]
+name = "microban"
+harness = false
