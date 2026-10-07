@@ -6,3 +6,4 @@ edition = "2024"
 [dependencies]
 bevyban-core = { version = "0.1.0", path = "../bevyban-core" }
 bevyban-solver = { version = "0.1.0", path = "../bevyban-solver" }
+clap = { version = "4.6.1", features = ["derive"] }

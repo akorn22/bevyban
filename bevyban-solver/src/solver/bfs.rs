@@ -236,6 +236,7 @@ impl BfsSolver {
     }
 }
 
+#[derive(Debug)]
 pub struct BfsConfig {
     map_size: usize,
 }
