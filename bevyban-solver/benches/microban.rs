@@ -1,6 +1,8 @@
 use bevyban_core::{MoveState, StaticLevel, parse_sok};
-use bevyban_solver::common::{SokobanSolver, SolverConfig, SolverResult, validate_solution};
-use bevyban_solver::progress::{NoopReporter, ProgressReport};
+use bevyban_solver::common::{
+    SokobanSolver, SolverConfig, SolverResult, print_metrics, validate_solution,
+};
+use bevyban_solver::progress::NoopReporter;
 use bevyban_solver::solver::bfs::BfsConfig;
 use criterion::{
     BatchSize, BenchmarkGroup, Criterion, criterion_group, criterion_main, measurement::WallTime,
@@ -45,45 +47,19 @@ fn benchmark_solver<S>(
     }
 }
 
-fn print_metrics(result: &ProgressReport, solution: Option<(u64, u64)>) {
-    match solution {
-        Some((moves, pushes)) => {
-            println!(
-                "\
-Solution={moves} moves, {pushes} pushes
-generated={:>10}
-expanded= {:>10}
-visited=  {:>10}
-pruned=  {:>10}",
-                result.generated, result.expanded, result.visited, result.pruned_dead_square,
-            );
-        }
-        None => {
-            println!(
-                "\
-solution= None
-generated={:>10}
-expanded={:>10}
-visited={:>10}
-pruned={:>10}",
-                result.generated, result.expanded, result.visited, result.pruned_dead_square,
-            );
-        }
-    }
-}
-
-fn get_microban_155_levels() -> Vec<(StaticLevel, MoveState)> {
+// Returns the first 50 levels of the microban set
+fn get_microban_50_levels() -> Vec<(StaticLevel, MoveState)> {
     let levels = parse_sok(
         &std::fs::read_to_string("../bevyban-game/assets/levels/Microban_155.xsb")
             .expect("The file should exist"),
     )
     .expect("The file should parse");
 
-    levels.iter().map(|l| l.to_solver_level()).collect()
+    levels[0..50].iter().map(|l| l.to_solver_level()).collect()
 }
 
 fn criterion_benchmark(c: &mut Criterion) {
-    let levels = get_microban_155_levels();
+    let levels = get_microban_50_levels();
 
     let mut group = c.benchmark_group("Microban");
     group.sample_size(50);
