@@ -1,6 +1,8 @@
-use crate::components::{BoxTile, Goal, GridPos, HudText, LevelRoot, Player, ProgressText};
+use crate::components::{
+    BoxTile, Goal, GridPos, HudText, LevelInfoText, LevelRoot, Player, ProgressText,
+};
 use crate::loader::LevelPack;
-use crate::resources::MoveEntityState;
+use crate::resources::{CurrentLevelPack, MoveEntityState, TargetLevel};
 use crate::resources::{DynamicLevel, StaticLevel};
 use bevy::camera_controller::pan_camera::PanCamera;
 use bevy::ecs::relationship::RelatedSpawnerCommands;
@@ -28,38 +30,21 @@ pub const BOX_COLOR: Color = Color::srgb(0.8, 0.5, 0.2);
 
 pub const GOAL_COLOR: Color = Color::srgb(0.9, 0.2, 0.2);
 
-#[derive(Resource, Debug)]
-pub struct CurrentLevelPack {
-    pub handle: Handle<LevelPack>,
-}
-
-#[derive(Resource, Debug)]
-pub struct TargetLevel {
-    pub level: usize,
-    pub spawned: bool,
-}
-
-pub fn load_levels(mut commands: Commands, asset_server: Res<AssetServer>) {
-    let handle: Handle<LevelPack> = asset_server.load("levels/Microban_155.xsb");
-
-    commands.insert_resource(CurrentLevelPack { handle });
-}
-
 pub fn spawn_level(
     mut commands: Commands,
     mut target_level: ResMut<TargetLevel>,
     packs: Res<Assets<LevelPack>>,
-    pack: Res<CurrentLevelPack>,
+    pack: If<Res<CurrentLevelPack>>,
     level_entities: Query<Entity, With<LevelRoot>>,
 ) {
     if target_level.spawned {
         return;
     }
 
-    info!("Loading level");
+    //info!("Loading level");
 
     let Some(pack) = packs.get(&pack.handle) else {
-        warn!("No pack found for handle {:?}", pack.handle);
+        //warn!("No pack found for handle {:?}", pack.handle);
         return;
     };
 
@@ -174,6 +159,21 @@ pub fn spawn_hud(mut commands: Commands) {
                 ProgressText,
             ));
         });
+
+    commands.spawn((
+        Text::new(""),
+        TextLayout {
+            justify: Justify::Right,
+            ..default()
+        },
+        LevelInfoText,
+        Node {
+            position_type: PositionType::Absolute,
+            right: Val::Px(10.0),
+            top: Val::Px(10.0),
+            ..default()
+        },
+    ));
 }
 
 fn spawn_floor(

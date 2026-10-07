@@ -3,12 +3,17 @@ pub mod loader;
 pub mod resources;
 pub mod solver;
 pub mod spawner;
+pub mod ui;
 
-use crate::components::{BoxTile, HudText, Player, ProgressText};
-use crate::loader::{LevelPack, SokobanLevelLoader};
-use crate::resources::{DynamicLevel, MoveEntityState, Solution, SolutionTask, StaticLevel};
+use crate::components::{BoxTile, Player};
+use crate::loader::{LevelPack, SokobanLevelLoader, discover_level_packs_in_dir};
+use crate::resources::{
+    CurrentLevelPack, DynamicLevel, LevelPacks, MoveEntityState, ProgressStats, Solution,
+    SolutionTask, StaticLevel, TargetLevel, TargetLevelPack,
+};
 use crate::solver::ChannelReporter;
-use crate::spawner::{TILE_SIZE, TargetLevel, load_levels, spawn_camera, spawn_hud, spawn_level};
+use crate::spawner::{TILE_SIZE, spawn_camera, spawn_hud, spawn_level};
+use crate::ui::{update_hud, update_level_info, update_solver_progress};
 use bevy::camera_controller::pan_camera::PanCameraPlugin;
 use bevy::prelude::*;
 use bevy::tasks::AsyncComputeTaskPool;
@@ -16,9 +21,9 @@ use bevy::tasks::futures::check_ready;
 use bevyban_core::{Direction, MoveState, MoveType};
 use bevyban_solver::common::SolverConfig;
 use bevyban_solver::solver::bfs::BfsConfig;
-use num_format::{Locale, ToFormattedString};
 use std::collections::VecDeque;
-use std::time::{Duration, Instant};
+use std::path::Path;
+use std::time::Duration;
 
 fn main() {
     App::new()
@@ -39,7 +44,7 @@ fn main() {
             level: 0,
             spawned: false,
         })
-        .add_systems(Startup, (spawn_hud, spawn_camera, load_levels))
+        .add_systems(Startup, (spawn_hud, spawn_camera, discover_level_packs))
         .add_systems(
             Update,
             (
@@ -49,6 +54,8 @@ fn main() {
                 spawn_level,
                 check_for_solution,
                 update_solver_progress,
+                load_target_pack,
+                update_level_info,
             ),
         )
         .add_systems(FixedUpdate, execute_solution)
@@ -57,14 +64,29 @@ fn main() {
 
 fn player_input(
     keyboard: Res<ButtonInput<KeyCode>>,
+    packs: Res<LevelPacks>,
     static_lvl: Res<StaticLevel>,
     solution: Option<Res<Solution>>,
     solution_task: Option<Res<SolutionTask>>,
     mut dynamic_lvl: If<ResMut<DynamicLevel>>,
     mut target_level: ResMut<TargetLevel>,
+    mut target_pack: ResMut<TargetLevelPack>,
     mut commands: Commands,
 ) {
     if solution.is_some() || solution_task.is_some() {
+        return;
+    }
+
+    if keyboard.just_pressed(KeyCode::KeyP) {
+        if !packs.packs.is_empty() {
+            target_pack.index = (target_pack.index + 1) % packs.packs.len();
+
+            info!(
+                "Selected level pack: {}",
+                packs.packs[target_pack.index].name
+            );
+        }
+
         return;
     }
 
@@ -169,86 +191,6 @@ fn check_for_solution(mut solution_task: If<ResMut<SolutionTask>>, mut commands:
     }
 }
 
-#[derive(Resource)]
-struct ProgressStats {
-    samples: VecDeque<(Instant, usize, usize, usize, usize, usize)>,
-}
-
-fn update_solver_progress(
-    solution: If<Res<SolutionTask>>,
-    mut stats: ResMut<ProgressStats>,
-    mut query: Query<&mut Text, With<ProgressText>>,
-) {
-    let Some(p) = solution.receiver.try_iter().last() else {
-        return;
-    };
-
-    let now = Instant::now();
-
-    stats.samples.push_back((
-        now,
-        p.visited,
-        p.generated,
-        p.expanded,
-        p.pruned_dead_square,
-        p.frontier,
-    ));
-
-    // Keep the last 2 seconds.
-    let window = Duration::from_secs(2);
-
-    while stats
-        .samples
-        .front()
-        .is_some_and(|(time, ..)| now.duration_since(*time) > window)
-    {
-        stats.samples.pop_front();
-    }
-
-    let mut text = query.single_mut().unwrap();
-
-    let Some(&(old_time, old_visited, old_generated, old_expanded, old_pruned, old_frontier)) =
-        stats.samples.front()
-    else {
-        return;
-    };
-
-    let dt = now.duration_since(old_time).as_secs_f64();
-
-    let rate = |current: usize, old: usize| {
-        if dt > 0.0 {
-            (current as f64 - old as f64) / dt
-        } else {
-            0.0
-        }
-    };
-
-    let visited_rate = rate(p.visited, old_visited);
-    let generated_rate = rate(p.generated, old_generated);
-    let expanded_rate = rate(p.expanded, old_expanded);
-    let pruned_rate = rate(p.pruned_dead_square, old_pruned);
-    let frontier_rate = rate(p.frontier, old_frontier);
-
-    text.0 = format!(
-        "\
-Generated: {} ({:.0}/s)
-Visited:   {} ({:.0}/s)
-Expanded:  {} ({:.0}/s)
-Pruned:    {} ({:.0}/s)
-Frontier:  {} ({:.0}/s)",
-        p.generated.to_formatted_string(&Locale::de),
-        generated_rate,
-        p.visited.to_formatted_string(&Locale::de),
-        visited_rate,
-        p.expanded.to_formatted_string(&Locale::de),
-        expanded_rate,
-        p.pruned_dead_square.to_formatted_string(&Locale::de),
-        pruned_rate,
-        p.frontier.to_formatted_string(&Locale::de),
-        frontier_rate,
-    );
-}
-
 fn execute_solution(
     static_lvl: Res<StaticLevel>,
     mut dynamic_lvl: If<ResMut<DynamicLevel>>,
@@ -306,35 +248,6 @@ fn try_move(
     Some((MoveType::Push, next_state))
 }
 
-fn update_hud(
-    static_lvl: Res<StaticLevel>,
-    dynamic_lvl: If<Res<DynamicLevel>>,
-    mut query: Query<&mut Text, With<HudText>>,
-) {
-    let mut text = query.single_mut().unwrap();
-
-    let (moves, pushes) = (*dynamic_lvl)
-        .iter()
-        .fold((0, 0), |(moves, pushes), i| match i.0 {
-            MoveType::Init => (moves, pushes),
-            MoveType::Move => (moves + 1, pushes),
-            MoveType::Push => (moves, pushes + 1),
-        });
-    let won = dynamic_lvl
-        .last()
-        .unwrap()
-        .1
-        .boxes
-        .keys()
-        .all(|pos| static_lvl.0.goals.contains(pos));
-
-    text.0 = if won {
-        format!("Victory! Moves: {} | Pushes: {}", moves, pushes)
-    } else {
-        format!("Moves: {} | Pushes: {}", moves, pushes)
-    };
-}
-
 fn match_input(keyboard: &ButtonInput<KeyCode>) -> Option<Direction> {
     if keyboard.just_pressed(KeyCode::ArrowUp) || keyboard.just_pressed(KeyCode::KeyK) {
         Some(Direction::UP)
@@ -360,4 +273,44 @@ fn grid_to_world(pos: usize, width: usize, height: usize, z: f32) -> Vec3 {
         offset_y - pos.y as f32 * TILE_SIZE,
         z,
     )
+}
+
+pub fn discover_level_packs(mut commands: Commands) {
+    let packs = discover_level_packs_in_dir(Path::new("bevyban-game/assets/levels").to_path_buf());
+
+    info!("Found {} level packs", packs.len());
+
+    for pack in &packs {
+        info!("  {}", pack.name);
+    }
+
+    if !packs.is_empty() {
+        info!("Found initial level pack");
+        let index = 0;
+        commands.insert_resource(TargetLevelPack { index });
+    }
+    commands.insert_resource(LevelPacks { packs });
+}
+
+fn load_target_pack(
+    mut commands: Commands,
+    packs: Res<LevelPacks>,
+    target_pack: If<Res<TargetLevelPack>>,
+    asset_server: Res<AssetServer>,
+    mut target_level: ResMut<TargetLevel>,
+) {
+    if !target_pack.is_changed() {
+        return;
+    }
+
+    let pack = &packs.packs[target_pack.index];
+
+    info!("Loading level pack: {}", pack.name);
+
+    target_level.level = 1;
+    target_level.spawned = false;
+    commands.insert_resource(CurrentLevelPack {
+        index: target_pack.index,
+        handle: asset_server.load(pack.path.clone()),
+    });
 }

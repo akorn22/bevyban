@@ -1,3 +1,5 @@
+use crate::loader::{LevelPack, LevelPackInfo};
+use bevy::asset::Handle;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::{Deref, DerefMut, Entity, Resource};
 use bevy::tasks::Task;
@@ -6,6 +8,8 @@ use bevyban_core::{Direction, MoveType};
 use bevyban_solver::common::SolverResult;
 use bevyban_solver::progress::ProgressReport;
 use crossbeam::channel::Receiver;
+use std::collections::VecDeque;
+use std::time::Instant;
 
 #[derive(Resource, Debug)]
 pub struct SolutionTask {
@@ -29,4 +33,31 @@ pub struct StaticLevel(pub bevyban_core::StaticLevel);
 pub struct MoveEntityState {
     pub player: Pos,
     pub boxes: HashMap<Pos, Entity>,
+}
+
+#[derive(Resource)]
+pub struct ProgressStats {
+    pub samples: VecDeque<(Instant, usize, usize, usize, usize, usize)>,
+}
+
+#[derive(Resource, Debug)]
+pub struct LevelPacks {
+    pub packs: Vec<LevelPackInfo>,
+}
+
+#[derive(Resource)]
+pub struct CurrentLevelPack {
+    pub index: usize,
+    pub handle: Handle<LevelPack>,
+}
+
+#[derive(Resource, Debug)]
+pub struct TargetLevel {
+    pub level: usize,
+    pub spawned: bool,
+}
+
+#[derive(Resource)]
+pub struct TargetLevelPack {
+    pub index: usize,
 }

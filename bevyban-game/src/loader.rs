@@ -14,7 +14,8 @@ pub struct SokobanLevelLoader;
 use bevy::tasks::ConditionalSendFuture;
 
 use bevyban_core::{LevelIR, LevelParseError, parse_sok};
-use std::fmt;
+use std::path::PathBuf;
+use std::{fmt, fs};
 
 #[derive(Debug)]
 pub enum LevelLoadError {
@@ -66,7 +67,7 @@ impl AssetLoader for SokobanLevelLoader {
 
             let text = String::from_utf8(bytes).map_err(LevelLoadError::Utf8)?;
 
-            let levels = match load_context.path().get_full_extension().as_deref() {
+            let levels = match load_context.path().get_full_extension() {
                 Some("sok" | "xsb") => parse_sok(&text).map_err(LevelLoadError::Parse)?,
 
                 _ => return Err(LevelLoadError::UnknownFormat),
@@ -79,4 +80,40 @@ impl AssetLoader for SokobanLevelLoader {
     fn extensions(&self) -> &[&str] {
         &["sok", "xsb"]
     }
+}
+
+#[derive(Debug, Clone)]
+pub struct LevelPackInfo {
+    pub name: String,
+    pub path: String,
+}
+
+pub fn discover_level_packs_in_dir(dir: PathBuf) -> Vec<LevelPackInfo> {
+    let mut packs = fs::read_dir(dir)
+        .expect("Failed to read assets/levels")
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let path = entry.path();
+
+            let extension = path.extension().and_then(|ext| ext.to_str())?;
+
+            if !matches!(extension, "sok" | "xsb") {
+                return None;
+            }
+
+            let name = path.file_stem().and_then(|name| name.to_str())?.to_owned();
+
+            let path = path
+                .strip_prefix("bevyban-game/assets")
+                .ok()?
+                .to_string_lossy()
+                .replace('\\', "/");
+
+            Some(LevelPackInfo { name, path })
+        })
+        .collect::<Vec<_>>();
+
+    packs.sort_by(|a, b| a.name.cmp(&b.name));
+
+    packs
 }
