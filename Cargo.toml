@@ -19,3 +19,5 @@ debug-assertions = false
 [profile.release]
 codegen-units = 1
 lto = "thin"
+# release with debug - mostly for perf
+debug = true

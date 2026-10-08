@@ -80,6 +80,10 @@ impl Direction {
     pub const RIGHT: Direction = Direction::new(1, 0);
     pub const UP: Direction = Direction::new(0, -1);
     pub const DOWN: Direction = Direction::new(0, 1);
+
+    pub fn opposite(&self) -> Self {
+        Self::new(-self.x, -self.y)
+    }
 }
 
 impl Neg for Direction {

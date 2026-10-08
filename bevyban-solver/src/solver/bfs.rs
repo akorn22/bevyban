@@ -1,9 +1,10 @@
 use crate::common::{
     DIRS, SokobanSolver, SolverResult, Zobrist, ZobristHash, calculate_zobrist_hash,
 };
+use crate::path::PlayerPathfinder;
 use crate::progress::{ProgressReport, ProgressReporter};
 use async_trait::async_trait;
-use bevy::platform::collections::{HashMap, HashSet};
+use bevy::platform::collections::HashSet;
 use bevyban_core::{Direction, MoveState, Pos, StaticLevel};
 use fixedbitset::FixedBitSet;
 use std::collections::VecDeque;
@@ -77,7 +78,8 @@ impl Hash for State {
 }
 
 struct Node {
-    state: State,
+    push: Direction,
+    from: Pos,
     parent: Option<usize>,
 }
 
@@ -112,110 +114,75 @@ pub fn get_reachable_positions(map: &StaticLevel, boxes: &FixedBitSet, player: P
     reachable
 }
 
-fn pushed_box(parent: &State, child: &State) -> Option<(Pos, Pos)> {
-    let from = parent.boxes.difference(&child.boxes).next().map(Pos)?;
-    let to = child.boxes.difference(&parent.boxes).next().map(Pos)?;
-
-    Some((from, to))
-}
-
-fn push_to_dir(from: Pos, to: Pos, map: &StaticLevel) -> Direction {
-    let from_x = from.0 % map.width;
-    let from_y = from.0 / map.width;
-
-    let to_x = to.0 % map.width;
-    let to_y = to.0 / map.width;
-
-    Direction::new(to_x as i8 - from_x as i8, to_y as i8 - from_y as i8)
-}
-
-fn find_player_path(
-    map: &StaticLevel,
-    boxes: &FixedBitSet,
-    start: Pos,
-    goal: Pos,
-) -> Option<Vec<Direction>> {
-    let mut queue = VecDeque::from([start]);
-    let mut parent: HashMap<Pos, (Pos, Direction)> = HashMap::new();
-
-    while let Some(pos) = queue.pop_front() {
-        if pos == goal {
-            let mut cur = goal;
-            let mut path = Vec::new();
-
-            while cur != start {
-                let (prev, dir) = parent[&cur];
-                path.push(dir);
-                cur = prev;
-            }
-
-            path.reverse();
-            return Some(path);
-        }
-
-        for dir in DIRS {
-            let Some(next) = pos.add_dir(dir, map.width, map.height) else {
-                continue;
-            };
-
-            if map.walls.contains(&next)
-                || boxes.contains(next.0)
-                || parent.contains_key(&next)
-                || next == start
-            {
-                continue;
-            }
-
-            parent.insert(next, (pos, dir));
-            queue.push_back(next);
-        }
-    }
-
-    None
-}
-
 fn reconstruct_path(
-    winning_idx: usize,
+    last_node: Option<usize>,
+    final_state: &State,
     initial_player_pos: Pos,
     nodes: &[Node],
     map: &StaticLevel,
 ) -> Vec<Direction> {
-    let mut indices = Vec::<usize>::new();
-    let mut current = Some(winning_idx);
+    let Some(mut node_idx) = last_node else {
+        return Vec::new();
+    };
 
-    while let Some(idx) = current {
-        indices.push(idx);
-        current = nodes[idx].parent;
-    }
-
-    indices.reverse();
-
+    let mut boxes = final_state.boxes.clone();
     let mut path = Vec::new();
-    let mut player = initial_player_pos;
+    let mut pathfinder = PlayerPathfinder::new(map);
 
-    for window in indices.windows(2) {
-        let parent = &nodes[window[0]].state;
-        let child = &nodes[window[1]].state;
+    let mut player;
 
-        let (from, to) =
-            pushed_box(parent, child).expect("adjacent states should differ by exactly one push");
+    loop {
+        let node = &nodes[node_idx];
 
-        let push_dir = push_to_dir(from, to, map);
+        let box_before = node
+            .from
+            .add_dir(node.push, map.width, map.height)
+            .expect("box position before push outside map");
 
-        let push_pos = from
-            .add_dir(-push_dir, map.width, map.height)
-            .expect("push position should be on board");
+        let box_after = box_before
+            .add_dir(node.push, map.width, map.height)
+            .expect("box position after push outside map");
 
-        let walk = find_player_path(map, &parent.boxes, player, push_pos)
-            .expect("push position should be reachable");
+        // Undo the push.
+        path.push(node.push.opposite());
 
-        path.extend(walk);
-        path.push(push_dir);
+        boxes.set(box_after.0, false);
+        boxes.set(box_before.0, true);
 
-        // After the push the player stands where the box was.
-        player = from;
+        player = node.from;
+
+        // Find the movement between this push and its parent.
+        let goal = match node.parent {
+            Some(parent_idx) => {
+                let parent = &nodes[parent_idx];
+
+                parent
+                    .from
+                    .add_dir(parent.push, map.width, map.height)
+                    .expect("parent player position outside map")
+            }
+
+            // For the root push, the previous player position is
+            // the actual initial player position.
+            None => initial_player_pos,
+        };
+
+        path.extend(pathfinder.find(map, &boxes, player, goal));
+
+        match node.parent {
+            Some(parent_idx) => {
+                node_idx = parent_idx;
+            }
+
+            None => break,
+        }
     }
 
+    // Reconstruction was backwards.
+    path.reverse();
+    for dir in &mut path {
+        *dir = dir.opposite();
+    }
     path
 }
 
@@ -258,14 +225,14 @@ impl SokobanSolver for BfsSolver {
         let initial_player_pos = initial.player;
         let init = State::from_movestate(initial, level, level.height * level.width, &self.zobrist);
 
-        // Tree of created states
+        // Tree of pushes for reconstruction
         let mut nodes = Vec::<Node>::new();
-        // Set of created states for faster lookup
+        // Transposition Table for lookup
         // INFO: There is a (very small) chance for collisions in the Zobrist Hash of two different states
         //       Maybe add some extra info for disambiguation
         let mut visited = HashSet::<ZobristHash>::new();
-        // Queue of created but unexplored states for bfs
-        let mut queue = VecDeque::<usize>::new();
+        // Queue of created but unexplored states and the index of their respective Node
+        let mut queue = VecDeque::<(State, Option<usize>)>::new();
 
         // Metrics
         let mut generated = 0;
@@ -273,14 +240,10 @@ impl SokobanSolver for BfsSolver {
         let goal_reachable = compute_statically_possible_squares(level);
 
         visited.insert(init.zobrist);
-        nodes.push(Node {
-            state: init,
-            parent: None,
-        });
-        queue.push_back(0);
+        queue.push_back((init, None));
 
         let mut expanded: usize = 0;
-        while let Some(node_idx) = queue.pop_front() {
+        while let Some((state, node)) = queue.pop_front() {
             if expanded.is_multiple_of(5_000) {
                 reporter.report_progress(&ProgressReport {
                     visited: visited.len(),
@@ -293,7 +256,7 @@ impl SokobanSolver for BfsSolver {
 
             expanded += 1;
 
-            if is_solved(level, &nodes[node_idx].state) {
+            if is_solved(level, &state) {
                 reporter.report_progress(&ProgressReport {
                     generated,
                     visited: visited.len(),
@@ -304,7 +267,8 @@ impl SokobanSolver for BfsSolver {
 
                 return SolverResult {
                     solution: Some(reconstruct_path(
-                        node_idx,
+                        node,
+                        &state,
                         initial_player_pos,
                         &nodes,
                         level,
@@ -319,18 +283,15 @@ impl SokobanSolver for BfsSolver {
                 };
             }
 
-            for position in get_reachable_positions(
-                level,
-                nodes[node_idx].state.boxes(),
-                nodes[node_idx].state.canonical_player(),
-            )
-            .ones()
+            for position in get_reachable_positions(level, state.boxes(), state.canonical_player())
+                .ones()
+                .map(Pos)
             {
                 for direction in DIRS.into_iter() {
                     match apply_push(
                         level,
-                        &nodes[node_idx].state,
-                        Pos(position),
+                        &state,
+                        position,
                         direction,
                         &goal_reachable,
                         &self.zobrist,
@@ -340,10 +301,11 @@ impl SokobanSolver for BfsSolver {
 
                             if visited.insert(next_state.zobrist) {
                                 nodes.push(Node {
-                                    state: next_state,
-                                    parent: Some(node_idx),
+                                    push: direction,
+                                    from: position,
+                                    parent: node,
                                 });
-                                queue.push_back(nodes.len() - 1);
+                                queue.push_back((next_state, Some(nodes.len() - 1)));
                             }
                         }
                         PushResult::DeadSquare => {

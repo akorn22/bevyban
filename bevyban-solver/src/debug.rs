@@ -1,6 +1,7 @@
 use bevyban_core::{Pos, StaticLevel};
 use fixedbitset::FixedBitSet;
 
+#[allow(dead_code)]
 pub fn format_bitset_map(bitset: &FixedBitSet, map: &StaticLevel) -> String {
     let mut output = String::new();
 
@@ -29,6 +30,7 @@ pub fn format_bitset_map(bitset: &FixedBitSet, map: &StaticLevel) -> String {
     output
 }
 
+#[allow(dead_code)]
 #[cfg(target_os = "linux")]
 pub fn rss_mb() -> usize {
     let status = std::fs::read_to_string("/proc/self/status").unwrap();
