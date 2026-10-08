@@ -260,13 +260,13 @@ fn try_move(
 
 fn match_input(keyboard: &ButtonInput<KeyCode>) -> Option<Direction> {
     if keyboard.just_pressed(KeyCode::ArrowUp) || keyboard.just_pressed(KeyCode::KeyK) {
-        Some(Direction::UP)
+        Some(Direction::Up)
     } else if keyboard.just_pressed(KeyCode::ArrowDown) || keyboard.just_pressed(KeyCode::KeyJ) {
-        Some(Direction::DOWN)
+        Some(Direction::Down)
     } else if keyboard.just_pressed(KeyCode::ArrowLeft) || keyboard.just_pressed(KeyCode::KeyH) {
-        Some(Direction::LEFT)
+        Some(Direction::Left)
     } else if keyboard.just_pressed(KeyCode::ArrowRight) || keyboard.just_pressed(KeyCode::KeyL) {
-        Some(Direction::RIGHT)
+        Some(Direction::Right)
     } else {
         None
     }

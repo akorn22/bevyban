@@ -35,13 +35,6 @@ pub struct SolverResult {
     pub stats: ProgressReport,
 }
 
-pub const DIRS: [Direction; 4] = [
-    Direction::new(-1, 0),
-    Direction::new(1, 0),
-    Direction::new(0, -1),
-    Direction::new(0, 1),
-];
-
 #[derive(Debug)]
 pub struct Zobrist {
     pub player: Vec<u64>,

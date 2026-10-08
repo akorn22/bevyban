@@ -8,7 +8,8 @@ pub struct Pos(pub usize);
 
 impl Pos {
     pub fn add_dir(self, dir: Direction, width: usize, height: usize) -> Option<Pos> {
-        let target = self.0 as isize + dir.x as isize + dir.y as isize * width as isize;
+        let (x, y) = dir.delta();
+        let target = self.0 as isize + x as isize + y as isize * width as isize;
 
         if target < 0 || target >= (width * height) as isize {
             return None;
@@ -76,25 +77,46 @@ pub enum MoveType {
     Push,
 }
 
-#[derive(Debug, Default, Clone, Copy)]
-pub struct Direction {
-    pub x: i8,
-    pub y: i8,
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum Direction {
+    Left = 0,
+    Up = 1,
+    Right = 2,
+    Down = 3,
 }
 
 impl Direction {
+    pub const DIRS: [Direction; 4] = [
+        Direction::Left,
+        Direction::Up,
+        Direction::Right,
+        Direction::Down,
+    ];
+
     #[inline(always)]
-    pub const fn new(x: i8, y: i8) -> Direction {
-        Self { x, y }
+    pub const fn index(self) -> usize {
+        self as usize
     }
 
-    pub const LEFT: Direction = Direction::new(-1, 0);
-    pub const RIGHT: Direction = Direction::new(1, 0);
-    pub const UP: Direction = Direction::new(0, -1);
-    pub const DOWN: Direction = Direction::new(0, 1);
+    #[inline(always)]
+    pub const fn opposite(self) -> Self {
+        match self {
+            Direction::Left => Direction::Right,
+            Direction::Up => Direction::Down,
+            Direction::Right => Direction::Left,
+            Direction::Down => Direction::Up,
+        }
+    }
 
-    pub fn opposite(&self) -> Self {
-        Self::new(-self.x, -self.y)
+    #[inline(always)]
+    pub const fn delta(self) -> (i8, i8) {
+        match self {
+            Direction::Left => (-1, 0),
+            Direction::Up => (0, -1),
+            Direction::Right => (1, 0),
+            Direction::Down => (0, 1),
+        }
     }
 }
 
@@ -102,10 +124,7 @@ impl Neg for Direction {
     type Output = Self;
     #[inline]
     fn neg(self) -> Self {
-        Self {
-            x: self.x.neg(),
-            y: self.y.neg(),
-        }
+        self.opposite()
     }
 }
 

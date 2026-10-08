@@ -8,7 +8,7 @@ pub(crate) struct PlayerPathfinder {
 
     generation: u32,
 }
-use crate::common::DIRS;
+
 use bevyban_core::{Direction, Pos, StaticLevel};
 use fixedbitset::FixedBitSet;
 
@@ -19,7 +19,7 @@ impl PlayerPathfinder {
         Self {
             queue: Vec::with_capacity(size),
             parent: vec![Pos::default(); size],
-            parent_dir: vec![Direction::UP; size],
+            parent_dir: vec![Direction::Up; size],
             visited: vec![0; size],
             path: Vec::with_capacity(size),
             generation: 0,
@@ -61,7 +61,7 @@ impl PlayerPathfinder {
             let pos = self.queue[head];
             head += 1;
 
-            for dir in DIRS {
+            for dir in Direction::DIRS {
                 let Some(next) = pos.add_dir(dir, map.width, map.height) else {
                     continue;
                 };

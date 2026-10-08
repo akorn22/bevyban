@@ -1,6 +1,4 @@
-use crate::common::{
-    DIRS, SokobanSolver, SolverResult, Zobrist, ZobristHash, calculate_zobrist_hash,
-};
+use crate::common::{SokobanSolver, SolverResult, Zobrist, ZobristHash, calculate_zobrist_hash};
 use crate::path::PlayerPathfinder;
 use crate::progress::{ProgressReport, ProgressReporter};
 use async_trait::async_trait;
@@ -216,7 +214,7 @@ impl BfsSolver {
         self.reachable_visited[player.0] = generation;
 
         while let Some(pos) = self.reachable_stack.pop() {
-            for dir in DIRS {
+            for dir in Direction::DIRS {
                 let Some(next) = Pos(pos).add_dir(dir, map.width, map.height) else {
                     continue;
                 };
@@ -255,7 +253,7 @@ impl BfsSolver {
         while let Some(pos) = self.reachable_stack.pop() {
             canonical = canonical.min(pos);
 
-            for dir in DIRS {
+            for dir in Direction::DIRS {
                 let Some(next) = Pos(pos).add_dir(dir, map.width, map.height) else {
                     continue;
                 };
@@ -394,7 +392,7 @@ impl SokobanSolver for BfsSolver {
             for i in 0..reachable_len {
                 let position = Pos(self.reachable_positions[i]);
 
-                for direction in DIRS.into_iter() {
+                for direction in Direction::DIRS {
                     match self.apply_push(level, &state, position, direction, &goal_reachable) {
                         PushResult::Success(next_state) => {
                             generated += 1;
@@ -448,7 +446,7 @@ fn compute_statically_possible_squares(map: &StaticLevel) -> FixedBitSet {
     }
 
     while let Some(box_pos) = queue.pop_front() {
-        for dir in DIRS {
+        for dir in Direction::DIRS {
             // In the forward direction:
             //
             // player -> box -> destination
