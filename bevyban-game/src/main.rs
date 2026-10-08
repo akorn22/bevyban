@@ -52,10 +52,10 @@ fn main() {
                 player_input,
                 sync_transforms,
                 update_hud,
-                spawn_level,
                 check_for_solution,
                 update_solver_progress,
                 load_target_pack,
+                spawn_level,
                 update_level_info,
             ),
         )
@@ -317,7 +317,7 @@ fn load_target_pack(
 
     info!("Loading level pack: {}", pack.name);
 
-    target_level.level = 1;
+    target_level.level = 0;
     target_level.spawned = false;
     commands.insert_resource(CurrentLevelPack {
         index: target_pack.index,
