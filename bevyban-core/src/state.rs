@@ -1,6 +1,6 @@
 use crate::LevelIR;
 use crate::level::{Occupant, Tile};
-use bevy::platform::collections::HashSet;
+use fixedbitset::FixedBitSet;
 use std::ops::Neg;
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq, Hash, Default)]
@@ -18,12 +18,23 @@ impl Pos {
     }
 }
 
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Clone)]
 pub struct StaticLevel {
-    pub walls: HashSet<Pos>,
-    pub goals: HashSet<Pos>,
+    pub walls: FixedBitSet,
+    pub goals: FixedBitSet,
     pub width: usize,
     pub height: usize,
+}
+
+impl StaticLevel {
+    pub fn new(width: usize, height: usize) -> Self {
+        Self {
+            walls: FixedBitSet::with_capacity(width * height),
+            goals: FixedBitSet::with_capacity(width * height),
+            width,
+            height,
+        }
+    }
 }
 
 #[derive(Debug, Default, Clone)]
@@ -37,14 +48,14 @@ impl MoveState {
         let mut t = MoveType::Move;
         let moved_player = self.player.add_dir(dir, level.width, level.height)?;
 
-        if level.walls.contains(&moved_player) {
+        if level.walls.contains(moved_player.0) {
             return None;
         }
 
         if let Some(box_idx) = self.boxes.iter().position(|&x| x == moved_player) {
             let moved_box = moved_player.add_dir(dir, level.width, level.height)?;
 
-            if level.walls.contains(&moved_box) || self.boxes.contains(&moved_box) {
+            if level.walls.contains(moved_box.0) || self.boxes.contains(&moved_box) {
                 return None;
             }
 
@@ -99,7 +110,7 @@ impl Neg for Direction {
 
 impl LevelIR {
     pub fn to_solver_level(&self) -> (StaticLevel, MoveState) {
-        let mut static_lvl = StaticLevel::default();
+        let mut static_lvl = StaticLevel::new(self.width, self.height);
         let mut boxes = Vec::new();
         let mut player = Pos(0);
 
@@ -114,11 +125,11 @@ impl LevelIR {
 
                 match self.tiles[idx] {
                     Tile::Wall => {
-                        static_lvl.walls.insert(Pos(idx));
+                        static_lvl.walls.insert(idx);
                     }
 
                     Tile::Goal(e) => {
-                        static_lvl.goals.insert(Pos(idx));
+                        static_lvl.goals.insert(idx);
                         match e {
                             Occupant::Box => {
                                 boxes.push(Pos(idx));

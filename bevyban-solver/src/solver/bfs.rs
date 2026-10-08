@@ -102,7 +102,7 @@ pub fn get_reachable_positions(map: &StaticLevel, boxes: &FixedBitSet, player: P
                 continue;
             };
 
-            if map.walls.contains(&next) || boxes.contains(next.0) || reachable.contains(next.0) {
+            if map.walls.contains(next.0) || boxes.contains(next.0) || reachable.contains(next.0) {
                 continue;
             }
 
@@ -188,7 +188,7 @@ fn reconstruct_path(
 
 #[inline]
 fn is_solved(map: &StaticLevel, state: &State) -> bool {
-    state.boxes.ones().all(|k| map.goals.contains(&Pos(k)))
+    state.boxes.ones().all(|b| map.goals.contains(b))
 }
 
 pub struct BfsSolver {
@@ -358,7 +358,7 @@ fn apply_push(
     };
 
     // Check if we would move a box inside a wall/other box
-    if state.boxes().contains(moved_box.0) || map.walls.contains(&moved_box) {
+    if state.boxes().contains(moved_box.0) || map.walls.contains(moved_box.0) {
         return PushResult::Invalid;
     }
 
@@ -383,8 +383,8 @@ fn compute_statically_possible_squares(map: &StaticLevel) -> FixedBitSet {
     let mut reachable = FixedBitSet::with_capacity(size);
     let mut queue = VecDeque::new();
 
-    for &goal in &map.goals {
-        reachable.insert(goal.0);
+    for goal in map.goals.ones() {
+        reachable.insert(goal);
         queue.push_back(goal);
     }
 
@@ -398,7 +398,7 @@ fn compute_statically_possible_squares(map: &StaticLevel) -> FixedBitSet {
             // box position is behind it and the player needs to
             // stand beyond it.
 
-            let Some(box_from) = box_pos.add_dir(-dir, map.width, map.height) else {
+            let Some(box_from) = Pos(box_pos).add_dir(-dir, map.width, map.height) else {
                 continue;
             };
 
@@ -406,13 +406,13 @@ fn compute_statically_possible_squares(map: &StaticLevel) -> FixedBitSet {
                 continue;
             };
 
-            if map.walls.contains(&box_from) || map.walls.contains(&player_from) {
+            if map.walls.contains(box_from.0) || map.walls.contains(player_from.0) {
                 continue;
             }
 
             if !reachable.contains(box_from.0) {
                 reachable.insert(box_from.0);
-                queue.push_back(box_from);
+                queue.push_back(box_from.0);
             }
         }
     }

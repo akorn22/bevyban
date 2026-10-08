@@ -39,7 +39,7 @@ fn main() {
         .init_asset::<LevelPack>()
         .init_asset_loader::<SokobanLevelLoader>()
         .insert_resource(Time::<Fixed>::from_duration(Duration::from_millis(100)))
-        .insert_resource(StaticLevel::default())
+        // .insert_resource(StaticLevel::default())
         .insert_resource(TargetLevel {
             level: 0,
             spawned: false,
@@ -62,10 +62,12 @@ fn main() {
         .run();
 }
 
+#[allow(clippy::too_many_arguments)]
 fn player_input(
     keyboard: Res<ButtonInput<KeyCode>>,
     packs: Res<LevelPacks>,
-    static_lvl: Res<StaticLevel>,
+    // Maybe this should be an option?
+    static_lvl: If<Res<StaticLevel>>,
     solution: Option<Res<Solution>>,
     solution_task: Option<Res<SolutionTask>>,
     mut dynamic_lvl: If<ResMut<DynamicLevel>>,
@@ -151,8 +153,9 @@ fn player_input(
     }
 }
 
+#[allow(clippy::complexity)]
 fn sync_transforms(
-    static_lvl: Res<StaticLevel>,
+    static_lvl: If<Res<StaticLevel>>,
     dynamic_lvl: If<Res<DynamicLevel>>,
     mut player_query: Query<&mut Transform, (With<Player>, Without<BoxTile>)>,
     mut box_query: Query<(Entity, &mut Transform), (With<BoxTile>, Without<Player>)>,
@@ -225,7 +228,7 @@ fn try_move(
         .add_dir(direction, map.0.width, map.0.height)
         .unwrap();
 
-    if map.0.walls.contains(&moving_to) {
+    if map.0.walls.contains(moving_to.0) {
         return None;
     }
 
@@ -238,7 +241,7 @@ fn try_move(
 
     let next_over = moving_to.add_dir(direction, map.0.width, map.0.height)?;
 
-    if map.0.walls.contains(&next_over) || next_state.boxes.contains_key(&next_over) {
+    if map.0.walls.contains(next_over.0) || next_state.boxes.contains_key(&next_over) {
         return None;
     }
 

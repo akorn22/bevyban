@@ -70,7 +70,7 @@ impl PlayerPathfinder {
                     continue;
                 }
 
-                if map.walls.contains(&next) || boxes.contains(next.0) {
+                if map.walls.contains(next.0) || boxes.contains(next.0) {
                     continue;
                 }
 

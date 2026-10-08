@@ -11,7 +11,7 @@ use num_format::{Locale, ToFormattedString};
 use std::time::{Duration, Instant};
 
 pub fn update_hud(
-    static_lvl: Res<StaticLevel>,
+    static_lvl: If<Res<StaticLevel>>,
     dynamic_lvl: If<Res<DynamicLevel>>,
     mut query: Query<&mut Text, With<HudText>>,
 ) {
@@ -30,7 +30,7 @@ pub fn update_hud(
         .1
         .boxes
         .keys()
-        .all(|pos| static_lvl.0.goals.contains(pos));
+        .all(|pos| static_lvl.0.goals.contains(pos.0));
 
     text.0 = if won {
         format!("Victory! Moves: {} | Pushes: {}", moves, pushes)

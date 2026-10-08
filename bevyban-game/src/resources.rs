@@ -26,8 +26,14 @@ pub struct Solution {
 #[derive(Resource, Deref, DerefMut, Default, Debug)]
 pub struct DynamicLevel(pub Vec<(MoveType, MoveEntityState)>);
 
-#[derive(Resource, Debug, Deref, DerefMut, Default)]
+#[derive(Resource, Debug, Deref, DerefMut)]
 pub struct StaticLevel(pub bevyban_core::StaticLevel);
+
+impl StaticLevel {
+    pub fn new(width: usize, height: usize) -> Self {
+        Self(bevyban_core::StaticLevel::new(width, height))
+    }
+}
 
 #[derive(Debug, Default, Clone)]
 pub struct MoveEntityState {

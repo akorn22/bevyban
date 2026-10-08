@@ -64,13 +64,10 @@ pub fn spawn_level(
 }
 
 pub fn spawn_from_ir(commands: &mut Commands, ir: &LevelIR) {
-    let mut static_lvl = StaticLevel::default();
+    let mut static_lvl = StaticLevel::new(ir.width, ir.height);
     let mut dynamic_lvl = DynamicLevel::default();
     let mut boxes = HashMap::new();
     let mut player = Pos(0);
-
-    static_lvl.width = ir.width;
-    static_lvl.height = ir.height;
 
     let level_root = commands
         .spawn((LevelRoot, Transform::default(), Visible))
@@ -88,7 +85,7 @@ pub fn spawn_from_ir(commands: &mut Commands, ir: &LevelIR) {
 
                 match ir.tiles[idx] {
                     Tile::Wall => {
-                        static_lvl.walls.insert(Pos(idx));
+                        static_lvl.walls.insert(idx);
                         spawn_wall(parent, pos, ir.width, ir.height);
                     }
 
@@ -104,7 +101,7 @@ pub fn spawn_from_ir(commands: &mut Commands, ir: &LevelIR) {
                             }
                             Occupant::None => {}
                         }
-                        static_lvl.goals.insert(Pos(idx));
+                        static_lvl.goals.insert(idx);
                         spawn_goal(parent, pos, ir.width, ir.height);
                     }
 

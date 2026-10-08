@@ -9,11 +9,11 @@ pub fn format_bitset_map(bitset: &FixedBitSet, map: &StaticLevel) -> String {
         for x in 0..map.width {
             let pos = Pos(y * map.width + x);
 
-            let c = if map.walls.contains(&pos) {
+            let c = if map.walls.contains(pos.0) {
                 '#'
-            } else if map.goals.contains(&pos) && bitset.contains(pos.0) {
+            } else if map.goals.contains(pos.0) && bitset.contains(pos.0) {
                 '*'
-            } else if map.goals.contains(&pos) {
+            } else if map.goals.contains(pos.0) {
                 '.'
             } else if bitset.contains(pos.0) {
                 '·'
