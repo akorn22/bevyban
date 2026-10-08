@@ -149,8 +149,30 @@ fn is_solved(map: &StaticLevel, state: &State) -> bool {
 }
 
 pub struct BfsSolver {
+    /// Precomputed Zobrist hashing state used to compute hashes for solver states.
     zobrist: Zobrist,
+
+    /// Reusable DFS stack for flood-fill reachability calculations.
+    /// Capacity is retained between calculations to avoid repeated allocations.
     reachable_stack: Vec<usize>,
+
+    /// Reusable list of all positions reached by the current flood fill.
+    /// Used to iterate over possible player positions when generating pushes.
+    reachable_positions: Vec<usize>,
+
+    /// Per-position generation markers for flood-fill visitation.
+    ///
+    /// A position is considered visited in the current flood fill when its
+    /// value equals `reachable_generation`. This avoids clearing the entire
+    /// array between flood fills.
+    /// INFO: Will wrap after 4 billion generations, maybe change later
+    reachable_visited: Vec<u32>,
+
+    /// Generation number of the current flood fill.
+    ///
+    /// Incremented for every reachability calculation so that
+    /// `reachable_visited` can be reused without being cleared.
+    reachable_generation: u32,
 }
 
 impl BfsSolver {
@@ -158,6 +180,9 @@ impl BfsSolver {
         Self {
             zobrist: Zobrist::new(config.map_size),
             reachable_stack: Vec::with_capacity(config.map_size),
+            reachable_positions: Vec::with_capacity(config.map_size),
+            reachable_visited: vec![0; config.map_size],
+            reachable_generation: 0,
         }
     }
 }
@@ -179,12 +204,16 @@ impl BfsSolver {
         map: &StaticLevel,
         boxes: &FixedBitSet,
         player: Pos,
-    ) -> FixedBitSet {
-        self.reachable_stack.clear();
-        self.reachable_stack.push(player.0);
+    ) -> &[usize] {
+        self.reachable_generation += 1;
+        let generation = self.reachable_generation;
 
-        let mut reachable = FixedBitSet::with_capacity(map.height * map.width);
-        reachable.insert(player.0);
+        self.reachable_stack.clear();
+        self.reachable_positions.clear();
+
+        self.reachable_stack.push(player.0);
+        self.reachable_positions.push(player.0);
+        self.reachable_visited[player.0] = generation;
 
         while let Some(pos) = self.reachable_stack.pop() {
             for dir in DIRS {
@@ -194,31 +223,56 @@ impl BfsSolver {
 
                 if map.walls.contains(next.0)
                     || boxes.contains(next.0)
-                    || reachable.contains(next.0)
+                    || self.reachable_visited[next.0] == generation
                 {
                     continue;
                 }
 
-                reachable.insert(next.0);
+                self.reachable_visited[next.0] = generation;
                 self.reachable_stack.push(next.0);
+                self.reachable_positions.push(next.0);
             }
         }
 
-        reachable
+        &self.reachable_positions
     }
 
-    #[inline]
-    pub fn compute_canonical_player(
+    fn compute_canonical_player(
         &mut self,
         map: &StaticLevel,
         boxes: &FixedBitSet,
         player: Pos,
     ) -> Pos {
-        Pos(self
-            .get_reachable_positions(map, boxes, player)
-            .ones()
-            .next()
-            .expect("player position should always be reachable"))
+        self.reachable_generation += 1;
+        let generation = self.reachable_generation;
+
+        self.reachable_stack.clear();
+        self.reachable_stack.push(player.0);
+        self.reachable_visited[player.0] = generation;
+
+        let mut canonical = player.0;
+
+        while let Some(pos) = self.reachable_stack.pop() {
+            canonical = canonical.min(pos);
+
+            for dir in DIRS {
+                let Some(next) = Pos(pos).add_dir(dir, map.width, map.height) else {
+                    continue;
+                };
+
+                if map.walls.contains(next.0)
+                    || boxes.contains(next.0)
+                    || self.reachable_visited[next.0] == generation
+                {
+                    continue;
+                }
+
+                self.reachable_visited[next.0] = generation;
+                self.reachable_stack.push(next.0);
+            }
+        }
+
+        Pos(canonical)
     }
 
     fn apply_push(
@@ -333,11 +387,13 @@ impl SokobanSolver for BfsSolver {
                 };
             }
 
-            for position in self
+            let reachable_len = self
                 .get_reachable_positions(level, state.boxes(), state.canonical_player())
-                .ones()
-                .map(Pos)
-            {
+                .len();
+
+            for i in 0..reachable_len {
+                let position = Pos(self.reachable_positions[i]);
+
                 for direction in DIRS.into_iter() {
                     match self.apply_push(level, &state, position, direction, &goal_reachable) {
                         PushResult::Success(next_state) => {
