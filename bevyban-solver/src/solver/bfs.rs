@@ -18,20 +18,8 @@ struct State {
 }
 
 impl State {
-    fn from_movestate(
-        state: &MoveState,
-        map: &StaticLevel,
-        capacity: usize,
-        zobrist: &Zobrist,
-    ) -> Self {
-        let mut boxes = FixedBitSet::with_capacity(capacity);
-        state.boxes.iter().for_each(|p| {
-            boxes.insert(p.0);
-        });
-
-        let canonical_player = compute_canonical_player(map, &boxes, state.player);
-
-        Self::new(canonical_player, boxes, zobrist)
+    fn from_movestate(state: &MoveState, zobrist: &Zobrist, canonical_player: Pos) -> Self {
+        Self::new(canonical_player, state.boxes.clone(), zobrist)
     }
 
     pub fn new(canonical_player: Pos, boxes: FixedBitSet, zobrist: &Zobrist) -> Self {
@@ -81,37 +69,6 @@ struct Node {
     push: Direction,
     from: Pos,
     parent: Option<usize>,
-}
-
-#[inline]
-pub fn compute_canonical_player(map: &StaticLevel, boxes: &FixedBitSet, player: Pos) -> Pos {
-    Pos(get_reachable_positions(map, boxes, player)
-        .ones()
-        .next()
-        .expect("player position should always be reachable"))
-}
-
-pub fn get_reachable_positions(map: &StaticLevel, boxes: &FixedBitSet, player: Pos) -> FixedBitSet {
-    let mut stack = vec![player.0];
-    let mut reachable = FixedBitSet::with_capacity(map.height * map.width);
-    reachable.insert(player.0);
-
-    while let Some(pos) = stack.pop() {
-        for dir in DIRS {
-            let Some(next) = Pos(pos).add_dir(dir, map.width, map.height) else {
-                continue;
-            };
-
-            if map.walls.contains(next.0) || boxes.contains(next.0) || reachable.contains(next.0) {
-                continue;
-            }
-
-            reachable.insert(next.0);
-            stack.push(next.0);
-        }
-    }
-
-    reachable
 }
 
 fn reconstruct_path(
@@ -193,12 +150,14 @@ fn is_solved(map: &StaticLevel, state: &State) -> bool {
 
 pub struct BfsSolver {
     zobrist: Zobrist,
+    reachable_stack: Vec<usize>,
 }
 
 impl BfsSolver {
     pub fn new(config: &BfsConfig) -> Self {
         Self {
             zobrist: Zobrist::new(config.map_size),
+            reachable_stack: Vec::with_capacity(config.map_size),
         }
     }
 }
@@ -214,6 +173,96 @@ impl BfsConfig {
     }
 }
 
+impl BfsSolver {
+    fn get_reachable_positions(
+        &mut self,
+        map: &StaticLevel,
+        boxes: &FixedBitSet,
+        player: Pos,
+    ) -> FixedBitSet {
+        self.reachable_stack.clear();
+        self.reachable_stack.push(player.0);
+
+        let mut reachable = FixedBitSet::with_capacity(map.height * map.width);
+        reachable.insert(player.0);
+
+        while let Some(pos) = self.reachable_stack.pop() {
+            for dir in DIRS {
+                let Some(next) = Pos(pos).add_dir(dir, map.width, map.height) else {
+                    continue;
+                };
+
+                if map.walls.contains(next.0)
+                    || boxes.contains(next.0)
+                    || reachable.contains(next.0)
+                {
+                    continue;
+                }
+
+                reachable.insert(next.0);
+                self.reachable_stack.push(next.0);
+            }
+        }
+
+        reachable
+    }
+
+    #[inline]
+    pub fn compute_canonical_player(
+        &mut self,
+        map: &StaticLevel,
+        boxes: &FixedBitSet,
+        player: Pos,
+    ) -> Pos {
+        Pos(self
+            .get_reachable_positions(map, boxes, player)
+            .ones()
+            .next()
+            .expect("player position should always be reachable"))
+    }
+
+    fn apply_push(
+        &mut self,
+        map: &StaticLevel,
+        state: &State,
+        player: Pos,
+        direction: Direction,
+        goal_reachable: &FixedBitSet,
+    ) -> PushResult {
+        let Some(moved_player) = player.add_dir(direction, map.width, map.height) else {
+            return PushResult::Invalid;
+        };
+
+        // Check if we move towards a box (this also removes walls)
+        if !state.boxes().contains(moved_player.0) {
+            return PushResult::Invalid;
+        }
+
+        let Some(moved_box) = moved_player.add_dir(direction, map.width, map.height) else {
+            return PushResult::Invalid;
+        };
+
+        // Check if we would move a box inside a wall/other box
+        if state.boxes().contains(moved_box.0) || map.walls.contains(moved_box.0) {
+            return PushResult::Invalid;
+        }
+
+        // Check if the box would be inside our precomputed dead squares
+        if !goal_reachable.contains(moved_box.0) {
+            return PushResult::DeadSquare;
+        }
+
+        let mut next = state.clone();
+        next.move_box(moved_player, moved_box, &self.zobrist);
+        next.set_canonical_player(
+            self.compute_canonical_player(map, next.boxes(), moved_player),
+            &self.zobrist,
+        );
+
+        PushResult::Success(next)
+    }
+}
+
 #[async_trait]
 impl SokobanSolver for BfsSolver {
     fn solve(
@@ -223,7 +272,8 @@ impl SokobanSolver for BfsSolver {
         reporter: &mut dyn ProgressReporter,
     ) -> SolverResult {
         let initial_player_pos = initial.player;
-        let init = State::from_movestate(initial, level, level.height * level.width, &self.zobrist);
+        let canonical_player = self.compute_canonical_player(level, &initial.boxes, initial.player);
+        let init = State::from_movestate(initial, &self.zobrist, canonical_player);
 
         // Tree of pushes for reconstruction
         let mut nodes = Vec::<Node>::new();
@@ -283,19 +333,13 @@ impl SokobanSolver for BfsSolver {
                 };
             }
 
-            for position in get_reachable_positions(level, state.boxes(), state.canonical_player())
+            for position in self
+                .get_reachable_positions(level, state.boxes(), state.canonical_player())
                 .ones()
                 .map(Pos)
             {
                 for direction in DIRS.into_iter() {
-                    match apply_push(
-                        level,
-                        &state,
-                        position,
-                        direction,
-                        &goal_reachable,
-                        &self.zobrist,
-                    ) {
+                    match self.apply_push(level, &state, position, direction, &goal_reachable) {
                         PushResult::Success(next_state) => {
                             generated += 1;
 
@@ -334,47 +378,6 @@ enum PushResult {
     Success(State),
     DeadSquare,
     Invalid,
-}
-
-fn apply_push(
-    map: &StaticLevel,
-    state: &State,
-    player: Pos,
-    direction: Direction,
-    goal_reachable: &FixedBitSet,
-    zobrist: &Zobrist,
-) -> PushResult {
-    let Some(moved_player) = player.add_dir(direction, map.width, map.height) else {
-        return PushResult::Invalid;
-    };
-
-    // Check if we move towards a box (this also removes walls)
-    if !state.boxes().contains(moved_player.0) {
-        return PushResult::Invalid;
-    }
-
-    let Some(moved_box) = moved_player.add_dir(direction, map.width, map.height) else {
-        return PushResult::Invalid;
-    };
-
-    // Check if we would move a box inside a wall/other box
-    if state.boxes().contains(moved_box.0) || map.walls.contains(moved_box.0) {
-        return PushResult::Invalid;
-    }
-
-    // Check if the box would be inside our precomputed dead squares
-    if !goal_reachable.contains(moved_box.0) {
-        return PushResult::DeadSquare;
-    }
-
-    let mut next = state.clone();
-    next.move_box(moved_player, moved_box, zobrist);
-    next.set_canonical_player(
-        compute_canonical_player(map, next.boxes(), moved_player),
-        zobrist,
-    );
-
-    PushResult::Success(next)
 }
 
 fn compute_statically_possible_squares(map: &StaticLevel) -> FixedBitSet {

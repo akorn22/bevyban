@@ -15,6 +15,7 @@ use crate::solver::ChannelReporter;
 use crate::spawner::{TILE_SIZE, spawn_camera, spawn_hud, spawn_level};
 use crate::ui::{update_hud, update_level_info, update_solver_progress};
 use bevy::camera_controller::pan_camera::PanCameraPlugin;
+use bevy::ecs::schedule::FixedBitSet;
 use bevy::prelude::*;
 use bevy::tasks::AsyncComputeTaskPool;
 use bevy::tasks::futures::check_ready;
@@ -120,9 +121,15 @@ fn player_input(
     }
 
     let current_state = dynamic_lvl.last().unwrap();
+    let mut boxes = FixedBitSet::with_capacity(static_lvl.width * static_lvl.height);
+
+    for (pos, _) in &current_state.1.boxes {
+        boxes.insert(pos.0);
+    }
+
     let state = MoveState {
         player: current_state.1.player,
-        boxes: current_state.1.boxes.iter().map(|x| *x.0).collect(),
+        boxes,
     };
 
     if keyboard.just_pressed(KeyCode::KeyZ) {

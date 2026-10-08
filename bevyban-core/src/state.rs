@@ -40,7 +40,7 @@ impl StaticLevel {
 #[derive(Debug, Default, Clone)]
 pub struct MoveState {
     pub player: Pos,
-    pub boxes: Vec<Pos>,
+    pub boxes: FixedBitSet,
 }
 
 impl MoveState {
@@ -52,14 +52,15 @@ impl MoveState {
             return None;
         }
 
-        if let Some(box_idx) = self.boxes.iter().position(|&x| x == moved_player) {
+        if self.boxes.contains(moved_player.0) {
             let moved_box = moved_player.add_dir(dir, level.width, level.height)?;
 
-            if level.walls.contains(moved_box.0) || self.boxes.contains(&moved_box) {
+            if level.walls.contains(moved_box.0) || self.boxes.contains(moved_box.0) {
                 return None;
             }
 
-            self.boxes[box_idx] = moved_box;
+            self.boxes.set(moved_player.0, false);
+            self.boxes.set(moved_box.0, true);
             t = MoveType::Push;
         }
 
@@ -111,11 +112,8 @@ impl Neg for Direction {
 impl LevelIR {
     pub fn to_solver_level(&self) -> (StaticLevel, MoveState) {
         let mut static_lvl = StaticLevel::new(self.width, self.height);
-        let mut boxes = Vec::new();
+        let mut boxes = FixedBitSet::with_capacity(self.width * self.height);
         let mut player = Pos(0);
-
-        static_lvl.width = self.width;
-        static_lvl.height = self.height;
 
         let idx = |x: usize, y: usize| y * self.width + x;
 
@@ -132,7 +130,7 @@ impl LevelIR {
                         static_lvl.goals.insert(idx);
                         match e {
                             Occupant::Box => {
-                                boxes.push(Pos(idx));
+                                boxes.set(idx, true);
                             }
                             Occupant::Player => {
                                 player = Pos(idx);
@@ -143,7 +141,7 @@ impl LevelIR {
 
                     Tile::Floor(e) => match e {
                         Occupant::Box => {
-                            boxes.push(Pos(idx));
+                            boxes.set(idx, true);
                         }
                         Occupant::Player => {
                             player = Pos(idx);
