@@ -165,7 +165,6 @@ impl BfsSolver {
 
             scratch: ScratchBuffer {
                 reachable_stack: Vec::with_capacity(map_size),
-                reachable_positions: Vec::with_capacity(map_size),
                 reachable_visited: vec![0; map_size],
                 reachable_generation: 0,
                 canonical_visited: vec![0; map_size],
@@ -189,10 +188,6 @@ pub struct ScratchBuffer {
     /// Reusable DFS stack for flood-fill reachability calculations.
     /// Capacity is retained between calculations to avoid repeated allocations.
     reachable_stack: Vec<usize>,
-
-    /// Reusable list of all positions reached by the current flood fill.
-    /// Used to iterate over possible player positions when generating pushes.
-    reachable_positions: Vec<usize>,
 
     /// Per-position generation markers for flood-fill visitation.
     ///
@@ -226,20 +221,17 @@ impl<'a> BfsConfig<'a> {
     }
 }
 
-fn get_reachable_positions<'a>(
+fn update_reachable_positions(
     data: &LevelData,
-    scratch: &'a mut ScratchBuffer,
+    scratch: &mut ScratchBuffer,
     boxes: &FixedBitSet,
     player: Pos,
-) -> &'a [usize] {
+) {
     scratch.reachable_generation += 1;
     let generation = scratch.reachable_generation;
 
     scratch.reachable_stack.clear();
-    scratch.reachable_positions.clear();
-
     scratch.reachable_stack.push(player.0);
-    scratch.reachable_positions.push(player.0);
     scratch.reachable_visited[player.0] = generation;
 
     while let Some(pos) = scratch.reachable_stack.pop() {
@@ -257,11 +249,8 @@ fn get_reachable_positions<'a>(
 
             scratch.reachable_visited[next.0] = generation;
             scratch.reachable_stack.push(next.0);
-            scratch.reachable_positions.push(next.0);
         }
     }
-
-    &scratch.reachable_positions
 }
 
 fn compute_canonical_player(
@@ -481,22 +470,26 @@ impl SokobanSolver for BfsSolver {
                 };
             }
 
-            let reachable_len = {
-                let reachable = get_reachable_positions(
-                    &self.data,
-                    &mut self.scratch,
-                    state.boxes(),
-                    state.canonical_player(),
-                );
-                reachable.len()
-            };
+            update_reachable_positions(
+                &self.data,
+                &mut self.scratch,
+                state.boxes(),
+                state.canonical_player(),
+            );
 
             let old_generation = self.scratch.reachable_generation;
+            let (w, h) = (self.data.level.width, self.data.level.height);
 
-            for i in 0..reachable_len {
-                let position = Pos(self.scratch.reachable_positions[i]);
-
+            for box_pos in state.boxes().ones() {
                 for direction in Direction::DIRS {
+                    // Player must stand behind the box, on a reachable cell.
+                    let Some(position) = Pos(box_pos).add_dir(-direction, w, h) else {
+                        continue;
+                    };
+                    if self.scratch.reachable_visited[position.0] != old_generation {
+                        continue;
+                    }
+
                     match apply_push(
                         &self.data,
                         &mut self.scratch,
