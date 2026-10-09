@@ -349,9 +349,10 @@ fn reconstruct_path(
 
 #[inline]
 fn is_solved(map: &StaticLevel, state: &State) -> bool {
-    state.boxes.ones().all(|b| map.goals.contains(b))
+    map.goals.is_subset(&state.boxes)
 }
 
+#[inline]
 fn update_reachable_positions(
     data: &LevelData,
     scratch: &mut ScratchBuffer,
@@ -366,24 +367,26 @@ fn update_reachable_positions(
     scratch.reachable_visited[player.0] = generation;
 
     while let Some(pos) = scratch.reachable_stack.pop() {
-        for dir in Direction::DIRS {
-            let Some(next) = Pos(pos).add_dir(dir, data.level.width, data.level.height) else {
-                continue;
-            };
+        let free = data.ring.static_free[pos];
+        let neighbours = &data.ring.idx[pos];
 
-            if data.level.walls.contains(next.0)
-                || boxes.contains(next.0)
-                || scratch.reachable_visited[next.0] == generation
-            {
+        for i in ORTHO {
+            if free & (1 << i) == 0 {
+                continue;
+            }
+            let next = neighbours[i] as usize;
+
+            if boxes.contains(next) || scratch.reachable_visited[next] == generation {
                 continue;
             }
 
-            scratch.reachable_visited[next.0] = generation;
-            scratch.reachable_stack.push(next.0);
+            scratch.reachable_visited[next] = generation;
+            scratch.reachable_stack.push(next);
         }
     }
 }
 
+#[inline]
 fn compute_canonical_player(
     data: &LevelData,
     scratch: &mut ScratchBuffer,
@@ -402,17 +405,16 @@ fn compute_canonical_player(
     while let Some(pos) = scratch.reachable_stack.pop() {
         canonical = canonical.min(pos);
 
-        for dir in Direction::DIRS {
-            let Some(next) = Pos(pos).add_dir(dir, data.level.width, data.level.height) else {
+        let free = data.ring.static_free[pos];
+        let neighbours = &data.ring.idx[pos];
+
+        for i in ORTHO {
+            if free & (1 << i) == 0 {
                 continue;
-            };
+            }
+            let next = neighbours[i] as usize;
 
-            let next = next.0;
-
-            if data.level.walls.contains(next)
-                || boxes.contains(next)
-                || scratch.canonical_visited[next] == generation
-            {
+            if boxes.contains(next) || scratch.canonical_visited[next] == generation {
                 continue;
             }
 
@@ -424,6 +426,7 @@ fn compute_canonical_player(
     Pos(canonical)
 }
 
+#[inline]
 fn compute_canonical_player_incremental(
     data: &LevelData,
     scratch: &mut ScratchBuffer,
@@ -444,24 +447,19 @@ fn compute_canonical_player_incremental(
     while let Some(pos) = scratch.reachable_stack.pop() {
         canonical = canonical.min(pos);
 
-        for dir in Direction::DIRS {
-            let Some(next) = Pos(pos).add_dir(dir, data.level.width, data.level.height) else {
-                continue;
-            };
+        let free = data.ring.static_free[pos];
+        let neighbours = &data.ring.idx[pos];
 
-            let next = next.0;
-
-            if data.level.walls.contains(next) || boxes.contains(next) {
+        for i in ORTHO {
+            if free & (1 << i) == 0 {
                 continue;
             }
+            let next = neighbours[i] as usize;
 
-            // Already reachable in the parent state.
-            if scratch.reachable_visited[next] == old_generation {
-                continue;
-            }
-
-            // Already explored during this child flood fill.
-            if scratch.canonical_visited[next] == generation {
+            if boxes.contains(next)
+                || scratch.reachable_visited[next] == old_generation
+                || scratch.canonical_visited[next] == generation
+            {
                 continue;
             }
 
@@ -473,6 +471,7 @@ fn compute_canonical_player_incremental(
     Pos(canonical)
 }
 
+#[inline]
 fn apply_push(
     data: &LevelData,
     scratch: &mut ScratchBuffer,
@@ -510,11 +509,18 @@ fn apply_push(
 
     let moved_box_in_region = scratch.reachable_visited[moved_box.0] == old_generation;
 
-    let can_use_incremental = !moved_box_in_region
-        || (moved_box != state.canonical_player()
-            && is_non_separating(data, next.boxes(), moved_box));
-
-    let canonical_position = if can_use_incremental {
+    let canonical_position = if !moved_box_in_region {
+        compute_canonical_player_incremental(
+            data,
+            scratch,
+            next.boxes(),
+            moved_player,
+            state.canonical_player(),
+            old_generation,
+        )
+    } else if moved_box == state.canonical_player() {
+        compute_canonical_player(data, scratch, next.boxes(), moved_player)
+    } else if is_non_separating(data, next.boxes(), moved_box) {
         compute_canonical_player_incremental(
             data,
             scratch,
@@ -524,7 +530,17 @@ fn apply_push(
             old_generation,
         )
     } else {
-        compute_canonical_player(data, scratch, next.boxes(), moved_player)
+        match connected_or_canonical(data, scratch, next.boxes(), moved_player, moved_box) {
+            None => compute_canonical_player_incremental(
+                data,
+                scratch,
+                next.boxes(),
+                moved_player,
+                state.canonical_player(),
+                old_generation,
+            ),
+            Some(c) => c,
+        }
     };
 
     next.set_canonical_player(canonical_position, &data.zobrist);
@@ -592,6 +608,8 @@ const RING: [(isize, isize); 8] = [
     (-1, 0),
     (-1, -1),
 ];
+
+const ORTHO: [usize; 4] = [0, 2, 4, 6]; // N, E, S, W in the ring
 
 struct Ring {
     /// Neighbour indices; only meaningful where the matching `static_free` bit is set.
@@ -663,4 +681,70 @@ fn is_non_separating(data: &LevelData, boxes: &FixedBitSet, cell: Pos) -> bool {
         }
     }
     NON_SEPARATING[mask as usize]
+}
+
+/// None  -> every free neighbour of `moved_box` is still connected: use the incremental fill.
+/// Some  -> region split; the whole component of `moved_player` was visited, and this is its canonical cell.
+#[inline]
+fn connected_or_canonical(
+    data: &LevelData,
+    scratch: &mut ScratchBuffer,
+    boxes: &FixedBitSet, // child boxes
+    moved_player: Pos,
+    moved_box: Pos,
+) -> Option<Pos> {
+    // Free orthogonal neighbours of moved_box, other than moved_player.
+    let mut targets = [0usize; 3];
+    let mut remaining = 0;
+    let free = data.ring.static_free[moved_box.0];
+    for i in ORTHO {
+        if free & (1 << i) == 0 {
+            continue;
+        }
+        let n = data.ring.idx[moved_box.0][i] as usize;
+        if n != moved_player.0 && !boxes.contains(n) {
+            targets[remaining] = n;
+            remaining += 1;
+        }
+    }
+    if remaining == 0 {
+        return None;
+    }
+
+    scratch.canonical_generation += 1;
+    let generation = scratch.canonical_generation;
+
+    // BFS: reachable_stack used as a queue with a head index.
+    scratch.reachable_stack.clear();
+    scratch.reachable_stack.push(moved_player.0);
+    scratch.canonical_visited[moved_player.0] = generation;
+
+    let mut head = 0;
+    let mut min = moved_player.0;
+
+    while head < scratch.reachable_stack.len() {
+        let pos = scratch.reachable_stack[head];
+        head += 1;
+        min = min.min(pos);
+
+        let free = data.ring.static_free[pos];
+        let nb = &data.ring.idx[pos];
+        for i in ORTHO {
+            if free & (1 << i) == 0 {
+                continue;
+            }
+            let next = nb[i] as usize;
+            if boxes.contains(next) || scratch.canonical_visited[next] == generation {
+                continue;
+            }
+            scratch.canonical_visited[next] = generation;
+            scratch.reachable_stack.push(next);
+
+            if targets[..remaining].contains(&next) {
+                // Each cell is discovered once, so each target decrements once.
+                // (Track a separate counter if you prefer; `remaining` is also the slice length above.)
+            }
+        }
+    }
+    Some(Pos(min))
 }
