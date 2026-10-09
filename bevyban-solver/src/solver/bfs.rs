@@ -349,10 +349,9 @@ fn reconstruct_path(
 
 #[inline]
 fn is_solved(map: &StaticLevel, state: &State) -> bool {
-    map.goals.is_subset(&state.boxes)
+    state.boxes.ones().all(|b| map.goals.contains(b))
 }
 
-#[inline]
 fn update_reachable_positions(
     data: &LevelData,
     scratch: &mut ScratchBuffer,
@@ -386,7 +385,6 @@ fn update_reachable_positions(
     }
 }
 
-#[inline]
 fn compute_canonical_player(
     data: &LevelData,
     scratch: &mut ScratchBuffer,
@@ -426,7 +424,6 @@ fn compute_canonical_player(
     Pos(canonical)
 }
 
-#[inline]
 fn compute_canonical_player_incremental(
     data: &LevelData,
     scratch: &mut ScratchBuffer,
@@ -471,7 +468,6 @@ fn compute_canonical_player_incremental(
     Pos(canonical)
 }
 
-#[inline]
 fn apply_push(
     data: &LevelData,
     scratch: &mut ScratchBuffer,
@@ -509,18 +505,11 @@ fn apply_push(
 
     let moved_box_in_region = scratch.reachable_visited[moved_box.0] == old_generation;
 
-    let canonical_position = if !moved_box_in_region {
-        compute_canonical_player_incremental(
-            data,
-            scratch,
-            next.boxes(),
-            moved_player,
-            state.canonical_player(),
-            old_generation,
-        )
-    } else if moved_box == state.canonical_player() {
-        compute_canonical_player(data, scratch, next.boxes(), moved_player)
-    } else if is_non_separating(data, next.boxes(), moved_box) {
+    let can_use_incremental = !moved_box_in_region
+        || (moved_box != state.canonical_player()
+            && is_non_separating(data, next.boxes(), moved_box));
+
+    let canonical_position = if can_use_incremental {
         compute_canonical_player_incremental(
             data,
             scratch,
@@ -530,17 +519,7 @@ fn apply_push(
             old_generation,
         )
     } else {
-        match connected_or_canonical(data, scratch, next.boxes(), moved_player, moved_box) {
-            None => compute_canonical_player_incremental(
-                data,
-                scratch,
-                next.boxes(),
-                moved_player,
-                state.canonical_player(),
-                old_generation,
-            ),
-            Some(c) => c,
-        }
+        compute_canonical_player(data, scratch, next.boxes(), moved_player)
     };
 
     next.set_canonical_player(canonical_position, &data.zobrist);
@@ -681,70 +660,4 @@ fn is_non_separating(data: &LevelData, boxes: &FixedBitSet, cell: Pos) -> bool {
         }
     }
     NON_SEPARATING[mask as usize]
-}
-
-/// None  -> every free neighbour of `moved_box` is still connected: use the incremental fill.
-/// Some  -> region split; the whole component of `moved_player` was visited, and this is its canonical cell.
-#[inline]
-fn connected_or_canonical(
-    data: &LevelData,
-    scratch: &mut ScratchBuffer,
-    boxes: &FixedBitSet, // child boxes
-    moved_player: Pos,
-    moved_box: Pos,
-) -> Option<Pos> {
-    // Free orthogonal neighbours of moved_box, other than moved_player.
-    let mut targets = [0usize; 3];
-    let mut remaining = 0;
-    let free = data.ring.static_free[moved_box.0];
-    for i in ORTHO {
-        if free & (1 << i) == 0 {
-            continue;
-        }
-        let n = data.ring.idx[moved_box.0][i] as usize;
-        if n != moved_player.0 && !boxes.contains(n) {
-            targets[remaining] = n;
-            remaining += 1;
-        }
-    }
-    if remaining == 0 {
-        return None;
-    }
-
-    scratch.canonical_generation += 1;
-    let generation = scratch.canonical_generation;
-
-    // BFS: reachable_stack used as a queue with a head index.
-    scratch.reachable_stack.clear();
-    scratch.reachable_stack.push(moved_player.0);
-    scratch.canonical_visited[moved_player.0] = generation;
-
-    let mut head = 0;
-    let mut min = moved_player.0;
-
-    while head < scratch.reachable_stack.len() {
-        let pos = scratch.reachable_stack[head];
-        head += 1;
-        min = min.min(pos);
-
-        let free = data.ring.static_free[pos];
-        let nb = &data.ring.idx[pos];
-        for i in ORTHO {
-            if free & (1 << i) == 0 {
-                continue;
-            }
-            let next = nb[i] as usize;
-            if boxes.contains(next) || scratch.canonical_visited[next] == generation {
-                continue;
-            }
-            scratch.canonical_visited[next] = generation;
-            scratch.reachable_stack.push(next);
-
-            if targets[..remaining].contains(&next) {
-                // Each cell is discovered once, so each target decrements once.
-                // (Track a separate counter if you prefer; `remaining` is also the slice length above.)
-            }
-        }
-    }
-    Some(Pos(min))
 }
