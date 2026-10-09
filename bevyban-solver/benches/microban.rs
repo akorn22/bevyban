@@ -39,7 +39,7 @@ fn benchmark_solver<S>(
 
         let solution = result.solution.map_or_else(
             || Some((0u64, 0u64)),
-            |s| validate_solution(level, start, &*s),
+            |s| validate_solution(level, start, &s),
         );
 
         print_metrics(&result.stats, solution);
