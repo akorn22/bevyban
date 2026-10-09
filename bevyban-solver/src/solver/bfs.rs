@@ -8,6 +8,212 @@ use fixedbitset::FixedBitSet;
 use std::collections::VecDeque;
 use std::hash::{Hash, Hasher};
 
+#[derive(Debug)]
+pub struct BfsConfig<'a> {
+    level: &'a StaticLevel,
+}
+
+impl<'a> BfsConfig<'a> {
+    pub fn new(level: &'a StaticLevel) -> Self {
+        Self { level }
+    }
+}
+
+pub struct BfsSolver {
+    data: LevelData,
+    scratch: ScratchBuffer,
+}
+
+impl BfsSolver {
+    pub fn new(config: &BfsConfig) -> Self {
+        let map_size = config.level.width * config.level.height;
+
+        Self {
+            data: LevelData {
+                level: config.level.clone(),
+                zobrist: Zobrist::new(map_size),
+                goal_reachable: compute_statically_possible_squares(config.level),
+                ring: build_ring(config.level),
+            },
+
+            scratch: ScratchBuffer {
+                reachable_stack: Vec::with_capacity(map_size),
+                reachable_visited: vec![0; map_size],
+                reachable_generation: 0,
+                canonical_visited: vec![0; map_size],
+                canonical_generation: 0,
+            },
+        }
+    }
+}
+
+pub struct LevelData {
+    /// The level this solver solves
+    level: StaticLevel,
+    /// Precomputed Zobrist hashing state used to compute hashes for solver states.
+    zobrist: Zobrist,
+    /// Precomputed solvable box positions, a box not in this set makes the state unsolvable.
+    goal_reachable: FixedBitSet,
+    ring: Ring,
+}
+
+pub struct ScratchBuffer {
+    /// Reusable DFS stack for flood-fill reachability calculations.
+    /// Capacity is retained between calculations to avoid repeated allocations.
+    reachable_stack: Vec<usize>,
+
+    /// Per-position generation markers for flood-fill visitation.
+    ///
+    /// A position is considered visited in the current flood fill when its
+    /// value equals `reachable_generation`. This avoids clearing the entire
+    /// array between flood fills.
+    /// INFO: Will wrap after 4 billion generations, maybe change later
+    reachable_visited: Vec<u32>,
+
+    /// Generation number of the current flood fill.
+    ///
+    /// Incremented for every reachability calculation so that
+    /// `reachable_visited` can be reused without being cleared.
+    reachable_generation: u32,
+
+    /// Per-position generation markers used by post-push canonicalization.
+    canonical_visited: Vec<u32>,
+
+    /// Generation number for post-push canonicalization flood fills.
+    canonical_generation: u32,
+}
+
+#[async_trait]
+impl SokobanSolver for BfsSolver {
+    fn solve(&mut self, initial: &MoveState, reporter: &mut dyn ProgressReporter) -> SolverResult {
+        let initial_player_pos = initial.player;
+        let canonical_player = compute_canonical_player(
+            &self.data,
+            &mut self.scratch,
+            &initial.boxes,
+            initial.player,
+        );
+        let init = State::from_movestate(initial, &self.data.zobrist, canonical_player);
+
+        // Tree of pushes for reconstruction
+        let mut nodes = Vec::<Node>::new();
+        // Transposition Table for lookup
+        // INFO: There is a (very small) chance for collisions in the Zobrist Hash of two different states
+        //       Maybe add some extra info for disambiguation
+        let mut visited = HashSet::<ZobristHash>::new();
+        // Queue of created but unexplored states and the index of their respective Node
+        let mut queue = VecDeque::<(State, Option<usize>)>::new();
+
+        // Metrics
+        let mut generated = 0;
+        let mut pruned_dead_square = 0;
+
+        visited.insert(init.zobrist);
+        queue.push_back((init, None));
+
+        let mut expanded: usize = 0;
+        while let Some((state, node)) = queue.pop_front() {
+            if expanded.is_multiple_of(5_000) {
+                reporter.report_progress(&ProgressReport {
+                    visited: visited.len(),
+                    frontier: queue.len(),
+                    expanded,
+                    generated,
+                    pruned_dead_square,
+                });
+            }
+
+            expanded += 1;
+
+            if is_solved(&self.data.level, &state) {
+                reporter.report_progress(&ProgressReport {
+                    generated,
+                    visited: visited.len(),
+                    frontier: queue.len(),
+                    expanded,
+                    pruned_dead_square,
+                });
+
+                return SolverResult {
+                    solution: Some(reconstruct_path(
+                        node,
+                        &state,
+                        initial_player_pos,
+                        &nodes,
+                        &self.data.level,
+                    )),
+                    stats: ProgressReport {
+                        generated,
+                        visited: visited.len(),
+                        frontier: queue.len(),
+                        expanded,
+                        pruned_dead_square,
+                    },
+                };
+            }
+
+            update_reachable_positions(
+                &self.data,
+                &mut self.scratch,
+                state.boxes(),
+                state.canonical_player(),
+            );
+
+            let old_generation = self.scratch.reachable_generation;
+            let (w, h) = (self.data.level.width, self.data.level.height);
+
+            for box_pos in state.boxes().ones() {
+                for direction in Direction::DIRS {
+                    // Player must stand behind the box, on a reachable cell.
+                    let Some(position) = Pos(box_pos).add_dir(-direction, w, h) else {
+                        continue;
+                    };
+                    if self.scratch.reachable_visited[position.0] != old_generation {
+                        continue;
+                    }
+
+                    match apply_push(
+                        &self.data,
+                        &mut self.scratch,
+                        &state,
+                        position,
+                        direction,
+                        old_generation,
+                    ) {
+                        PushResult::Success(next_state) => {
+                            generated += 1;
+
+                            if visited.insert(next_state.zobrist) {
+                                nodes.push(Node {
+                                    push: direction,
+                                    from: position,
+                                    parent: node,
+                                });
+                                queue.push_back((next_state, Some(nodes.len() - 1)));
+                            }
+                        }
+                        PushResult::DeadSquare => {
+                            pruned_dead_square += 1;
+                        }
+                        PushResult::Invalid => {}
+                    }
+                }
+            }
+        }
+
+        SolverResult {
+            solution: None,
+            stats: ProgressReport {
+                visited: visited.len(),
+                frontier: queue.len(),
+                expanded,
+                generated,
+                pruned_dead_square,
+            },
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct State {
     canonical_player: Pos,
@@ -144,81 +350,6 @@ fn reconstruct_path(
 #[inline]
 fn is_solved(map: &StaticLevel, state: &State) -> bool {
     state.boxes.ones().all(|b| map.goals.contains(b))
-}
-
-pub struct BfsSolver {
-    data: LevelData,
-    scratch: ScratchBuffer,
-}
-
-impl BfsSolver {
-    pub fn new(config: &BfsConfig) -> Self {
-        let map_size = config.level.width * config.level.height;
-
-        Self {
-            data: LevelData {
-                level: config.level.clone(),
-                zobrist: Zobrist::new(map_size),
-                goal_reachable: compute_statically_possible_squares(config.level),
-                ring: build_ring(config.level),
-            },
-
-            scratch: ScratchBuffer {
-                reachable_stack: Vec::with_capacity(map_size),
-                reachable_visited: vec![0; map_size],
-                reachable_generation: 0,
-                canonical_visited: vec![0; map_size],
-                canonical_generation: 0,
-            },
-        }
-    }
-}
-
-pub struct LevelData {
-    /// The level this solver solves
-    level: StaticLevel,
-    /// Precomputed Zobrist hashing state used to compute hashes for solver states.
-    zobrist: Zobrist,
-    /// Precomputed solvable box positions, a box not in this set makes the state unsolvable.
-    goal_reachable: FixedBitSet,
-    ring: Ring,
-}
-
-pub struct ScratchBuffer {
-    /// Reusable DFS stack for flood-fill reachability calculations.
-    /// Capacity is retained between calculations to avoid repeated allocations.
-    reachable_stack: Vec<usize>,
-
-    /// Per-position generation markers for flood-fill visitation.
-    ///
-    /// A position is considered visited in the current flood fill when its
-    /// value equals `reachable_generation`. This avoids clearing the entire
-    /// array between flood fills.
-    /// INFO: Will wrap after 4 billion generations, maybe change later
-    reachable_visited: Vec<u32>,
-
-    /// Generation number of the current flood fill.
-    ///
-    /// Incremented for every reachability calculation so that
-    /// `reachable_visited` can be reused without being cleared.
-    reachable_generation: u32,
-
-    /// Per-position generation markers used by post-push canonicalization.
-    canonical_visited: Vec<u32>,
-
-    /// Generation number for post-push canonicalization flood fills.
-    canonical_generation: u32,
-}
-
-#[derive(Debug)]
-pub struct BfsConfig<'a> {
-    level: &'a StaticLevel,
-}
-
-impl<'a> BfsConfig<'a> {
-    pub fn new(level: &'a StaticLevel) -> Self {
-        Self { level }
-    }
 }
 
 fn update_reachable_positions(
@@ -399,137 +530,6 @@ fn apply_push(
     next.set_canonical_player(canonical_position, &data.zobrist);
 
     PushResult::Success(next)
-}
-
-#[async_trait]
-impl SokobanSolver for BfsSolver {
-    fn solve(&mut self, initial: &MoveState, reporter: &mut dyn ProgressReporter) -> SolverResult {
-        let initial_player_pos = initial.player;
-        let canonical_player = compute_canonical_player(
-            &self.data,
-            &mut self.scratch,
-            &initial.boxes,
-            initial.player,
-        );
-        let init = State::from_movestate(initial, &self.data.zobrist, canonical_player);
-
-        // Tree of pushes for reconstruction
-        let mut nodes = Vec::<Node>::new();
-        // Transposition Table for lookup
-        // INFO: There is a (very small) chance for collisions in the Zobrist Hash of two different states
-        //       Maybe add some extra info for disambiguation
-        let mut visited = HashSet::<ZobristHash>::new();
-        // Queue of created but unexplored states and the index of their respective Node
-        let mut queue = VecDeque::<(State, Option<usize>)>::new();
-
-        // Metrics
-        let mut generated = 0;
-        let mut pruned_dead_square = 0;
-
-        visited.insert(init.zobrist);
-        queue.push_back((init, None));
-
-        let mut expanded: usize = 0;
-        while let Some((state, node)) = queue.pop_front() {
-            if expanded.is_multiple_of(5_000) {
-                reporter.report_progress(&ProgressReport {
-                    visited: visited.len(),
-                    frontier: queue.len(),
-                    expanded,
-                    generated,
-                    pruned_dead_square,
-                });
-            }
-
-            expanded += 1;
-
-            if is_solved(&self.data.level, &state) {
-                reporter.report_progress(&ProgressReport {
-                    generated,
-                    visited: visited.len(),
-                    frontier: queue.len(),
-                    expanded,
-                    pruned_dead_square,
-                });
-
-                return SolverResult {
-                    solution: Some(reconstruct_path(
-                        node,
-                        &state,
-                        initial_player_pos,
-                        &nodes,
-                        &self.data.level,
-                    )),
-                    stats: ProgressReport {
-                        generated,
-                        visited: visited.len(),
-                        frontier: queue.len(),
-                        expanded,
-                        pruned_dead_square,
-                    },
-                };
-            }
-
-            update_reachable_positions(
-                &self.data,
-                &mut self.scratch,
-                state.boxes(),
-                state.canonical_player(),
-            );
-
-            let old_generation = self.scratch.reachable_generation;
-            let (w, h) = (self.data.level.width, self.data.level.height);
-
-            for box_pos in state.boxes().ones() {
-                for direction in Direction::DIRS {
-                    // Player must stand behind the box, on a reachable cell.
-                    let Some(position) = Pos(box_pos).add_dir(-direction, w, h) else {
-                        continue;
-                    };
-                    if self.scratch.reachable_visited[position.0] != old_generation {
-                        continue;
-                    }
-
-                    match apply_push(
-                        &self.data,
-                        &mut self.scratch,
-                        &state,
-                        position,
-                        direction,
-                        old_generation,
-                    ) {
-                        PushResult::Success(next_state) => {
-                            generated += 1;
-
-                            if visited.insert(next_state.zobrist) {
-                                nodes.push(Node {
-                                    push: direction,
-                                    from: position,
-                                    parent: node,
-                                });
-                                queue.push_back((next_state, Some(nodes.len() - 1)));
-                            }
-                        }
-                        PushResult::DeadSquare => {
-                            pruned_dead_square += 1;
-                        }
-                        PushResult::Invalid => {}
-                    }
-                }
-            }
-        }
-
-        SolverResult {
-            solution: None,
-            stats: ProgressReport {
-                visited: visited.len(),
-                frontier: queue.len(),
-                expanded,
-                generated,
-                pruned_dead_square,
-            },
-        }
-    }
 }
 
 enum PushResult {
