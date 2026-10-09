@@ -137,11 +137,9 @@ fn player_input(
         let thread_pool = AsyncComputeTaskPool::get();
         let static_lvl = static_lvl.0.clone();
         let (sender, receiver) = crossbeam::channel::unbounded();
-        let mut solver =
-            SolverConfig::Bfs(BfsConfig::new(static_lvl.width * static_lvl.height)).create();
-        let task = thread_pool.spawn(async move {
-            solver.solve(&static_lvl, &state, &mut ChannelReporter::new(sender))
-        });
+        let mut solver = SolverConfig::Bfs(BfsConfig::new(&static_lvl)).create();
+        let task = thread_pool
+            .spawn(async move { solver.solve(&state, &mut ChannelReporter::new(sender)) });
         commands.insert_resource(SolutionTask { task, receiver });
         commands.insert_resource(ProgressStats {
             samples: VecDeque::new(),

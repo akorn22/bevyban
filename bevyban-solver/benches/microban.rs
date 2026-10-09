@@ -24,8 +24,7 @@ fn benchmark_solver<S>(
             b.iter_batched(
                 || create_solver(level),
                 |mut solver| {
-                    let result =
-                        solver.solve(black_box(level), black_box(start), &mut NoopReporter);
+                    let result = solver.solve(black_box(start), &mut NoopReporter);
 
                     black_box(&result);
                     last_result = Some(result);
@@ -65,7 +64,7 @@ fn criterion_benchmark(c: &mut Criterion) {
     group.sample_size(50);
 
     benchmark_solver(&mut group, "BFS", &levels, |level| {
-        SolverConfig::Bfs(BfsConfig::new(level.width * level.height)).create()
+        SolverConfig::Bfs(BfsConfig::new(level)).create()
     });
 
     group.finish();

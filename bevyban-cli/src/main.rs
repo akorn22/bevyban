@@ -96,11 +96,11 @@ fn main() {
         let mut solver = match args.solver {
             Solver::Bfs => {
                 println!("Solver: BFS");
-                SolverConfig::Bfs(BfsConfig::new(level.width * level.height)).create()
+                SolverConfig::Bfs(BfsConfig::new(&level)).create()
             }
         };
 
-        let result = solver.solve(&level, &init, &mut NoopReporter);
+        let result = solver.solve(&init, &mut NoopReporter);
 
         println!("Solving finished.");
 

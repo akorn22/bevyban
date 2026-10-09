@@ -9,20 +9,15 @@ use std::hash::Hash;
 
 #[async_trait]
 pub trait SokobanSolver: Send {
-    fn solve(
-        &mut self,
-        level: &StaticLevel,
-        initial: &MoveState,
-        reporter: &mut dyn ProgressReporter,
-    ) -> SolverResult;
+    fn solve(&mut self, initial: &MoveState, reporter: &mut dyn ProgressReporter) -> SolverResult;
 }
 
 #[derive(Debug)]
-pub enum SolverConfig {
-    Bfs(BfsConfig),
+pub enum SolverConfig<'a> {
+    Bfs(BfsConfig<'a>),
 }
 
-impl SolverConfig {
+impl SolverConfig<'_> {
     pub fn create(&self) -> Box<dyn SokobanSolver> {
         match self {
             Self::Bfs(config) => Box::new(BfsSolver::new(config)),

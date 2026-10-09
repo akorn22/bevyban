@@ -147,9 +147,45 @@ fn is_solved(map: &StaticLevel, state: &State) -> bool {
 }
 
 pub struct BfsSolver {
+    data: LevelData,
+    scratch: ScratchBuffer,
+}
+
+impl BfsSolver {
+    pub fn new(config: &BfsConfig) -> Self {
+        let map_size = config.level.width * config.level.height;
+
+        Self {
+            data: LevelData {
+                level: config.level.clone(),
+                zobrist: Zobrist::new(map_size),
+                goal_reachable: compute_statically_possible_squares(config.level),
+                ring: build_ring(config.level),
+            },
+
+            scratch: ScratchBuffer {
+                reachable_stack: Vec::with_capacity(map_size),
+                reachable_positions: Vec::with_capacity(map_size),
+                reachable_visited: vec![0; map_size],
+                reachable_generation: 0,
+                canonical_visited: vec![0; map_size],
+                canonical_generation: 0,
+            },
+        }
+    }
+}
+
+pub struct LevelData {
+    /// The level this solver solves
+    level: StaticLevel,
     /// Precomputed Zobrist hashing state used to compute hashes for solver states.
     zobrist: Zobrist,
+    /// Precomputed solvable box positions, a box not in this set makes the state unsolvable.
+    goal_reachable: FixedBitSet,
+    ring: Ring,
+}
 
+pub struct ScratchBuffer {
     /// Reusable DFS stack for flood-fill reachability calculations.
     /// Capacity is retained between calculations to avoid repeated allocations.
     reachable_stack: Vec<usize>,
@@ -171,161 +207,222 @@ pub struct BfsSolver {
     /// Incremented for every reachability calculation so that
     /// `reachable_visited` can be reused without being cleared.
     reachable_generation: u32,
-}
 
-impl BfsSolver {
-    pub fn new(config: &BfsConfig) -> Self {
-        Self {
-            zobrist: Zobrist::new(config.map_size),
-            reachable_stack: Vec::with_capacity(config.map_size),
-            reachable_positions: Vec::with_capacity(config.map_size),
-            reachable_visited: vec![0; config.map_size],
-            reachable_generation: 0,
-        }
-    }
+    /// Per-position generation markers used by post-push canonicalization.
+    canonical_visited: Vec<u32>,
+
+    /// Generation number for post-push canonicalization flood fills.
+    canonical_generation: u32,
 }
 
 #[derive(Debug)]
-pub struct BfsConfig {
-    map_size: usize,
+pub struct BfsConfig<'a> {
+    level: &'a StaticLevel,
 }
 
-impl BfsConfig {
-    pub fn new(map_size: usize) -> Self {
-        Self { map_size }
+impl<'a> BfsConfig<'a> {
+    pub fn new(level: &'a StaticLevel) -> Self {
+        Self { level }
     }
 }
 
-impl BfsSolver {
-    fn get_reachable_positions(
-        &mut self,
-        map: &StaticLevel,
-        boxes: &FixedBitSet,
-        player: Pos,
-    ) -> &[usize] {
-        self.reachable_generation += 1;
-        let generation = self.reachable_generation;
+fn get_reachable_positions<'a>(
+    data: &LevelData,
+    scratch: &'a mut ScratchBuffer,
+    boxes: &FixedBitSet,
+    player: Pos,
+) -> &'a [usize] {
+    scratch.reachable_generation += 1;
+    let generation = scratch.reachable_generation;
 
-        self.reachable_stack.clear();
-        self.reachable_positions.clear();
+    scratch.reachable_stack.clear();
+    scratch.reachable_positions.clear();
 
-        self.reachable_stack.push(player.0);
-        self.reachable_positions.push(player.0);
-        self.reachable_visited[player.0] = generation;
+    scratch.reachable_stack.push(player.0);
+    scratch.reachable_positions.push(player.0);
+    scratch.reachable_visited[player.0] = generation;
 
-        while let Some(pos) = self.reachable_stack.pop() {
-            for dir in Direction::DIRS {
-                let Some(next) = Pos(pos).add_dir(dir, map.width, map.height) else {
-                    continue;
-                };
+    while let Some(pos) = scratch.reachable_stack.pop() {
+        for dir in Direction::DIRS {
+            let Some(next) = Pos(pos).add_dir(dir, data.level.width, data.level.height) else {
+                continue;
+            };
 
-                if map.walls.contains(next.0)
-                    || boxes.contains(next.0)
-                    || self.reachable_visited[next.0] == generation
-                {
-                    continue;
-                }
-
-                self.reachable_visited[next.0] = generation;
-                self.reachable_stack.push(next.0);
-                self.reachable_positions.push(next.0);
+            if data.level.walls.contains(next.0)
+                || boxes.contains(next.0)
+                || scratch.reachable_visited[next.0] == generation
+            {
+                continue;
             }
-        }
 
-        &self.reachable_positions
+            scratch.reachable_visited[next.0] = generation;
+            scratch.reachable_stack.push(next.0);
+            scratch.reachable_positions.push(next.0);
+        }
     }
 
-    fn compute_canonical_player(
-        &mut self,
-        map: &StaticLevel,
-        boxes: &FixedBitSet,
-        player: Pos,
-    ) -> Pos {
-        self.reachable_generation += 1;
-        let generation = self.reachable_generation;
+    &scratch.reachable_positions
+}
 
-        self.reachable_stack.clear();
-        self.reachable_stack.push(player.0);
-        self.reachable_visited[player.0] = generation;
+fn compute_canonical_player(
+    data: &LevelData,
+    scratch: &mut ScratchBuffer,
+    boxes: &FixedBitSet,
+    player: Pos,
+) -> Pos {
+    scratch.canonical_generation += 1;
+    let generation = scratch.canonical_generation;
 
-        let mut canonical = player.0;
+    scratch.reachable_stack.clear();
+    scratch.reachable_stack.push(player.0);
+    scratch.canonical_visited[player.0] = generation;
 
-        while let Some(pos) = self.reachable_stack.pop() {
-            canonical = canonical.min(pos);
+    let mut canonical = player.0;
 
-            for dir in Direction::DIRS {
-                let Some(next) = Pos(pos).add_dir(dir, map.width, map.height) else {
-                    continue;
-                };
+    while let Some(pos) = scratch.reachable_stack.pop() {
+        canonical = canonical.min(pos);
 
-                if map.walls.contains(next.0)
-                    || boxes.contains(next.0)
-                    || self.reachable_visited[next.0] == generation
-                {
-                    continue;
-                }
+        for dir in Direction::DIRS {
+            let Some(next) = Pos(pos).add_dir(dir, data.level.width, data.level.height) else {
+                continue;
+            };
 
-                self.reachable_visited[next.0] = generation;
-                self.reachable_stack.push(next.0);
+            let next = next.0;
+
+            if data.level.walls.contains(next)
+                || boxes.contains(next)
+                || scratch.canonical_visited[next] == generation
+            {
+                continue;
             }
-        }
 
-        Pos(canonical)
+            scratch.canonical_visited[next] = generation;
+            scratch.reachable_stack.push(next);
+        }
     }
 
-    fn apply_push(
-        &mut self,
-        map: &StaticLevel,
-        state: &State,
-        player: Pos,
-        direction: Direction,
-        goal_reachable: &FixedBitSet,
-    ) -> PushResult {
-        let Some(moved_player) = player.add_dir(direction, map.width, map.height) else {
-            return PushResult::Invalid;
-        };
+    Pos(canonical)
+}
 
-        // Check if we move towards a box (this also removes walls)
-        if !state.boxes().contains(moved_player.0) {
-            return PushResult::Invalid;
+fn compute_canonical_player_incremental(
+    data: &LevelData,
+    scratch: &mut ScratchBuffer,
+    boxes: &FixedBitSet,
+    player: Pos,
+    old_canonical: Pos,
+    old_generation: u32,
+) -> Pos {
+    scratch.canonical_generation += 1;
+    let generation = scratch.canonical_generation;
+
+    scratch.reachable_stack.clear();
+    scratch.reachable_stack.push(player.0);
+    scratch.canonical_visited[player.0] = generation;
+
+    let mut canonical = old_canonical.0.min(player.0);
+
+    while let Some(pos) = scratch.reachable_stack.pop() {
+        canonical = canonical.min(pos);
+
+        for dir in Direction::DIRS {
+            let Some(next) = Pos(pos).add_dir(dir, data.level.width, data.level.height) else {
+                continue;
+            };
+
+            let next = next.0;
+
+            if data.level.walls.contains(next) || boxes.contains(next) {
+                continue;
+            }
+
+            // Already reachable in the parent state.
+            if scratch.reachable_visited[next] == old_generation {
+                continue;
+            }
+
+            // Already explored during this child flood fill.
+            if scratch.canonical_visited[next] == generation {
+                continue;
+            }
+
+            scratch.canonical_visited[next] = generation;
+            scratch.reachable_stack.push(next);
         }
-
-        let Some(moved_box) = moved_player.add_dir(direction, map.width, map.height) else {
-            return PushResult::Invalid;
-        };
-
-        // Check if we would move a box inside a wall/other box
-        if state.boxes().contains(moved_box.0) || map.walls.contains(moved_box.0) {
-            return PushResult::Invalid;
-        }
-
-        // Check if the box would be inside our precomputed dead squares
-        if !goal_reachable.contains(moved_box.0) {
-            return PushResult::DeadSquare;
-        }
-
-        let mut next = state.clone();
-        next.move_box(moved_player, moved_box, &self.zobrist);
-        next.set_canonical_player(
-            self.compute_canonical_player(map, next.boxes(), moved_player),
-            &self.zobrist,
-        );
-
-        PushResult::Success(next)
     }
+
+    Pos(canonical)
+}
+
+fn apply_push(
+    data: &LevelData,
+    scratch: &mut ScratchBuffer,
+    state: &State,
+    player: Pos,
+    direction: Direction,
+    old_generation: u32,
+) -> PushResult {
+    let Some(moved_player) = player.add_dir(direction, data.level.width, data.level.height) else {
+        return PushResult::Invalid;
+    };
+
+    // Check if we move towards a box (this also removes walls)
+    if !state.boxes().contains(moved_player.0) {
+        return PushResult::Invalid;
+    }
+
+    let Some(moved_box) = moved_player.add_dir(direction, data.level.width, data.level.height)
+    else {
+        return PushResult::Invalid;
+    };
+
+    // Check if we would move a box inside a wall/other box
+    if state.boxes().contains(moved_box.0) || data.level.walls.contains(moved_box.0) {
+        return PushResult::Invalid;
+    }
+
+    // Check if the box would be inside our precomputed dead squares
+    if !data.goal_reachable.contains(moved_box.0) {
+        return PushResult::DeadSquare;
+    }
+
+    let mut next = state.clone();
+    next.move_box(moved_player, moved_box, &data.zobrist);
+
+    let moved_box_in_region = scratch.reachable_visited[moved_box.0] == old_generation;
+
+    let can_use_incremental = !moved_box_in_region
+        || (moved_box != state.canonical_player()
+            && is_non_separating(data, next.boxes(), moved_box));
+
+    let canonical_position = if can_use_incremental {
+        compute_canonical_player_incremental(
+            data,
+            scratch,
+            next.boxes(),
+            moved_player,
+            state.canonical_player(),
+            old_generation,
+        )
+    } else {
+        compute_canonical_player(data, scratch, next.boxes(), moved_player)
+    };
+
+    next.set_canonical_player(canonical_position, &data.zobrist);
+
+    PushResult::Success(next)
 }
 
 #[async_trait]
 impl SokobanSolver for BfsSolver {
-    fn solve(
-        &mut self,
-        level: &StaticLevel,
-        initial: &MoveState,
-        reporter: &mut dyn ProgressReporter,
-    ) -> SolverResult {
+    fn solve(&mut self, initial: &MoveState, reporter: &mut dyn ProgressReporter) -> SolverResult {
         let initial_player_pos = initial.player;
-        let canonical_player = self.compute_canonical_player(level, &initial.boxes, initial.player);
-        let init = State::from_movestate(initial, &self.zobrist, canonical_player);
+        let canonical_player = compute_canonical_player(
+            &self.data,
+            &mut self.scratch,
+            &initial.boxes,
+            initial.player,
+        );
+        let init = State::from_movestate(initial, &self.data.zobrist, canonical_player);
 
         // Tree of pushes for reconstruction
         let mut nodes = Vec::<Node>::new();
@@ -339,7 +436,6 @@ impl SokobanSolver for BfsSolver {
         // Metrics
         let mut generated = 0;
         let mut pruned_dead_square = 0;
-        let goal_reachable = compute_statically_possible_squares(level);
 
         visited.insert(init.zobrist);
         queue.push_back((init, None));
@@ -358,7 +454,7 @@ impl SokobanSolver for BfsSolver {
 
             expanded += 1;
 
-            if is_solved(level, &state) {
+            if is_solved(&self.data.level, &state) {
                 reporter.report_progress(&ProgressReport {
                     generated,
                     visited: visited.len(),
@@ -373,7 +469,7 @@ impl SokobanSolver for BfsSolver {
                         &state,
                         initial_player_pos,
                         &nodes,
-                        level,
+                        &self.data.level,
                     )),
                     stats: ProgressReport {
                         generated,
@@ -385,15 +481,30 @@ impl SokobanSolver for BfsSolver {
                 };
             }
 
-            let reachable_len = self
-                .get_reachable_positions(level, state.boxes(), state.canonical_player())
-                .len();
+            let reachable_len = {
+                let reachable = get_reachable_positions(
+                    &self.data,
+                    &mut self.scratch,
+                    state.boxes(),
+                    state.canonical_player(),
+                );
+                reachable.len()
+            };
+
+            let old_generation = self.scratch.reachable_generation;
 
             for i in 0..reachable_len {
-                let position = Pos(self.reachable_positions[i]);
+                let position = Pos(self.scratch.reachable_positions[i]);
 
                 for direction in Direction::DIRS {
-                    match self.apply_push(level, &state, position, direction, &goal_reachable) {
+                    match apply_push(
+                        &self.data,
+                        &mut self.scratch,
+                        &state,
+                        position,
+                        direction,
+                        old_generation,
+                    ) {
                         PushResult::Success(next_state) => {
                             generated += 1;
 
@@ -475,4 +586,88 @@ fn compute_statically_possible_squares(map: &StaticLevel) -> FixedBitSet {
     }
 
     reachable
+}
+
+/// Clockwise from north: N, NE, E, SE, S, SW, W, NW.
+const RING: [(isize, isize); 8] = [
+    (0, -1),
+    (1, -1),
+    (1, 0),
+    (1, 1),
+    (0, 1),
+    (-1, 1),
+    (-1, 0),
+    (-1, -1),
+];
+
+struct Ring {
+    /// Neighbour indices; only meaningful where the matching `static_free` bit is set.
+    idx: Vec<[u32; 8]>,
+    /// Bit n set if neighbour n is inside the map and not a wall.
+    static_free: Vec<u8>,
+}
+
+fn build_ring(map: &StaticLevel) -> Ring {
+    let (w, h) = (map.width as isize, map.height as isize);
+    let size = map.width * map.height;
+    let mut idx = vec![[0u32; 8]; size];
+    let mut static_free = vec![0u8; size];
+
+    for cell in 0..size {
+        let (x, y) = ((cell % map.width) as isize, (cell / map.width) as isize);
+        for (i, (dx, dy)) in RING.iter().enumerate() {
+            let (nx, ny) = (x + dx, y + dy);
+            if nx < 0 || ny < 0 || nx >= w || ny >= h {
+                continue;
+            }
+            let n = (ny * w + nx) as usize;
+            if !map.walls.contains(n) {
+                idx[cell][i] = n as u32;
+                static_free[cell] |= 1 << i;
+            }
+        }
+    }
+    Ring { idx, static_free }
+}
+
+/// For every free/blocked pattern of the 8 neighbours: do the free orthogonal
+/// neighbours stay connected (via corners) once the centre cell is blocked?
+static NON_SEPARATING: [bool; 256] = build_non_separating();
+
+const fn build_non_separating() -> [bool; 256] {
+    let mut table = [false; 256];
+    let mut mask = 0usize;
+    while mask < 256 {
+        let mut n = 0usize;
+        let mut links = 0usize;
+        let mut k = 0usize;
+        while k < 4 {
+            let a = (mask >> (2 * k)) & 1; // orthogonal k
+            let b = (mask >> (2 * ((k + 1) % 4))) & 1; // next orthogonal (clockwise)
+            let c = (mask >> (2 * k + 1)) & 1; // corner between them
+            n += a;
+            if a == 1 && b == 1 && c == 1 {
+                links += 1;
+            }
+            k += 1;
+        }
+        // The orthogonals form a 4-cycle: a full cycle is one component,
+        // otherwise the linked subgraph is a set of paths.
+        let components = if links == 4 { 1 } else { n - links };
+        table[mask] = components <= 1;
+        mask += 1;
+    }
+    table
+}
+
+#[inline]
+fn is_non_separating(data: &LevelData, boxes: &FixedBitSet, cell: Pos) -> bool {
+    let mut mask = data.ring.static_free[cell.0];
+    let neighbours = &data.ring.idx[cell.0];
+    for (i, n) in neighbours.iter().enumerate().take(8) {
+        if mask & (1 << i) != 0 && boxes.contains(*n as usize) {
+            mask &= !(1 << i);
+        }
+    }
+    NON_SEPARATING[mask as usize]
 }
