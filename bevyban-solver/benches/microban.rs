@@ -29,7 +29,7 @@ fn benchmark_solver<S>(
                     black_box(&result);
                     last_result = Some(result);
                 },
-                BatchSize::PerIteration,
+                BatchSize::LargeInput,
             );
         });
 
@@ -46,19 +46,19 @@ fn benchmark_solver<S>(
     }
 }
 
-// Returns the first 50 levels of the microban set
-fn get_microban_50_levels() -> Vec<(StaticLevel, MoveState)> {
+// Returns the first 10 levels of the microban set
+fn get_microban_10_levels() -> Vec<(StaticLevel, MoveState)> {
     let levels = parse_sok(
         &std::fs::read_to_string("../bevyban-game/assets/levels/Microban_155.xsb")
             .expect("The file should exist"),
     )
     .expect("The file should parse");
 
-    levels[0..50].iter().map(|l| l.to_solver_level()).collect()
+    levels[0..10].iter().map(|l| l.to_solver_level()).collect()
 }
 
 fn criterion_benchmark(c: &mut Criterion) {
-    let levels = get_microban_50_levels();
+    let levels = get_microban_10_levels();
 
     let mut group = c.benchmark_group("Microban");
     group.sample_size(50);
