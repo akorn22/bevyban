@@ -77,21 +77,22 @@ pub enum MoveType {
     Push,
 }
 
+/// Discriminants run clockwise starting from north
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum Direction {
-    Left = 0,
-    Up = 1,
-    Right = 2,
-    Down = 3,
+    Up = 0,
+    Right = 1,
+    Down = 2,
+    Left = 3,
 }
 
 impl Direction {
     pub const DIRS: [Direction; 4] = [
-        Direction::Left,
         Direction::Up,
         Direction::Right,
         Direction::Down,
+        Direction::Left,
     ];
 
     #[inline(always)]
