@@ -81,9 +81,15 @@ pub fn spawn_from_ir(commands: &mut Commands, ir: &LevelIR) {
                 let pos = GridPos(IVec2::new(x as i32, y as i32));
                 let idx = idx(x, y);
 
-                spawn_floor(parent, pos, ir.width, ir.height);
+                if !matches!(ir.tiles[idx], Tile::Outside) {
+                    spawn_floor(parent, pos, ir.width, ir.height);
+                }
 
                 match ir.tiles[idx] {
+                    Tile::Outside => {
+                        static_lvl.walls.insert(idx);
+                    }
+
                     Tile::Wall => {
                         static_lvl.walls.insert(idx);
                         spawn_wall(parent, pos, ir.width, ir.height);

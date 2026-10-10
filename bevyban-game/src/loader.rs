@@ -39,6 +39,9 @@ impl fmt::Display for LevelLoadError {
                 LevelParseError::BoxGoalMismatch { boxes, goals } => {
                     write!(f, "Box goal mismatch: {boxes}, goals: {goals}")
                 }
+                LevelParseError::NotEnclosed => {
+                    write!(f, "Level not enclosed: the player can reach the map edge")
+                }
             },
         }
     }

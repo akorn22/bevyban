@@ -144,7 +144,7 @@ impl LevelIR {
                 let idx = idx(x, y);
 
                 match self.tiles[idx] {
-                    Tile::Wall => {
+                    Tile::Wall | Tile::Outside => {
                         static_lvl.walls.insert(idx);
                     }
 
