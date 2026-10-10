@@ -1,0 +1,80 @@
+// tests/golden.rs
+use bevyban_core::parse_sok;
+use bevyban_solver::common::{SolverConfig, validate_solution};
+use bevyban_solver::progress::NoopReporter;
+use bevyban_solver::solver::bfs::BfsConfig;
+
+// (moves, pushes, generated, expanded, visited, pruned)
+const MICROBAN: [(u64, u64, usize, usize, usize, usize); 10] = [
+    (25, 8, 36, 20, 22, 21),
+    (13, 3, 16, 7, 9, 14),
+    (28, 13, 134, 81, 83, 51),
+    (24, 7, 210, 56, 56, 128),
+    (23, 6, 2522, 382, 466, 1151),
+    (114, 29, 1134, 463, 465, 486),
+    (32, 6, 5573, 841, 901, 3131),
+    (65, 32, 190, 133, 133, 58),
+    (20, 10, 20, 19, 19, 27),
+    (86, 21, 359, 161, 161, 77),
+];
+
+#[test]
+fn microban_matches_golden_stats() {
+    let levels = parse_sok(
+        &std::fs::read_to_string("../bevyban-game/assets/levels/Microban_155.xsb").unwrap(),
+    )
+    .unwrap();
+
+    for (i, expected) in MICROBAN.iter().enumerate() {
+        let (level, start) = levels[i].to_solver_level();
+        let mut solver = SolverConfig::Bfs(BfsConfig::new(&level)).create();
+        let result = solver.solve(&start, &mut NoopReporter);
+        let (moves, pushes) = validate_solution(&level, &start, &result.solution.expect("solved"))
+            .expect("solution replays");
+        let s = &result.stats;
+        assert_eq!(
+            (
+                moves,
+                pushes,
+                s.generated,
+                s.expanded,
+                s.visited,
+                s.pruned_dead_square
+            ),
+            *expected,
+            "level {i}"
+        );
+    }
+}
+
+const XSOKOBAN: [(u64, u64, usize, usize, usize, usize); 1] =
+    [(409, 97, 5780863, 1531708, 1531710, 1182989)];
+
+#[ignore]
+fn xsokoban_matches_golden_stats() {
+    let levels = parse_sok(
+        &std::fs::read_to_string("../bevyban-game/assets/levels/XSokoban_90.xsb").unwrap(),
+    )
+    .unwrap();
+
+    for (i, expected) in XSOKOBAN.iter().enumerate() {
+        let (level, start) = levels[i].to_solver_level();
+        let mut solver = SolverConfig::Bfs(BfsConfig::new(&level)).create();
+        let result = solver.solve(&start, &mut NoopReporter);
+        let (moves, pushes) = validate_solution(&level, &start, &result.solution.expect("solved"))
+            .expect("solution replays");
+        let s = &result.stats;
+        assert_eq!(
+            (
+                moves,
+                pushes,
+                s.generated,
+                s.expanded,
+                s.visited,
+                s.pruned_dead_square
+            ),
+            *expected,
+            "level {i}"
+        );
+    }
+}
