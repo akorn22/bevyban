@@ -1,17 +1,16 @@
-use crate::level::LevelData;
 use crate::ring::{ORTHO, Ring};
 use crate::stamps::Stamps;
 use bevyban_core::Pos;
 use fixedbitset::FixedBitSet;
 
+/// Reusable buffers for the player flood fills.
 pub(crate) struct ScratchBuffer {
     /// Reusable DFS stack for flood-fill reachability calculations.
     /// Capacity is retained between calculations to avoid repeated allocations.
-    reachable_stack: Vec<usize>,
+    stack: Vec<usize>,
 
-    /// Player region of the state currently being expanded, filled by
-    /// `update_reachable_positions` and read until the next expansion.
-    pub(crate) reachable: Stamps,
+    /// Player region of the state currently being expanded.
+    reachable: Stamps,
 
     /// Visited cells of the post-push canonicalization flood fills.
     canonical: Stamps,
@@ -20,68 +19,104 @@ pub(crate) struct ScratchBuffer {
 impl ScratchBuffer {
     pub(crate) fn new(map_size: usize) -> Self {
         Self {
-            reachable_stack: Vec::with_capacity(map_size),
+            stack: Vec::with_capacity(map_size),
             reachable: Stamps::new(map_size),
             canonical: Stamps::new(map_size),
         }
     }
+
+    /// Computes the player region of a state with `boxes` and canonical player
+    /// `canonical`, and hands out a `Canonicalizer` for its successors.
+    ///
+    /// The region borrows the buffer, so it can't outlive the next call or be
+    /// mixed up with the region of another state.
+    pub(crate) fn player_region<'a>(
+        &'a mut self,
+        ring: &'a Ring,
+        boxes: &FixedBitSet,
+        canonical: Pos,
+    ) -> (Region<'a>, ToCanonical<'a>) {
+        flood_fill(
+            ring,
+            &mut self.stack,
+            &mut self.reachable,
+            boxes,
+            canonical,
+            |_| false,
+        );
+
+        let region = Region {
+            cells: &self.reachable,
+            canonical,
+        };
+        let to_canonical = ToCanonical {
+            ring,
+            stack: &mut self.stack,
+            visited: &mut self.canonical,
+        };
+
+        (region, to_canonical)
+    }
+
+    /// A `Canonicalizer` without a parent region, e.g. for the initial state.
+    pub(crate) fn canonicalizer<'a>(&'a mut self, ring: &'a Ring) -> ToCanonical<'a> {
+        ToCanonical {
+            ring,
+            stack: &mut self.stack,
+            visited: &mut self.canonical,
+        }
+    }
 }
 
-/// Fills `scratch.reachable` with the player region around `boxes` starting at `player`.
-pub(crate) fn update_reachable_positions(
-    data: &LevelData,
-    scratch: &mut ScratchBuffer,
-    boxes: &FixedBitSet,
-    player: Pos,
-) {
-    flood_fill(
-        &data.ring,
-        &mut scratch.reachable_stack,
-        &mut scratch.reachable,
-        boxes,
-        player,
-        |_| false,
-    );
+/// The cells the player can reach in the state being expanded.
+pub(crate) struct Region<'a> {
+    cells: &'a Stamps,
+    canonical: Pos,
 }
 
-/// The lowest-index cell of the player region, used as its identity.
-pub(crate) fn compute_canonical_player(
-    data: &LevelData,
-    scratch: &mut ScratchBuffer,
-    boxes: &FixedBitSet,
-    player: Pos,
-) -> Pos {
-    flood_fill(
-        &data.ring,
-        &mut scratch.reachable_stack,
-        &mut scratch.canonical,
-        boxes,
-        player,
-        |_| false,
-    )
+impl Region<'_> {
+    #[inline]
+    pub(crate) fn contains(&self, cell: usize) -> bool {
+        self.cells.is_marked(cell)
+    }
+
+    /// Lowest-index cell of the region.
+    #[inline]
+    pub(crate) fn canonical(&self) -> Pos {
+        self.canonical
+    }
 }
 
-/// Like `compute_canonical_player`, but skips cells of the parent's region:
-/// their lowest index is already known as `old_canonical`. Only valid when the
-/// push did not split the parent's region.
-pub(crate) fn compute_canonical_player_incremental(
-    data: &LevelData,
-    scratch: &mut ScratchBuffer,
-    boxes: &FixedBitSet,
-    player: Pos,
-    old_canonical: Pos,
-) -> Pos {
-    let parent_region = &scratch.reachable;
-    let lowest = flood_fill(
-        &data.ring,
-        &mut scratch.reachable_stack,
-        &mut scratch.canonical,
-        boxes,
-        player,
-        |cell| parent_region.is_marked(cell),
-    );
+/// Computes canonical player positions: the lowest-index cell of the region
+/// the player can reach, used as the region's identity.
+pub(crate) struct ToCanonical<'a> {
+    ring: &'a Ring,
+    stack: &'a mut Vec<usize>,
+    visited: &'a mut Stamps,
+}
 
-    Pos(lowest.0.min(old_canonical.0))
+impl ToCanonical<'_> {
+    pub(crate) fn full(&mut self, boxes: &FixedBitSet, player: Pos) -> Pos {
+        flood_fill(self.ring, self.stack, self.visited, boxes, player, |_| {
+            false
+        })
+    }
+
+    /// Like `full`, but skips cells of the parent's `region`: their lowest
+    /// index is already known. Only valid when the push did not split the
+    /// parent's region.
+    pub(crate) fn incremental(
+        &mut self,
+        region: &Region<'_>,
+        boxes: &FixedBitSet,
+        player: Pos,
+    ) -> Pos {
+        let lowest = flood_fill(self.ring, self.stack, self.visited, boxes, player, |cell| {
+            region.contains(cell)
+        });
+
+        Pos(lowest.0.min(region.canonical.0))
+    }
 }
 
 /// Depth-first flood fill over orthogonal non-wall, non-box cells, starting a

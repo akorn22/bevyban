@@ -1,67 +1,121 @@
 use crate::level::LevelData;
-use crate::reach::{ScratchBuffer, compute_canonical_player, compute_canonical_player_incremental};
+use crate::reach::ScratchBuffer;
+use crate::ring;
 use crate::state::State;
-use bevyban_core::{Direction, Pos};
+use bevyban_core::{Direction, MoveState, Pos, StaticLevel};
 
-pub(crate) enum PushResult {
-    Success(State),
-    DeadSquare,
-    Invalid,
+/// A state reached by one push, with the push that led to it.
+pub(crate) struct Successor {
+    pub(crate) state: State,
+    pub(crate) push: Direction,
+    /// Where the player stood before the push.
+    pub(crate) from: Pos,
 }
 
-pub(crate) fn apply_push(
-    data: &LevelData,
-    scratch: &mut ScratchBuffer,
-    state: &State,
-    player: Pos,
-    direction: Direction,
-) -> PushResult {
-    let Some(moved_player) = player.add_dir(direction, data.level.width, data.level.height) else {
-        return PushResult::Invalid;
-    };
+/// Counters for pushes that `expand` rejected instead of yielding.
+#[derive(Default)]
+pub(crate) struct Pruned {
+    pub(crate) dead_square: usize,
+}
 
-    // Check if we move towards a box (this also removes walls)
-    if !state.boxes().contains(moved_player.0) {
-        return PushResult::Invalid;
+/// Generates the successors of a state, independent of the search order, so
+/// BFS and A* only differ in their frontier.
+pub(crate) struct Expander {
+    data: LevelData,
+    scratch: ScratchBuffer,
+}
+
+impl Expander {
+    pub(crate) fn new(level: &StaticLevel) -> Self {
+        let data = LevelData::new(level);
+        let scratch = ScratchBuffer::new(data.size());
+
+        Self { data, scratch }
     }
 
-    let Some(moved_box) = moved_player.add_dir(direction, data.level.width, data.level.height)
-    else {
-        return PushResult::Invalid;
-    };
-
-    // Check if we would move a box inside a wall/other box
-    if state.boxes().contains(moved_box.0) || data.level.walls.contains(moved_box.0) {
-        return PushResult::Invalid;
+    pub(crate) fn level(&self) -> &StaticLevel {
+        &self.data.level
     }
 
-    // Check if the box would be inside our precomputed dead squares
-    if !data.goal_reachable.contains(moved_box.0) {
-        return PushResult::DeadSquare;
+    pub(crate) fn initial_state(&mut self, initial: &MoveState) -> State {
+        let canonical_player = self
+            .scratch
+            .canonicalizer(&self.data.ring)
+            .full(&initial.boxes, initial.player);
+
+        State::from_movestate(initial, &self.data.zobrist, canonical_player)
     }
 
-    let mut next = state.clone();
-    next.move_box(moved_player, moved_box, &data.zobrist);
+    /// Calls `on_successor` for every legal push from `state` that doesn't put
+    /// a box on a dead square, in box-index then `Direction::DIRS` order.
+    #[inline]
+    pub(crate) fn expand(
+        &mut self,
+        state: &State,
+        mut on_successor: impl FnMut(Successor),
+    ) -> Pruned {
+        let data = &self.data;
+        let (region, mut canonicalizer) =
+            self.scratch
+                .player_region(&data.ring, state.boxes(), state.canonical_player());
 
-    let moved_box_in_region = scratch.reachable.is_marked(moved_box.0);
+        let mut pruned = Pruned::default();
 
-    let can_use_incremental = !moved_box_in_region
-        || (moved_box != state.canonical_player()
-            && data.ring.is_non_separating(next.boxes(), moved_box));
+        for box_pos in state.boxes().ones() {
+            let free = data.ring.static_free[box_pos];
+            let neighbours = &data.ring.idx[box_pos];
 
-    let canonical_position = if can_use_incremental {
-        compute_canonical_player_incremental(
-            data,
-            scratch,
-            next.boxes(),
-            moved_player,
-            state.canonical_player(),
-        )
-    } else {
-        compute_canonical_player(data, scratch, next.boxes(), moved_player)
-    };
+            for direction in Direction::DIRS {
+                // Player must stand behind the box, on a reachable cell.
+                let behind = ring::slot(-direction);
+                if free & (1 << behind) == 0 {
+                    continue;
+                }
+                let from = neighbours[behind] as usize;
+                if !region.contains(from) {
+                    continue;
+                }
 
-    next.set_canonical_player(canonical_position, &data.zobrist);
+                // The box can't move into a wall or another box.
+                let ahead = ring::slot(direction);
+                if free & (1 << ahead) == 0 {
+                    continue;
+                }
+                let to = neighbours[ahead] as usize;
+                if state.boxes().contains(to) {
+                    continue;
+                }
 
-    PushResult::Success(next)
+                if !data.goal_reachable.contains(to) {
+                    pruned.dead_square += 1;
+                    continue;
+                }
+
+                let mut next = state.clone();
+                next.move_box(Pos(box_pos), Pos(to), &data.zobrist);
+
+                // The new player region can only be built incrementally from
+                // the parent region when the box didn't split it.
+                let can_use_incremental = !region.contains(to)
+                    || (Pos(to) != region.canonical()
+                        && data.ring.is_non_separating(next.boxes(), Pos(to)));
+
+                let canonical = if can_use_incremental {
+                    canonicalizer.incremental(&region, next.boxes(), Pos(box_pos))
+                } else {
+                    canonicalizer.full(next.boxes(), Pos(box_pos))
+                };
+
+                next.set_canonical_player(canonical, &data.zobrist);
+
+                on_successor(Successor {
+                    state: next,
+                    push: direction,
+                    from: Pos(from),
+                });
+            }
+        }
+
+        pruned
+    }
 }

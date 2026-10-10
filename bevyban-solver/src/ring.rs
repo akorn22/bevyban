@@ -1,4 +1,4 @@
-use bevyban_core::{Pos, StaticLevel};
+use bevyban_core::{Direction, Pos, StaticLevel};
 use fixedbitset::FixedBitSet;
 
 /// Clockwise from north: N, NE, E, SE, S, SW, W, NW.
@@ -14,6 +14,13 @@ const RING: [(isize, isize); 8] = [
 ];
 
 pub(crate) const ORTHO: [usize; 4] = [0, 2, 4, 6]; // N, E, S, W in the ring
+
+/// Ring slot of the orthogonal neighbour in `dir`.
+#[inline(always)]
+pub(crate) const fn slot(dir: Direction) -> usize {
+    // Both run clockwise from north; the ring has a corner between each pair.
+    dir.index() * 2
+}
 
 /// Per-cell neighbour tables, so flood fills don't recompute coordinates.
 pub(crate) struct Ring {

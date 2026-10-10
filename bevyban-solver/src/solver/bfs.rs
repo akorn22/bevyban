@@ -1,12 +1,10 @@
 use super::{SokobanSolver, SolverResult};
-use crate::expand::{PushResult, apply_push};
-use crate::level::LevelData;
+use crate::expand::{Expander, Successor};
 use crate::path::reconstruct_path;
 use crate::progress::{ProgressReport, ProgressReporter};
-use crate::reach::{ScratchBuffer, compute_canonical_player, update_reachable_positions};
 use crate::state::{Node, State};
 use crate::zobrist::ZobristSet;
-use bevyban_core::{Direction, MoveState, Pos, StaticLevel};
+use bevyban_core::{MoveState, StaticLevel};
 use std::collections::VecDeque;
 
 #[derive(Debug)]
@@ -21,16 +19,14 @@ impl<'a> BfsConfig<'a> {
 }
 
 pub struct BfsSolver {
-    data: LevelData,
-    scratch: ScratchBuffer,
+    expander: Expander,
 }
 
 impl BfsSolver {
     pub fn new(config: &BfsConfig) -> Self {
-        let data = LevelData::new(config.level);
-        let scratch = ScratchBuffer::new(data.size());
-
-        Self { data, scratch }
+        Self {
+            expander: Expander::new(config.level),
+        }
     }
 }
 
@@ -57,13 +53,7 @@ impl Counters {
 impl SokobanSolver for BfsSolver {
     fn solve(&mut self, initial: &MoveState, reporter: &mut dyn ProgressReporter) -> SolverResult {
         let initial_player_pos = initial.player;
-        let canonical_player = compute_canonical_player(
-            &self.data,
-            &mut self.scratch,
-            &initial.boxes,
-            initial.player,
-        );
-        let init = State::from_movestate(initial, &self.data.zobrist, canonical_player);
+        let init = self.expander.initial_state(initial);
 
         // Tree of pushes for reconstruction
         let mut nodes = Vec::<Node>::new();
@@ -86,7 +76,7 @@ impl SokobanSolver for BfsSolver {
 
             counters.expanded += 1;
 
-            if state.is_solved(&self.data.level) {
+            if state.is_solved(self.expander.level()) {
                 let stats = counters.report(visited.len(), queue.len());
                 reporter.report_progress(&stats);
 
@@ -96,51 +86,26 @@ impl SokobanSolver for BfsSolver {
                         &state,
                         initial_player_pos,
                         &nodes,
-                        &self.data.level,
+                        self.expander.level(),
                     )),
                     stats,
                 };
             }
 
-            update_reachable_positions(
-                &self.data,
-                &mut self.scratch,
-                state.boxes(),
-                state.canonical_player(),
-            );
+            let pruned = self.expander.expand(&state, |successor| {
+                let Successor { state, push, from } = successor;
+                counters.generated += 1;
 
-            let (w, h) = (self.data.level.width, self.data.level.height);
-
-            for box_pos in state.boxes().ones() {
-                for direction in Direction::DIRS {
-                    // Player must stand behind the box, on a reachable cell.
-                    let Some(position) = Pos(box_pos).add_dir(-direction, w, h) else {
-                        continue;
-                    };
-                    if !self.scratch.reachable.is_marked(position.0) {
-                        continue;
-                    }
-
-                    match apply_push(&self.data, &mut self.scratch, &state, position, direction) {
-                        PushResult::Success(next_state) => {
-                            counters.generated += 1;
-
-                            if visited.insert(next_state.zobrist) {
-                                nodes.push(Node {
-                                    push: direction,
-                                    from: position,
-                                    parent: node,
-                                });
-                                queue.push_back((next_state, Some(nodes.len() - 1)));
-                            }
-                        }
-                        PushResult::DeadSquare => {
-                            counters.pruned_dead_square += 1;
-                        }
-                        PushResult::Invalid => {}
-                    }
+                if visited.insert(state.zobrist) {
+                    nodes.push(Node {
+                        push,
+                        from,
+                        parent: node,
+                    });
+                    queue.push_back((state, Some(nodes.len() - 1)));
                 }
-            }
+            });
+            counters.pruned_dead_square += pruned.dead_square;
         }
 
         SolverResult {
