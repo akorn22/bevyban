@@ -1,4 +1,4 @@
-use crate::deadlock::compute_statically_possible_squares;
+use crate::deadlock::{compute_goal_distances, live_squares};
 use crate::ring::Ring;
 use crate::zobrist::Zobrist;
 use bevyban_core::StaticLevel;
@@ -10,17 +10,23 @@ pub(crate) struct LevelData {
     pub(crate) level: StaticLevel,
     /// Precomputed Zobrist hashing state used to compute hashes for solver states.
     pub(crate) zobrist: Zobrist,
-    /// Precomputed solvable box positions, a box not in this set makes the state unsolvable.
+    /// Pushes from each cell to the nearest goal, see `compute_goal_distances`.
+    pub(crate) goal_distance: Vec<u32>,
+    /// Cells with a finite `goal_distance`, as a bitset for fast lookups. A box
+    /// outside this set makes the state unsolvable.
     pub(crate) goal_reachable: FixedBitSet,
     pub(crate) ring: Ring,
 }
 
 impl LevelData {
     pub(crate) fn new(level: &StaticLevel) -> Self {
+        let goal_distance = compute_goal_distances(level);
+
         Self {
             level: level.clone(),
             zobrist: Zobrist::new(level.width * level.height),
-            goal_reachable: compute_statically_possible_squares(level),
+            goal_reachable: live_squares(&goal_distance),
+            goal_distance,
             ring: Ring::new(level),
         }
     }
