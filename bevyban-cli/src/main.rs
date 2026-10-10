@@ -11,7 +11,7 @@ use std::str::FromStr;
 #[derive(Parser, Debug)]
 #[command(version, about, long_about = None)]
 struct Args {
-    #[arg(short, long, default_value = "Bfs")]
+    #[arg(short, long, value_enum, default_value_t = Solver::Bfs)]
     solver: Solver,
 
     #[arg(short, long)]
