@@ -2,8 +2,6 @@ use crate::progress::{ProgressReport, ProgressReporter};
 use crate::solver::bfs::{BfsConfig, BfsSolver};
 use bevyban_core::{Direction, MoveState, MoveType, Pos, StaticLevel};
 use fixedbitset::FixedBitSet;
-use rand::prelude::StdRng;
-use rand::{RngExt, SeedableRng};
 use std::collections::HashSet;
 use std::hash::{BuildHasherDefault, Hash, Hasher};
 
@@ -69,12 +67,26 @@ impl Zobrist {
     }
 
     pub fn new_with_seed(num_positions: usize, seed: u64) -> Self {
-        let mut rng = StdRng::seed_from_u64(seed);
+        let mut rng = SplitMix64(seed);
 
         Self {
-            player: (0..num_positions).map(|_| rng.random::<u64>()).collect(),
-            boxes: (0..num_positions).map(|_| rng.random::<u64>()).collect(),
+            player: (0..num_positions).map(|_| rng.next()).collect(),
+            boxes: (0..num_positions).map(|_| rng.next()).collect(),
         }
+    }
+}
+
+/// Small deterministic generator, only used to fill the Zobrist tables.
+/// see: https://rosettacode.org/wiki/Pseudo-random_numbers/Splitmix64
+struct SplitMix64(u64);
+
+impl SplitMix64 {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
     }
 }
 
