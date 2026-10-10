@@ -1,5 +1,5 @@
 use crate::level::LevelData;
-use crate::ring::ORTHO;
+use crate::ring::{ORTHO, Ring};
 use crate::stamps::Stamps;
 use bevyban_core::Pos;
 use fixedbitset::FixedBitSet;
@@ -27,76 +27,43 @@ impl ScratchBuffer {
     }
 }
 
+/// Fills `scratch.reachable` with the player region around `boxes` starting at `player`.
 pub(crate) fn update_reachable_positions(
     data: &LevelData,
     scratch: &mut ScratchBuffer,
     boxes: &FixedBitSet,
     player: Pos,
 ) {
-    scratch.reachable.next();
-
-    scratch.reachable_stack.clear();
-    scratch.reachable_stack.push(player.0);
-    scratch.reachable.mark(player.0);
-
-    while let Some(pos) = scratch.reachable_stack.pop() {
-        let free = data.ring.static_free[pos];
-        let neighbours = &data.ring.idx[pos];
-
-        for i in ORTHO {
-            if free & (1 << i) == 0 {
-                continue;
-            }
-            let next = neighbours[i] as usize;
-
-            if boxes.contains(next) || scratch.reachable.is_marked(next) {
-                continue;
-            }
-
-            scratch.reachable.mark(next);
-            scratch.reachable_stack.push(next);
-        }
-    }
+    flood_fill(
+        &data.ring,
+        &mut scratch.reachable_stack,
+        &mut scratch.reachable,
+        boxes,
+        player,
+        |_| false,
+    );
 }
 
+/// The lowest-index cell of the player region, used as its identity.
 pub(crate) fn compute_canonical_player(
     data: &LevelData,
     scratch: &mut ScratchBuffer,
     boxes: &FixedBitSet,
     player: Pos,
 ) -> Pos {
-    scratch.canonical.next();
-
-    scratch.reachable_stack.clear();
-    scratch.reachable_stack.push(player.0);
-    scratch.canonical.mark(player.0);
-
-    let mut canonical = player.0;
-
-    while let Some(pos) = scratch.reachable_stack.pop() {
-        canonical = canonical.min(pos);
-
-        let free = data.ring.static_free[pos];
-        let neighbours = &data.ring.idx[pos];
-
-        for i in ORTHO {
-            if free & (1 << i) == 0 {
-                continue;
-            }
-            let next = neighbours[i] as usize;
-
-            if boxes.contains(next) || scratch.canonical.is_marked(next) {
-                continue;
-            }
-
-            scratch.canonical.mark(next);
-            scratch.reachable_stack.push(next);
-        }
-    }
-
-    Pos(canonical)
+    flood_fill(
+        &data.ring,
+        &mut scratch.reachable_stack,
+        &mut scratch.canonical,
+        boxes,
+        player,
+        |_| false,
+    )
 }
 
+/// Like `compute_canonical_player`, but skips cells of the parent's region:
+/// their lowest index is already known as `old_canonical`. Only valid when the
+/// push did not split the parent's region.
 pub(crate) fn compute_canonical_player_incremental(
     data: &LevelData,
     scratch: &mut ScratchBuffer,
@@ -104,19 +71,45 @@ pub(crate) fn compute_canonical_player_incremental(
     player: Pos,
     old_canonical: Pos,
 ) -> Pos {
-    scratch.canonical.next();
+    let parent_region = &scratch.reachable;
+    let lowest = flood_fill(
+        &data.ring,
+        &mut scratch.reachable_stack,
+        &mut scratch.canonical,
+        boxes,
+        player,
+        |cell| parent_region.is_marked(cell),
+    );
 
-    scratch.reachable_stack.clear();
-    scratch.reachable_stack.push(player.0);
-    scratch.canonical.mark(player.0);
+    Pos(lowest.0.min(old_canonical.0))
+}
 
-    let mut canonical = old_canonical.0.min(player.0);
+/// Depth-first flood fill over orthogonal non-wall, non-box cells, starting a
+/// new pass of `visited`. Cells for which `skip` holds are neither visited nor
+/// expanded. Returns the lowest-index cell visited.
+/// see: https://en.wikipedia.org/wiki/Flood_fill
+#[inline(always)]
+fn flood_fill(
+    ring: &Ring,
+    stack: &mut Vec<usize>,
+    visited: &mut Stamps,
+    boxes: &FixedBitSet,
+    start: Pos,
+    skip: impl Fn(usize) -> bool,
+) -> Pos {
+    visited.next();
 
-    while let Some(pos) = scratch.reachable_stack.pop() {
-        canonical = canonical.min(pos);
+    stack.clear();
+    stack.push(start.0);
+    visited.mark(start.0);
 
-        let free = data.ring.static_free[pos];
-        let neighbours = &data.ring.idx[pos];
+    let mut lowest = start.0;
+
+    while let Some(pos) = stack.pop() {
+        lowest = lowest.min(pos);
+
+        let free = ring.static_free[pos];
+        let neighbours = &ring.idx[pos];
 
         for i in ORTHO {
             if free & (1 << i) == 0 {
@@ -124,17 +117,14 @@ pub(crate) fn compute_canonical_player_incremental(
             }
             let next = neighbours[i] as usize;
 
-            if boxes.contains(next)
-                || scratch.reachable.is_marked(next)
-                || scratch.canonical.is_marked(next)
-            {
+            if boxes.contains(next) || skip(next) || visited.is_marked(next) {
                 continue;
             }
 
-            scratch.canonical.mark(next);
-            scratch.reachable_stack.push(next);
+            visited.mark(next);
+            stack.push(next);
         }
     }
 
-    Pos(canonical)
+    Pos(lowest)
 }
