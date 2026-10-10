@@ -3,7 +3,8 @@ use fixedbitset::FixedBitSet;
 use std::collections::VecDeque;
 
 /// Cells from which a box can still be pushed onto some goal, ignoring other
-/// boxes. A box outside this set makes the state unsolvable.
+/// boxes. A box outside this set makes the state unsolvable ("simple deadlock").
+/// see: http://sokobano.de/wiki/index.php?title=How_to_detect_deadlocks#Detecting_simple_deadlocks
 pub(crate) fn compute_statically_possible_squares(map: &StaticLevel) -> FixedBitSet {
     let size = map.width * map.height;
 

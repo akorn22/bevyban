@@ -18,6 +18,9 @@ impl<'a> BfsConfig<'a> {
     }
 }
 
+/// Breadth-first search over push states. Every push costs the same, so the
+/// first solution found uses the fewest pushes.
+/// see: https://en.wikipedia.org/wiki/Breadth-first_search
 pub struct BfsSolver {
     expander: Expander,
 }

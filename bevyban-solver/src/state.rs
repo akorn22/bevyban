@@ -3,7 +3,9 @@ use bevyban_core::{Direction, MoveState, Pos, StaticLevel};
 use fixedbitset::FixedBitSet;
 
 /// A search state: box positions plus the player's reachable region,
-/// identified by its lowest-index cell.
+/// identified by its lowest-index cell. States that differ only in where the
+/// player stands inside the same region are the same search node.
+/// see: http://sokobano.de/wiki/index.php?title=Solver#Normalizing_the_player_position
 #[derive(Debug, Clone)]
 pub(crate) struct State {
     canonical_player: Pos,

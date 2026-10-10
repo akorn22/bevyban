@@ -3,6 +3,9 @@ use crate::state::{Node, State};
 use bevyban_core::{Direction, Pos, StaticLevel};
 use fixedbitset::FixedBitSet;
 
+/// Shortest player walk between two cells with the boxes fixed, used to fill
+/// in the moves between pushes when reconstructing a solution.
+/// see: https://en.wikipedia.org/wiki/Breadth-first_search
 pub(crate) struct PlayerPathfinder {
     queue: Vec<Pos>,
     parent: Vec<Pos>,

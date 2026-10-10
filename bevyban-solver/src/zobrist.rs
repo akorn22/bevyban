@@ -3,6 +3,9 @@ use fixedbitset::FixedBitSet;
 use std::collections::HashSet;
 use std::hash::{BuildHasherDefault, Hasher};
 
+/// Random per-cell keys; a state's hash is the XOR of the keys of its boxes
+/// and canonical player cell, so a push updates it in O(1).
+/// see: https://en.wikipedia.org/wiki/Zobrist_hashing
 #[derive(Debug)]
 pub(crate) struct Zobrist {
     pub(crate) player: Vec<u64>,
@@ -35,6 +38,7 @@ impl Hasher for IdentityHasher {
 }
 
 /// Transposition table keyed by Zobrist hash.
+/// see: https://en.wikipedia.org/wiki/Transposition_table
 pub(crate) type ZobristSet = HashSet<ZobristHash, BuildHasherDefault<IdentityHasher>>;
 
 impl Zobrist {

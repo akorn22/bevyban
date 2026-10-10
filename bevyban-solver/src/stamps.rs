@@ -4,6 +4,7 @@
 /// starting a new pass only bumps the generation instead of clearing the
 /// array. When the counter wraps, the array is cleared once so stale stamps
 /// from 2^32 passes ago can't be mistaken for current ones.
+/// see: http://sokobano.de/wiki/index.php?title=Solver#Calculation_of_player_reachable_positions
 pub(crate) struct Stamps {
     marks: Vec<u32>,
     current: u32,
