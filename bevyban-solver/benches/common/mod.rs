@@ -1,7 +1,7 @@
 use bevyban_core::{MoveState, StaticLevel, parse_sok};
-use bevyban_solver::progress::{NoopReporter, print_metrics};
+use bevyban_solver::progress::NoopReporter;
 use bevyban_solver::solver::{SokobanSolver, SolverResult};
-use bevyban_solver::validate::validate_solution;
+use bevyban_solver::validate::Outcome;
 use criterion::{BatchSize, BenchmarkGroup, measurement::WallTime};
 use std::hint::black_box;
 use std::ops::Range;
@@ -34,12 +34,12 @@ pub fn benchmark_solver<S>(
             .take()
             .expect("Criterion should execute the benchmark at least once");
 
-        let solution = result.solution.map_or_else(
-            || Some((0u64, 0u64)),
-            |s| validate_solution(level, start, &s),
-        );
+        let outcome = Outcome::check(level, start, result.solution.as_deref());
 
-        print_metrics(&result.stats, solution);
+        println!(
+            "level={index:03} solver={solver_name} {outcome} {}",
+            result.stats
+        );
     }
 }
 

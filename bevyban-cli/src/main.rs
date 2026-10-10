@@ -1,9 +1,8 @@
 use bevyban_core::parse_sok;
 use bevyban_solver::progress::NoopReporter;
-use bevyban_solver::progress::print_metrics;
 use bevyban_solver::solver::SolverConfig;
 use bevyban_solver::solver::bfs::BfsConfig;
-use bevyban_solver::validate::validate_solution;
+use bevyban_solver::validate::Outcome;
 use clap::{Parser, ValueEnum};
 use std::path::PathBuf;
 use std::range::RangeInclusive;
@@ -30,6 +29,14 @@ struct Args {
 #[derive(Debug, Clone, ValueEnum)]
 enum Solver {
     Bfs,
+}
+
+impl Solver {
+    fn name(&self) -> &'static str {
+        match self {
+            Self::Bfs => "bfs",
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -74,14 +81,14 @@ impl FromStr for LevelSelection {
 fn main() {
     let args = Args::parse();
 
-    println!("Loading level pack: {}", args.pack.display());
+    eprintln!("Loading level pack: {}", args.pack.display());
 
     let pack = parse_sok(
         &std::fs::read_to_string(&args.pack).expect("Pack should be a path to a sokoban pack"),
     )
     .expect("Failed to parse the sokoban pack");
 
-    println!("Level pack loaded: {} levels", pack.len());
+    eprintln!("Level pack loaded: {} levels", pack.len());
 
     let levels: Vec<usize> = match args.level {
         LevelSelection::One(level) => vec![level],
@@ -93,23 +100,20 @@ fn main() {
         let index = level_number - 1;
         let (level, init) = pack[index].to_solver_level();
 
-        println!("Solving level {level_number}/{}...", pack.len());
+        eprintln!("Solving level {level_number}/{}...", pack.len());
 
         let mut solver = match args.solver {
-            Solver::Bfs => {
-                println!("Solver: BFS");
-                SolverConfig::Bfs(BfsConfig::new(&level)).create()
-            }
+            Solver::Bfs => SolverConfig::Bfs(BfsConfig::new(&level)).create(),
         };
 
         let result = solver.solve(&init, &mut NoopReporter);
 
-        println!("Solving finished.");
+        let outcome = Outcome::check(&level, &init, result.solution.as_deref());
 
-        let solution = result
-            .solution
-            .map_or_else(|| None, |s| validate_solution(&level, &init, &s));
-
-        print_metrics(&result.stats, solution);
+        println!(
+            "level={level_number} solver={} {outcome} {}",
+            args.solver.name(),
+            result.stats
+        );
     }
 }

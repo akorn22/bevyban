@@ -1,4 +1,5 @@
 use bevyban_core::{Direction, MoveState, MoveType, StaticLevel};
+use std::fmt;
 
 /// Replays `solution` from `start`, returning `(moves, pushes)` or `None` if a
 /// step is illegal.
@@ -23,4 +24,41 @@ pub fn validate_solution(
     }
 
     Some((moves, pushes))
+}
+
+/// What a solver run produced, after replaying its solution.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    /// The solver found no solution.
+    Unsolved,
+    /// The solver returned a solution that contains an illegal step.
+    Invalid,
+    Solved {
+        moves: u64,
+        pushes: u64,
+    },
+}
+
+impl Outcome {
+    pub fn check(level: &StaticLevel, start: &MoveState, solution: Option<&[Direction]>) -> Self {
+        match solution {
+            None => Self::Unsolved,
+            Some(solution) => match validate_solution(level, start, solution) {
+                None => Self::Invalid,
+                Some((moves, pushes)) => Self::Solved { moves, pushes },
+            },
+        }
+    }
+}
+
+impl fmt::Display for Outcome {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unsolved => write!(f, "solved=false"),
+            Self::Invalid => write!(f, "solved=true valid=false"),
+            Self::Solved { moves, pushes } => {
+                write!(f, "solved=true moves={moves} pushes={pushes}")
+            }
+        }
+    }
 }
