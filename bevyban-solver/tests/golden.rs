@@ -50,6 +50,7 @@ fn microban_matches_golden_stats() {
 const XSOKOBAN: [(u64, u64, usize, usize, usize, usize); 1] =
     [(409, 97, 5780863, 1531708, 1531710, 1182989)];
 
+#[test]
 #[ignore]
 fn xsokoban_matches_golden_stats() {
     let levels = parse_sok(
