@@ -1,7 +1,6 @@
 use crate::common::{SokobanSolver, SolverResult, Zobrist, ZobristHash, calculate_zobrist_hash};
 use crate::path::PlayerPathfinder;
 use crate::progress::{ProgressReport, ProgressReporter};
-use async_trait::async_trait;
 use bevy::platform::collections::HashSet;
 use bevyban_core::{Direction, MoveState, Pos, StaticLevel};
 use fixedbitset::FixedBitSet;
@@ -83,7 +82,6 @@ pub struct ScratchBuffer {
     canonical_generation: u32,
 }
 
-#[async_trait]
 impl SokobanSolver for BfsSolver {
     fn solve(&mut self, initial: &MoveState, reporter: &mut dyn ProgressReporter) -> SolverResult {
         let initial_player_pos = initial.player;

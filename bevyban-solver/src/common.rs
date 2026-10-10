@@ -1,13 +1,11 @@
 use crate::progress::{ProgressReport, ProgressReporter};
 use crate::solver::bfs::{BfsConfig, BfsSolver};
-use async_trait::async_trait;
 use bevyban_core::{Direction, MoveState, MoveType, Pos, StaticLevel};
 use fixedbitset::FixedBitSet;
 use rand::prelude::StdRng;
 use rand::{RngExt, SeedableRng};
 use std::hash::Hash;
 
-#[async_trait]
 pub trait SokobanSolver: Send {
     fn solve(&mut self, initial: &MoveState, reporter: &mut dyn ProgressReporter) -> SolverResult;
 }
