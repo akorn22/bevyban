@@ -1,8 +1,8 @@
 use bevyban_core::{Direction, MoveState, MoveType, StaticLevel};
 use std::fmt;
 
-/// Replays `solution` from `start`, returning `(moves, pushes)` or `None` if a
-/// step is illegal.
+/// Replays `solution` from `start`, returning `(moves, pushes)`, or `None` if a
+/// step is illegal or the final state isn't solved.
 pub fn validate_solution(
     level: &StaticLevel,
     start: &MoveState,
@@ -23,7 +23,8 @@ pub fn validate_solution(
         }
     }
 
-    Some((moves, pushes))
+    let solved = state.boxes.ones().all(|b| level.goals.contains(b));
+    solved.then_some((moves, pushes))
 }
 
 /// What a solver run produced, after replaying its solution.
@@ -31,7 +32,8 @@ pub fn validate_solution(
 pub enum Outcome {
     /// The solver found no solution.
     Unsolved,
-    /// The solver returned a solution that contains an illegal step.
+    /// The solver returned a solution that contains an illegal step or
+    /// doesn't end solved.
     Invalid,
     Solved {
         moves: u64,
