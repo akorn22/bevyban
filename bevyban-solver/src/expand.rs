@@ -15,7 +15,6 @@ pub(crate) fn apply_push(
     state: &State,
     player: Pos,
     direction: Direction,
-    old_generation: u32,
 ) -> PushResult {
     let Some(moved_player) = player.add_dir(direction, data.level.width, data.level.height) else {
         return PushResult::Invalid;
@@ -44,7 +43,7 @@ pub(crate) fn apply_push(
     let mut next = state.clone();
     next.move_box(moved_player, moved_box, &data.zobrist);
 
-    let moved_box_in_region = scratch.reachable_visited[moved_box.0] == old_generation;
+    let moved_box_in_region = scratch.reachable.is_marked(moved_box.0);
 
     let can_use_incremental = !moved_box_in_region
         || (moved_box != state.canonical_player()
@@ -57,7 +56,6 @@ pub(crate) fn apply_push(
             next.boxes(),
             moved_player,
             state.canonical_player(),
-            old_generation,
         )
     } else {
         compute_canonical_player(data, scratch, next.boxes(), moved_player)

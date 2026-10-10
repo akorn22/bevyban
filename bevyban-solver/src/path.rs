@@ -1,3 +1,4 @@
+use crate::stamps::Stamps;
 use crate::state::{Node, State};
 use bevyban_core::{Direction, Pos, StaticLevel};
 use fixedbitset::FixedBitSet;
@@ -6,11 +7,9 @@ pub(crate) struct PlayerPathfinder {
     queue: Vec<Pos>,
     parent: Vec<Pos>,
     parent_dir: Vec<Direction>,
-    visited: Vec<u32>,
+    visited: Stamps,
 
     path: Vec<Direction>,
-
-    generation: u32,
 }
 
 impl PlayerPathfinder {
@@ -21,9 +20,8 @@ impl PlayerPathfinder {
             queue: Vec::with_capacity(size),
             parent: vec![Pos::default(); size],
             parent_dir: vec![Direction::Up; size],
-            visited: vec![0; size],
+            visited: Stamps::new(size),
             path: Vec::with_capacity(size),
-            generation: 0,
         }
     }
 
@@ -43,18 +41,11 @@ impl PlayerPathfinder {
             };
         }
 
-        self.generation = self.generation.wrapping_add(1);
-
-        if self.generation == 0 {
-            self.visited.fill(0);
-            self.generation = 1;
-        }
-
-        let generation = self.generation;
+        self.visited.next();
 
         self.queue.clear();
         self.queue.push(start);
-        self.visited[start.0] = generation;
+        self.visited.mark(start.0);
 
         let mut head = 0;
 
@@ -67,7 +58,7 @@ impl PlayerPathfinder {
                     continue;
                 };
 
-                if self.visited[next.0] == generation {
+                if self.visited.is_marked(next.0) {
                     continue;
                 }
 
@@ -75,7 +66,7 @@ impl PlayerPathfinder {
                     continue;
                 }
 
-                self.visited[next.0] = generation;
+                self.visited.mark(next.0);
                 self.parent[next.0] = pos;
                 self.parent_dir[next.0] = dir;
 

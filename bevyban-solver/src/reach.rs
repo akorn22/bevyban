@@ -1,5 +1,6 @@
 use crate::level::LevelData;
 use crate::ring::ORTHO;
+use crate::stamps::Stamps;
 use bevyban_core::Pos;
 use fixedbitset::FixedBitSet;
 
@@ -8,35 +9,20 @@ pub(crate) struct ScratchBuffer {
     /// Capacity is retained between calculations to avoid repeated allocations.
     reachable_stack: Vec<usize>,
 
-    /// Per-position generation markers for flood-fill visitation.
-    ///
-    /// A position is considered visited in the current flood fill when its
-    /// value equals `reachable_generation`. This avoids clearing the entire
-    /// array between flood fills.
-    /// INFO: Will wrap after 4 billion generations, maybe change later
-    pub(crate) reachable_visited: Vec<u32>,
+    /// Player region of the state currently being expanded, filled by
+    /// `update_reachable_positions` and read until the next expansion.
+    pub(crate) reachable: Stamps,
 
-    /// Generation number of the current flood fill.
-    ///
-    /// Incremented for every reachability calculation so that
-    /// `reachable_visited` can be reused without being cleared.
-    pub(crate) reachable_generation: u32,
-
-    /// Per-position generation markers used by post-push canonicalization.
-    canonical_visited: Vec<u32>,
-
-    /// Generation number for post-push canonicalization flood fills.
-    canonical_generation: u32,
+    /// Visited cells of the post-push canonicalization flood fills.
+    canonical: Stamps,
 }
 
 impl ScratchBuffer {
     pub(crate) fn new(map_size: usize) -> Self {
         Self {
             reachable_stack: Vec::with_capacity(map_size),
-            reachable_visited: vec![0; map_size],
-            reachable_generation: 0,
-            canonical_visited: vec![0; map_size],
-            canonical_generation: 0,
+            reachable: Stamps::new(map_size),
+            canonical: Stamps::new(map_size),
         }
     }
 }
@@ -47,12 +33,11 @@ pub(crate) fn update_reachable_positions(
     boxes: &FixedBitSet,
     player: Pos,
 ) {
-    scratch.reachable_generation += 1;
-    let generation = scratch.reachable_generation;
+    scratch.reachable.next();
 
     scratch.reachable_stack.clear();
     scratch.reachable_stack.push(player.0);
-    scratch.reachable_visited[player.0] = generation;
+    scratch.reachable.mark(player.0);
 
     while let Some(pos) = scratch.reachable_stack.pop() {
         let free = data.ring.static_free[pos];
@@ -64,11 +49,11 @@ pub(crate) fn update_reachable_positions(
             }
             let next = neighbours[i] as usize;
 
-            if boxes.contains(next) || scratch.reachable_visited[next] == generation {
+            if boxes.contains(next) || scratch.reachable.is_marked(next) {
                 continue;
             }
 
-            scratch.reachable_visited[next] = generation;
+            scratch.reachable.mark(next);
             scratch.reachable_stack.push(next);
         }
     }
@@ -80,12 +65,11 @@ pub(crate) fn compute_canonical_player(
     boxes: &FixedBitSet,
     player: Pos,
 ) -> Pos {
-    scratch.canonical_generation += 1;
-    let generation = scratch.canonical_generation;
+    scratch.canonical.next();
 
     scratch.reachable_stack.clear();
     scratch.reachable_stack.push(player.0);
-    scratch.canonical_visited[player.0] = generation;
+    scratch.canonical.mark(player.0);
 
     let mut canonical = player.0;
 
@@ -101,11 +85,11 @@ pub(crate) fn compute_canonical_player(
             }
             let next = neighbours[i] as usize;
 
-            if boxes.contains(next) || scratch.canonical_visited[next] == generation {
+            if boxes.contains(next) || scratch.canonical.is_marked(next) {
                 continue;
             }
 
-            scratch.canonical_visited[next] = generation;
+            scratch.canonical.mark(next);
             scratch.reachable_stack.push(next);
         }
     }
@@ -119,14 +103,12 @@ pub(crate) fn compute_canonical_player_incremental(
     boxes: &FixedBitSet,
     player: Pos,
     old_canonical: Pos,
-    old_generation: u32,
 ) -> Pos {
-    scratch.canonical_generation += 1;
-    let generation = scratch.canonical_generation;
+    scratch.canonical.next();
 
     scratch.reachable_stack.clear();
     scratch.reachable_stack.push(player.0);
-    scratch.canonical_visited[player.0] = generation;
+    scratch.canonical.mark(player.0);
 
     let mut canonical = old_canonical.0.min(player.0);
 
@@ -143,13 +125,13 @@ pub(crate) fn compute_canonical_player_incremental(
             let next = neighbours[i] as usize;
 
             if boxes.contains(next)
-                || scratch.reachable_visited[next] == old_generation
-                || scratch.canonical_visited[next] == generation
+                || scratch.reachable.is_marked(next)
+                || scratch.canonical.is_marked(next)
             {
                 continue;
             }
 
-            scratch.canonical_visited[next] = generation;
+            scratch.canonical.mark(next);
             scratch.reachable_stack.push(next);
         }
     }

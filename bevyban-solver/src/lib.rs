@@ -7,6 +7,7 @@ pub mod progress;
 mod reach;
 mod ring;
 pub mod solver;
+mod stamps;
 mod state;
 pub mod validate;
 mod zobrist;

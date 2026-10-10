@@ -109,7 +109,6 @@ impl SokobanSolver for BfsSolver {
                 state.canonical_player(),
             );
 
-            let old_generation = self.scratch.reachable_generation;
             let (w, h) = (self.data.level.width, self.data.level.height);
 
             for box_pos in state.boxes().ones() {
@@ -118,18 +117,11 @@ impl SokobanSolver for BfsSolver {
                     let Some(position) = Pos(box_pos).add_dir(-direction, w, h) else {
                         continue;
                     };
-                    if self.scratch.reachable_visited[position.0] != old_generation {
+                    if !self.scratch.reachable.is_marked(position.0) {
                         continue;
                     }
 
-                    match apply_push(
-                        &self.data,
-                        &mut self.scratch,
-                        &state,
-                        position,
-                        direction,
-                        old_generation,
-                    ) {
+                    match apply_push(&self.data, &mut self.scratch, &state, position, direction) {
                         PushResult::Success(next_state) => {
                             counters.generated += 1;
 
