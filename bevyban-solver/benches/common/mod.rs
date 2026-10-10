@@ -1,4 +1,5 @@
 use bevyban_core::{MoveState, StaticLevel, parse_sok};
+use bevyban_solver::limits::SearchLimits;
 use bevyban_solver::progress::NoopReporter;
 use bevyban_solver::solver::{SokobanSolver, SolverResult};
 use bevyban_solver::validate::Outcome;
@@ -21,7 +22,11 @@ pub fn benchmark_solver<S>(
             b.iter_batched(
                 || create_solver(level),
                 |mut solver| {
-                    let result = solver.solve(black_box(start), &mut NoopReporter);
+                    let result = solver.solve(
+                        black_box(start),
+                        &SearchLimits::default(),
+                        &mut NoopReporter,
+                    );
 
                     black_box(&result);
                     last_result = Some(result);
@@ -34,7 +39,7 @@ pub fn benchmark_solver<S>(
             .take()
             .expect("Criterion should execute the benchmark at least once");
 
-        let outcome = Outcome::check(level, start, result.solution.as_deref());
+        let outcome = Outcome::check(level, start, &result.outcome);
 
         println!(
             "level={index:03} solver={solver_name} {outcome} {}",

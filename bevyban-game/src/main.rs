@@ -20,8 +20,9 @@ use bevy::prelude::*;
 use bevy::tasks::AsyncComputeTaskPool;
 use bevy::tasks::futures::check_ready;
 use bevyban_core::{Direction, MoveState, MoveType};
-use bevyban_solver::solver::SolverConfig;
+use bevyban_solver::limits::SearchLimits;
 use bevyban_solver::solver::bfs::BfsConfig;
+use bevyban_solver::solver::{SearchOutcome, SolverConfig};
 use std::collections::VecDeque;
 use std::path::Path;
 use std::time::Duration;
@@ -138,8 +139,13 @@ fn player_input(
         let static_lvl = static_lvl.0.clone();
         let (sender, receiver) = crossbeam::channel::unbounded();
         let mut solver = SolverConfig::Bfs(BfsConfig::new(&static_lvl)).create();
-        let task = thread_pool
-            .spawn(async move { solver.solve(&state, &mut ChannelReporter::new(sender)) });
+        let task = thread_pool.spawn(async move {
+            solver.solve(
+                &state,
+                &SearchLimits::default(),
+                &mut ChannelReporter::new(sender),
+            )
+        });
         commands.insert_resource(SolutionTask { task, receiver });
         commands.insert_resource(ProgressStats {
             samples: VecDeque::new(),
@@ -185,11 +191,10 @@ fn check_for_solution(mut solution_task: If<ResMut<SolutionTask>>, mut commands:
     if let Some(t) = check_ready(&mut solution_task.task) {
         info!("Finished solving");
 
-        match t.solution {
-            None => {
-                warn!("No solution found")
-            }
-            Some(solution) => {
+        match t.outcome {
+            SearchOutcome::Unsolvable => warn!("No solution found"),
+            SearchOutcome::Stopped(reason) => warn!("Solver stopped: {reason}"),
+            SearchOutcome::Solved(solution) => {
                 commands.insert_resource(Solution { s: solution, i: 0 });
             }
         }

@@ -1,5 +1,6 @@
-use super::{Counters, SokobanSolver, SolverResult};
+use super::{Counters, SearchControl, SearchOutcome, SokobanSolver, SolverResult};
 use crate::expand::{Expander, Successor};
+use crate::limits::SearchLimits;
 use crate::path::reconstruct_path;
 use crate::progress::ProgressReporter;
 use crate::state::{Node, State};
@@ -34,7 +35,13 @@ impl BfsSolver {
 }
 
 impl SokobanSolver for BfsSolver {
-    fn solve(&mut self, initial: &MoveState, reporter: &mut dyn ProgressReporter) -> SolverResult {
+    fn solve(
+        &mut self,
+        initial: &MoveState,
+        limits: &SearchLimits,
+        reporter: &mut dyn ProgressReporter,
+    ) -> SolverResult {
+        let mut control = SearchControl::new(limits, reporter);
         let initial_player_pos = initial.player;
         let init = self.expander.initial_state(initial);
 
@@ -53,26 +60,23 @@ impl SokobanSolver for BfsSolver {
         queue.push_back((init, None));
 
         while let Some((state, node)) = queue.pop_front() {
-            if counters.expanded.is_multiple_of(5_000) {
-                reporter.report_progress(&counters.report(visited.len(), queue.len()));
+            if let Some(reason) = control.checkpoint(&counters, visited.len(), queue.len()) {
+                let stats = counters.report(visited.len(), queue.len());
+                return control.finish(SearchOutcome::Stopped(reason), stats);
             }
 
             counters.expanded += 1;
 
             if state.is_solved(self.expander.level()) {
+                let solution = reconstruct_path(
+                    node,
+                    &state,
+                    initial_player_pos,
+                    &nodes,
+                    self.expander.level(),
+                );
                 let stats = counters.report(visited.len(), queue.len());
-                reporter.report_progress(&stats);
-
-                return SolverResult {
-                    solution: Some(reconstruct_path(
-                        node,
-                        &state,
-                        initial_player_pos,
-                        &nodes,
-                        self.expander.level(),
-                    )),
-                    stats,
-                };
+                return control.finish(SearchOutcome::Solved(solution), stats);
             }
 
             let pruned = self.expander.expand(&state, |successor| {
@@ -91,9 +95,7 @@ impl SokobanSolver for BfsSolver {
             counters.pruned_dead_square += pruned.dead_square;
         }
 
-        SolverResult {
-            solution: None,
-            stats: counters.report(visited.len(), queue.len()),
-        }
+        let stats = counters.report(visited.len(), queue.len());
+        control.finish(SearchOutcome::Unsolvable, stats)
     }
 }

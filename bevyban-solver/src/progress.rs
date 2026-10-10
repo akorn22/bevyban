@@ -1,7 +1,10 @@
 use std::fmt;
+use std::ops::ControlFlow;
 
 pub trait ProgressReporter {
-    fn report_progress(&mut self, stats: &ProgressReport);
+    /// Called periodically during a search. Returning `ControlFlow::Break`
+    /// cancels the search, which then ends with `StopReason::Cancelled`.
+    fn report_progress(&mut self, stats: &ProgressReport) -> ControlFlow<()>;
 }
 
 pub struct ProgressReport {
@@ -15,7 +18,9 @@ pub struct ProgressReport {
 pub struct NoopReporter;
 
 impl ProgressReporter for NoopReporter {
-    fn report_progress(&mut self, _: &ProgressReport) {}
+    fn report_progress(&mut self, _: &ProgressReport) -> ControlFlow<()> {
+        ControlFlow::Continue(())
+    }
 }
 
 /// Formats the counters as logfmt (`key=value` pairs separated by spaces),

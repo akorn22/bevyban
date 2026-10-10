@@ -1,3 +1,5 @@
+use crate::limits::StopReason;
+use crate::solver::SearchOutcome;
 use bevyban_core::{Direction, MoveState, MoveType, StaticLevel};
 use std::fmt;
 
@@ -30,8 +32,10 @@ pub fn validate_solution(
 /// What a solver run produced, after replaying its solution.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
-    /// The solver found no solution.
-    Unsolved,
+    /// The solver proved the level has no solution.
+    Unsolvable,
+    /// The solver stopped early, see `SearchLimits`.
+    Stopped(StopReason),
     /// The solver returned a solution that contains an illegal step or
     /// doesn't end solved.
     Invalid,
@@ -42,10 +46,11 @@ pub enum Outcome {
 }
 
 impl Outcome {
-    pub fn check(level: &StaticLevel, start: &MoveState, solution: Option<&[Direction]>) -> Self {
-        match solution {
-            None => Self::Unsolved,
-            Some(solution) => match validate_solution(level, start, solution) {
+    pub fn check(level: &StaticLevel, start: &MoveState, outcome: &SearchOutcome) -> Self {
+        match outcome {
+            SearchOutcome::Unsolvable => Self::Unsolvable,
+            SearchOutcome::Stopped(reason) => Self::Stopped(*reason),
+            SearchOutcome::Solved(solution) => match validate_solution(level, start, solution) {
                 None => Self::Invalid,
                 Some((moves, pushes)) => Self::Solved { moves, pushes },
             },
@@ -53,10 +58,12 @@ impl Outcome {
     }
 }
 
+/// Formats as logfmt, see `ProgressReport`'s `Display`.
 impl fmt::Display for Outcome {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Unsolved => write!(f, "solved=false"),
+            Self::Unsolvable => write!(f, "solved=false"),
+            Self::Stopped(reason) => write!(f, "solved=false stopped={reason}"),
             Self::Invalid => write!(f, "solved=true valid=false"),
             Self::Solved { moves, pushes } => {
                 write!(f, "solved=true moves={moves} pushes={pushes}")

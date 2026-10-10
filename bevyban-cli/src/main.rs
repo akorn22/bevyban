@@ -1,4 +1,5 @@
 use bevyban_core::parse_sok;
+use bevyban_solver::limits::SearchLimits;
 use bevyban_solver::progress::NoopReporter;
 use bevyban_solver::solver::SolverConfig;
 use bevyban_solver::solver::astar::AStarConfig;
@@ -111,9 +112,9 @@ fn main() {
             Solver::AStar => SolverConfig::AStar(AStarConfig::new(&level)).create(),
         };
 
-        let result = solver.solve(&init, &mut NoopReporter);
+        let result = solver.solve(&init, &SearchLimits::default(), &mut NoopReporter);
 
-        let outcome = Outcome::check(&level, &init, result.solution.as_deref());
+        let outcome = Outcome::check(&level, &init, &result.outcome);
 
         println!(
             "level={level_number} solver={} {outcome} {}",

@@ -1,6 +1,7 @@
-use super::{Counters, SokobanSolver, SolverResult};
+use super::{Counters, SearchControl, SearchOutcome, SokobanSolver, SolverResult};
 use crate::expand::{Expander, Successor};
 use crate::heuristic::{Heuristic, HeuristicKind};
+use crate::limits::SearchLimits;
 use crate::path::reconstruct_path;
 use crate::progress::ProgressReporter;
 use crate::state::{Node, State};
@@ -50,7 +51,13 @@ impl<H: Heuristic> AStarSolver<H> {
 }
 
 impl<H: Heuristic + Send> SokobanSolver for AStarSolver<H> {
-    fn solve(&mut self, initial: &MoveState, reporter: &mut dyn ProgressReporter) -> SolverResult {
+    fn solve(
+        &mut self,
+        initial: &MoveState,
+        limits: &SearchLimits,
+        reporter: &mut dyn ProgressReporter,
+    ) -> SolverResult {
+        let mut control = SearchControl::new(limits, reporter);
         let initial_player_pos = initial.player;
         let init = self.expander.initial_state(initial);
 
@@ -66,10 +73,7 @@ impl<H: Heuristic + Send> SokobanSolver for AStarSolver<H> {
 
         // Any box on a dead square: nothing to search.
         let Some(h) = self.heuristic.evaluate(&init) else {
-            return SolverResult {
-                solution: None,
-                stats: counters.report(0, 0),
-            };
+            return control.finish(SearchOutcome::Unsolvable, counters.report(0, 0));
         };
 
         best_g.insert(init.zobrist, 0);
@@ -81,26 +85,23 @@ impl<H: Heuristic + Send> SokobanSolver for AStarSolver<H> {
                 continue;
             }
 
-            if counters.expanded.is_multiple_of(5_000) {
-                reporter.report_progress(&counters.report(best_g.len(), open.len()));
+            if let Some(reason) = control.checkpoint(&counters, best_g.len(), open.len()) {
+                let stats = counters.report(best_g.len(), open.len());
+                return control.finish(SearchOutcome::Stopped(reason), stats);
             }
 
             counters.expanded += 1;
 
             if state.is_solved(self.expander.level()) {
+                let solution = reconstruct_path(
+                    node,
+                    &state,
+                    initial_player_pos,
+                    &nodes,
+                    self.expander.level(),
+                );
                 let stats = counters.report(best_g.len(), open.len());
-                reporter.report_progress(&stats);
-
-                return SolverResult {
-                    solution: Some(reconstruct_path(
-                        node,
-                        &state,
-                        initial_player_pos,
-                        &nodes,
-                        self.expander.level(),
-                    )),
-                    stats,
-                };
+                return control.finish(SearchOutcome::Solved(solution), stats);
             }
 
             let heuristic = &self.heuristic;
@@ -135,10 +136,8 @@ impl<H: Heuristic + Send> SokobanSolver for AStarSolver<H> {
             counters.pruned_dead_square += pruned.dead_square;
         }
 
-        SolverResult {
-            solution: None,
-            stats: counters.report(best_g.len(), open.len()),
-        }
+        let stats = counters.report(best_g.len(), open.len());
+        control.finish(SearchOutcome::Unsolvable, stats)
     }
 }
 

@@ -1,5 +1,6 @@
 // tests/golden.rs
 use bevyban_core::parse_sok;
+use bevyban_solver::limits::SearchLimits;
 use bevyban_solver::progress::NoopReporter;
 use bevyban_solver::solver::SolverConfig;
 use bevyban_solver::solver::astar::AStarConfig;
@@ -30,8 +31,8 @@ fn microban_matches_golden_stats() {
     for (i, expected) in MICROBAN.iter().enumerate() {
         let (level, start) = levels[i].to_solver_level();
         let mut solver = SolverConfig::Bfs(BfsConfig::new(&level)).create();
-        let result = solver.solve(&start, &mut NoopReporter);
-        let (moves, pushes) = validate_solution(&level, &start, &result.solution.expect("solved"))
+        let result = solver.solve(&start, &SearchLimits::default(), &mut NoopReporter);
+        let (moves, pushes) = validate_solution(&level, &start, result.solution().expect("solved"))
             .expect("solution replays");
         let s = &result.stats;
         assert_eq!(
@@ -63,8 +64,8 @@ fn xsokoban_matches_golden_stats() {
     for (i, expected) in XSOKOBAN.iter().enumerate() {
         let (level, start) = levels[i].to_solver_level();
         let mut solver = SolverConfig::Bfs(BfsConfig::new(&level)).create();
-        let result = solver.solve(&start, &mut NoopReporter);
-        let (moves, pushes) = validate_solution(&level, &start, &result.solution.expect("solved"))
+        let result = solver.solve(&start, &SearchLimits::default(), &mut NoopReporter);
+        let (moves, pushes) = validate_solution(&level, &start, result.solution().expect("solved"))
             .expect("solution replays");
         let s = &result.stats;
         assert_eq!(
@@ -93,8 +94,8 @@ fn assert_astar_push_optimal(file: &str, golden: &[(u64, u64, usize, usize, usiz
     for (i, &(_, bfs_pushes, ..)) in golden.iter().enumerate() {
         let (level, start) = levels[i].to_solver_level();
         let mut solver = SolverConfig::AStar(AStarConfig::new(&level)).create();
-        let result = solver.solve(&start, &mut NoopReporter);
-        let (_, pushes) = validate_solution(&level, &start, &result.solution.expect("solved"))
+        let result = solver.solve(&start, &SearchLimits::default(), &mut NoopReporter);
+        let (_, pushes) = validate_solution(&level, &start, result.solution().expect("solved"))
             .expect("solution replays");
         assert_eq!(pushes, bfs_pushes, "level {i}");
     }

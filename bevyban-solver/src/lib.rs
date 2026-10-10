@@ -3,6 +3,7 @@ mod debug;
 mod expand;
 mod heuristic;
 mod level;
+pub mod limits;
 mod path;
 pub mod progress;
 mod reach;
