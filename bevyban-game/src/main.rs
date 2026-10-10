@@ -5,26 +5,30 @@ pub mod solver;
 pub mod spawner;
 pub mod ui;
 
-use crate::components::{BoxTile, Player};
+use crate::components::{BoxTile, Player, ProgressText};
 use crate::loader::{LevelPack, SokobanLevelLoader, discover_level_packs_in_dir};
 use crate::resources::{
     CurrentLevelPack, DynamicLevel, LevelPacks, MoveEntityState, ProgressStats, Solution,
-    SolutionTask, StaticLevel, TargetLevel, TargetLevelPack,
+    SolutionTask, SolverKind, SolverSettings, StaticLevel, TargetLevel, TargetLevelPack,
 };
 use crate::solver::ChannelReporter;
 use crate::spawner::{TILE_SIZE, spawn_camera, spawn_hud, spawn_level};
-use crate::ui::{update_hud, update_level_info, update_solver_progress};
-use bevy::camera_controller::pan_camera::PanCameraPlugin;
+use crate::ui::{
+    fit_camera, update_hud, update_level_info, update_solver_progress, update_solver_text,
+};
 use bevy::ecs::schedule::FixedBitSet;
 use bevy::prelude::*;
 use bevy::tasks::AsyncComputeTaskPool;
 use bevy::tasks::futures::check_ready;
 use bevyban_core::{Direction, MoveState, MoveType};
 use bevyban_solver::limits::SearchLimits;
+use bevyban_solver::solver::astar::AStarConfig;
 use bevyban_solver::solver::bfs::BfsConfig;
 use bevyban_solver::solver::{SearchOutcome, SolverConfig};
 use std::collections::VecDeque;
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 fn main() {
@@ -37,7 +41,6 @@ fn main() {
             }),
             ..default()
         }))
-        .add_plugins(PanCameraPlugin)
         .init_asset::<LevelPack>()
         .init_asset_loader::<SokobanLevelLoader>()
         .insert_resource(Time::<Fixed>::from_duration(Duration::from_millis(100)))
@@ -46,15 +49,23 @@ fn main() {
             level: 0,
             spawned: false,
         })
+        .init_resource::<SolverSettings>()
         .add_systems(Startup, (spawn_hud, spawn_camera, discover_level_packs))
         .add_systems(
             Update,
             (
                 player_input,
+                // Before input, so the key press that starts a search
+                // can't also cancel it in the same frame.
+                cancel_solver.before(player_input),
                 sync_transforms,
                 update_hud,
+                // Before the result check, so the final status isn't
+                // overwritten by the last progress report.
+                update_solver_progress.before(check_for_solution),
                 check_for_solution,
-                update_solver_progress,
+                update_solver_text,
+                fit_camera,
                 load_target_pack,
                 spawn_level,
                 update_level_info,
@@ -72,6 +83,7 @@ fn player_input(
     static_lvl: If<Res<StaticLevel>>,
     solution: Option<Res<Solution>>,
     solution_task: Option<Res<SolutionTask>>,
+    mut settings: ResMut<SolverSettings>,
     mut dynamic_lvl: If<ResMut<DynamicLevel>>,
     mut target_level: ResMut<TargetLevel>,
     mut target_pack: ResMut<TargetLevelPack>,
@@ -91,6 +103,18 @@ fn player_input(
             );
         }
 
+        return;
+    }
+
+    if keyboard.just_pressed(KeyCode::KeyS) {
+        settings.next_solver();
+        info!("Selected solver: {}", settings.label());
+        return;
+    }
+
+    if keyboard.just_pressed(KeyCode::KeyE) {
+        settings.next_heuristic();
+        info!("Selected solver: {}", settings.label());
         return;
     }
 
@@ -134,19 +158,26 @@ fn player_input(
     };
 
     if keyboard.just_pressed(KeyCode::KeyZ) {
-        info!("Solving level");
+        info!("Solving level with {}", settings.label());
         let thread_pool = AsyncComputeTaskPool::get();
         let static_lvl = static_lvl.0.clone();
         let (sender, receiver) = crossbeam::channel::unbounded();
-        let mut solver = SolverConfig::Bfs(BfsConfig::new(&static_lvl)).create();
-        let task = thread_pool.spawn(async move {
-            solver.solve(
-                &state,
-                &SearchLimits::default(),
-                &mut ChannelReporter::new(sender),
-            )
+        let cancel = Arc::new(AtomicBool::new(false));
+        let mut solver = match settings.solver {
+            SolverKind::Bfs => SolverConfig::Bfs(BfsConfig::new(&static_lvl)),
+            SolverKind::AStar => SolverConfig::AStar(
+                AStarConfig::new(&static_lvl).with_heuristic(settings.heuristic),
+            ),
+        }
+        .create();
+        let mut reporter = ChannelReporter::new(sender, cancel.clone());
+        let task = thread_pool
+            .spawn(async move { solver.solve(&state, &SearchLimits::default(), &mut reporter) });
+        commands.insert_resource(SolutionTask {
+            task,
+            receiver,
+            cancel,
         });
-        commands.insert_resource(SolutionTask { task, receiver });
         commands.insert_resource(ProgressStats {
             samples: VecDeque::new(),
         });
@@ -187,16 +218,34 @@ fn sync_transforms(
     }
 }
 
-fn check_for_solution(mut solution_task: If<ResMut<SolutionTask>>, mut commands: Commands) {
+/// Escape (or the solve key again) stops a running search.
+fn cancel_solver(keyboard: Res<ButtonInput<KeyCode>>, solution_task: If<Res<SolutionTask>>) {
+    if keyboard.any_just_pressed([KeyCode::Escape, KeyCode::KeyZ]) {
+        info!("Cancelling solver");
+        solution_task.cancel.store(true, Ordering::Relaxed);
+    }
+}
+
+fn check_for_solution(
+    mut solution_task: If<ResMut<SolutionTask>>,
+    mut progress_text: Query<&mut Text, With<ProgressText>>,
+    mut commands: Commands,
+) {
     if let Some(t) = check_ready(&mut solution_task.task) {
         info!("Finished solving");
 
-        match t.outcome {
-            SearchOutcome::Unsolvable => warn!("No solution found"),
-            SearchOutcome::Stopped(reason) => warn!("Solver stopped: {reason}"),
+        let status = match t.outcome {
+            SearchOutcome::Unsolvable => "No solution exists".to_string(),
+            SearchOutcome::Stopped(reason) => format!("Solver stopped: {reason}"),
             SearchOutcome::Solved(solution) => {
+                let status = format!("Solution found: {} steps", solution.len());
                 commands.insert_resource(Solution { s: solution, i: 0 });
+                status
             }
+        };
+        info!("{status}");
+        if let Ok(mut text) = progress_text.single_mut() {
+            text.0 = status;
         }
 
         commands.remove_resource::<SolutionTask>();

@@ -4,8 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-bevy = { version = "0.20.0-rc.2", features = ["dynamic_linking", "debug", "pan_camera"] }
+bevy = { version = "0.20.0-rc.2", features = ["dynamic_linking", "debug"] }
 crossbeam = "0.8.4"
-num-format = "0.4.4"
 bevyban-core = { version = "0.1.0", path = "../bevyban-core" }
 bevyban-solver = { version = "0.1.0", path = "../bevyban-solver" }

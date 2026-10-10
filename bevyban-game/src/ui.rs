@@ -1,21 +1,107 @@
-use crate::ProgressStats;
-use crate::components::{HudText, LevelInfoText, ProgressText};
+use crate::components::{HudBar, HudText, LevelInfoText, ProgressText, SolverText};
 use crate::loader::LevelPack;
 use crate::resources::{
-    CurrentLevelPack, DynamicLevel, LevelPacks, SolutionTask, StaticLevel, TargetLevel,
+    CurrentLevelPack, DynamicLevel, LevelPacks, ProgressStats, SolutionTask, SolverSettings,
+    StaticLevel, TargetLevel,
 };
+use crate::spawner::TILE_SIZE;
 use bevy::asset::Assets;
-use bevy::prelude::{If, Query, Res, ResMut, Text, With};
+use bevy::prelude::*;
+use bevy::window::PrimaryWindow;
 use bevyban_core::MoveType;
-use num_format::{Locale, ToFormattedString};
 use std::time::{Duration, Instant};
+
+/// Minimum height of the HUD bars in logical pixels. They grow when their
+/// text wraps; `fit_camera` measures their actual size.
+pub const TOP_BAR_HEIGHT: f32 = 32.0;
+pub const BOTTOM_BAR_HEIGHT: f32 = 48.0;
+/// Free space around the board.
+const BOARD_MARGIN: f32 = 16.0;
+/// Small levels are enlarged up to this factor, not further.
+const MAX_ZOOM: f32 = 2.0;
+
+pub const BAR_COLOR: Color = Color::srgba(0.08, 0.08, 0.1, 0.85);
+pub const HINT_COLOR: Color = Color::srgb(0.6, 0.6, 0.65);
+pub const FONT_SIZE: f32 = 15.0;
+pub const SMALL_FONT_SIZE: f32 = 13.0;
+
+/// `(key, action)` pairs shown in the bottom bar, laid out in rows of
+/// `KEY_HINT_COLUMNS`.
+pub const KEY_HINTS: [(&str, &str); 8] = [
+    ("Z", "solve"),
+    ("Esc", "cancel"),
+    ("S", "solver"),
+    ("E", "heuristic"),
+    ("U", "undo"),
+    ("R", "reset"),
+    ("N/M", "level"),
+    ("P", "pack"),
+];
+pub const KEY_HINT_COLUMNS: u16 = 4;
+pub const KEY_COLOR: Color = Color::srgb(0.95, 0.95, 0.95);
+pub const KEYCAP_COLOR: Color = Color::srgb(0.25, 0.25, 0.3);
+
+/// Scales and moves the camera so the level fills the space between the HUD
+/// bars, for every level and window size.
+pub fn fit_camera(
+    static_lvl: If<Res<StaticLevel>>,
+    window: Query<&Window, With<PrimaryWindow>>,
+    bars: Query<(&HudBar, &ComputedNode)>,
+    mut camera: Query<(&mut Projection, &mut Transform), With<Camera2d>>,
+) {
+    let (Ok(window), Ok((mut projection, mut transform))) = (window.single(), camera.single_mut())
+    else {
+        return;
+    };
+    let Projection::Orthographic(ortho) = projection.as_ref() else {
+        return;
+    };
+    let current_scale = ortho.scale;
+
+    // Logical heights of the bars, falling back to their minimum before the
+    // first layout.
+    let (mut top, mut bottom) = (TOP_BAR_HEIGHT, BOTTOM_BAR_HEIGHT);
+    for (bar, node) in &bars {
+        let height = node.size().y * node.inverse_scale_factor();
+        match bar {
+            HudBar::Top => top = top.max(height),
+            HudBar::Bottom => bottom = bottom.max(height),
+        }
+    }
+
+    let level_width = static_lvl.width as f32 * TILE_SIZE;
+    let level_height = static_lvl.height as f32 * TILE_SIZE;
+    let free_width = (window.width() - 2.0 * BOARD_MARGIN).max(1.0);
+    let free_height = (window.height() - top - bottom - 2.0 * BOARD_MARGIN).max(1.0);
+
+    // World units per pixel.
+    let scale = (level_width / free_width)
+        .max(level_height / free_height)
+        .max(1.0 / MAX_ZOOM);
+    // The level is centered on the origin; shift the camera so it is centered
+    // between the bars instead of in the whole window.
+    let y = (top - bottom) / 2.0 * scale;
+
+    // Only write on change, so change detection stays quiet.
+    if current_scale != scale
+        && let Projection::Orthographic(ortho) = projection.as_mut()
+    {
+        ortho.scale = scale;
+    }
+    if transform.translation.x != 0.0 || transform.translation.y != y {
+        transform.translation.x = 0.0;
+        transform.translation.y = y;
+    }
+}
 
 pub fn update_hud(
     static_lvl: If<Res<StaticLevel>>,
     dynamic_lvl: If<Res<DynamicLevel>>,
     mut query: Query<&mut Text, With<HudText>>,
 ) {
-    let mut text = query.single_mut().unwrap();
+    let Ok(mut text) = query.single_mut() else {
+        return;
+    };
 
     let (moves, pushes) = (*dynamic_lvl)
         .iter()
@@ -32,11 +118,25 @@ pub fn update_hud(
         .keys()
         .all(|pos| static_lvl.0.goals.contains(pos.0));
 
-    text.0 = if won {
-        format!("Victory! Moves: {} | Pushes: {}", moves, pushes)
-    } else {
-        format!("Moves: {} | Pushes: {}", moves, pushes)
+    text.0 = format!("Moves {moves}{SEPARATOR}Pushes {pushes}");
+    if won {
+        text.0.push_str(&format!("{SEPARATOR}Solved!"));
+    }
+}
+
+pub fn update_solver_text(
+    settings: Res<SolverSettings>,
+    solution_task: Option<Res<SolutionTask>>,
+    mut query: Query<&mut Text, With<SolverText>>,
+) {
+    let Ok(mut text) = query.single_mut() else {
+        return;
     };
+
+    text.0 = format!("Solver: {}", settings.label());
+    if solution_task.is_some() {
+        text.0.push_str(&format!("{SEPARATOR}solving..."));
+    }
 }
 
 pub fn update_solver_progress(
@@ -47,71 +147,51 @@ pub fn update_solver_progress(
     let Some(p) = solution.receiver.try_iter().last() else {
         return;
     };
+    let Ok(mut text) = query.single_mut() else {
+        return;
+    };
 
     let now = Instant::now();
+    stats.samples.push_back((now, p.expanded));
 
-    stats.samples.push_back((
-        now,
-        p.visited,
-        p.generated,
-        p.expanded,
-        p.pruned_dead_square,
-        p.frontier,
-    ));
-
-    // Keep the last 2 seconds.
+    // Rate over the last 2 seconds.
     let window = Duration::from_secs(2);
-
     while stats
         .samples
         .front()
-        .is_some_and(|(time, ..)| now.duration_since(*time) > window)
+        .is_some_and(|(time, _)| now.duration_since(*time) > window)
     {
         stats.samples.pop_front();
     }
 
-    let mut text = query.single_mut().unwrap();
+    let rate = stats.samples.front().and_then(|&(time, expanded)| {
+        let dt = now.duration_since(time).as_secs_f64();
+        (dt > 0.0).then(|| (p.expanded - expanded) as f64 / dt)
+    });
 
-    let Some(&(old_time, old_visited, old_generated, old_expanded, old_pruned, old_frontier)) =
-        stats.samples.front()
-    else {
-        return;
-    };
+    text.0 = format!("expanded {}", compact(p.expanded as f64));
+    if let Some(rate) = rate {
+        text.0.push_str(&format!(" ({}/s)", compact(rate)));
+    }
+    text.0.push_str(&format!(
+        "{SEPARATOR}visited {}{SEPARATOR}frontier {}",
+        compact(p.visited as f64),
+        compact(p.frontier as f64),
+    ));
+}
 
-    let dt = now.duration_since(old_time).as_secs_f64();
+/// Separates items on one HUD line. The default font has no middle dot.
+const SEPARATOR: &str = " | ";
 
-    let rate = |current: usize, old: usize| {
-        if dt > 0.0 {
-            (current as f64 - old as f64) / dt
-        } else {
-            0.0
-        }
-    };
-
-    let visited_rate = rate(p.visited, old_visited);
-    let generated_rate = rate(p.generated, old_generated);
-    let expanded_rate = rate(p.expanded, old_expanded);
-    let pruned_rate = rate(p.pruned_dead_square, old_pruned);
-    let frontier_rate = rate(p.frontier, old_frontier);
-
-    text.0 = format!(
-        "\
-Generated: {} ({:.0}/s)
-Visited:   {} ({:.0}/s)
-Expanded:  {} ({:.0}/s)
-Pruned:    {} ({:.0}/s)
-Frontier:  {} ({:.0}/s)",
-        p.generated.to_formatted_string(&Locale::de),
-        generated_rate,
-        p.visited.to_formatted_string(&Locale::de),
-        visited_rate,
-        p.expanded.to_formatted_string(&Locale::de),
-        expanded_rate,
-        p.pruned_dead_square.to_formatted_string(&Locale::de),
-        pruned_rate,
-        p.frontier.to_formatted_string(&Locale::de),
-        frontier_rate,
-    );
+/// Short number for the HUD: 950, 12.3k, 4.5M.
+fn compact(value: f64) -> String {
+    if value < 1e3 {
+        format!("{value:.0}")
+    } else if value < 1e6 {
+        format!("{:.1}k", value / 1e3)
+    } else {
+        format!("{:.1}M", value / 1e6)
+    }
 }
 
 pub fn update_level_info(
@@ -134,7 +214,7 @@ pub fn update_level_info(
     };
 
     text.0 = format!(
-        "{}\nLevel {} / {}",
+        "{}{SEPARATOR}Level {} / {}",
         pack_info.name,
         target_level.level + 1,
         pack.levels.len(),

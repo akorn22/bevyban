@@ -1,10 +1,14 @@
 use crate::components::{
-    BoxTile, Goal, GridPos, HudText, LevelInfoText, LevelRoot, Player, ProgressText,
+    BoxTile, Goal, GridPos, HudBar, HudText, LevelInfoText, LevelRoot, Player, ProgressText,
+    SolverText,
 };
 use crate::loader::LevelPack;
 use crate::resources::{CurrentLevelPack, MoveEntityState, TargetLevel};
 use crate::resources::{DynamicLevel, StaticLevel};
-use bevy::camera_controller::pan_camera::PanCamera;
+use crate::ui::{
+    BAR_COLOR, BOTTOM_BAR_HEIGHT, FONT_SIZE, HINT_COLOR, KEY_COLOR, KEY_HINT_COLUMNS, KEY_HINTS,
+    KEYCAP_COLOR, SMALL_FONT_SIZE, TOP_BAR_HEIGHT,
+};
 use bevy::ecs::relationship::RelatedSpawnerCommands;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::Visibility::Visible;
@@ -36,6 +40,7 @@ pub fn spawn_level(
     packs: Res<Assets<LevelPack>>,
     pack: If<Res<CurrentLevelPack>>,
     level_entities: Query<Entity, With<LevelRoot>>,
+    mut progress_text: Query<&mut Text, With<ProgressText>>,
 ) {
     if target_level.spawned {
         return;
@@ -54,6 +59,10 @@ pub fn spawn_level(
             commands.entity(entity).despawn_children().despawn();
         }
         spawn_from_ir(&mut commands, level);
+        // The last search result belonged to the previous level.
+        if let Ok(mut text) = progress_text.single_mut() {
+            text.0.clear();
+        }
         info!("Successfully loaded new level");
     } else {
         info!("No next level found");
@@ -137,46 +146,113 @@ pub fn spawn_from_ir(commands: &mut Commands, ir: &LevelIR) {
 }
 
 pub fn spawn_camera(mut commands: Commands) {
-    commands.spawn((Camera2d, PanCamera::default()));
+    commands.spawn(Camera2d);
 }
 
 pub fn spawn_hud(mut commands: Commands) {
-    commands
-        .spawn((Node {
-            position_type: PositionType::Absolute,
-            top: px(10),
-            left: px(10),
-            flex_direction: FlexDirection::Column,
-            column_gap: px(5),
-            ..default()
-        },))
-        .with_children(|parent| {
-            parent.spawn((Text::new("Moves: 0 | Pushes: 0"), HudText));
+    let font = || TextFont {
+        font_size: FontSize::Px(FONT_SIZE),
+        ..default()
+    };
+    let small_font = || TextFont {
+        font_size: FontSize::Px(SMALL_FONT_SIZE),
+        ..default()
+    };
+    // Bars grow with their content when text wraps on narrow windows.
+    let bar = |min_height: f32| Node {
+        position_type: PositionType::Absolute,
+        left: px(0),
+        width: percent(100),
+        min_height: px(min_height),
+        padding: UiRect::axes(px(12), px(6)),
+        column_gap: px(24),
+        justify_content: JustifyContent::SpaceBetween,
+        align_items: AlignItems::Center,
+        ..default()
+    };
 
-            parent.spawn((
-                Text::new(""),
-                TextFont {
-                    font_size: FontSize::Px(12.0),
-                    ..default()
-                },
-                ProgressText,
-            ));
+    // Top: level on the left, moves and pushes on the right.
+    commands
+        .spawn((
+            Node {
+                top: px(0),
+                ..bar(TOP_BAR_HEIGHT)
+            },
+            BackgroundColor(BAR_COLOR),
+            HudBar::Top,
+        ))
+        .with_children(|parent| {
+            parent.spawn((Text::new(""), font(), LevelInfoText));
+            parent.spawn((Text::new(""), font(), HudText));
         });
 
-    commands.spawn((
-        Text::new(""),
-        TextLayout {
-            justify: Justify::Right,
-            ..default()
-        },
-        LevelInfoText,
-        Node {
-            position_type: PositionType::Absolute,
-            right: Val::Px(10.0),
-            top: Val::Px(10.0),
-            ..default()
-        },
-    ));
+    // Bottom: solver and search status on the left, key hints on the right.
+    commands
+        .spawn((
+            Node {
+                bottom: px(0),
+                ..bar(BOTTOM_BAR_HEIGHT)
+            },
+            BackgroundColor(BAR_COLOR),
+            HudBar::Bottom,
+        ))
+        .with_children(|parent| {
+            // Solver and progress take the leftover width and wrap first.
+            parent
+                .spawn(Node {
+                    flex_direction: FlexDirection::Column,
+                    row_gap: px(2),
+                    flex_grow: 1.0,
+                    flex_shrink: 1.0,
+                    min_width: px(0),
+                    ..default()
+                })
+                .with_children(|column| {
+                    column.spawn((Text::new(""), font(), SolverText));
+                    column.spawn((
+                        Text::new(""),
+                        small_font(),
+                        TextColor(HINT_COLOR),
+                        ProgressText,
+                    ));
+                });
+            // Key hints: a keycap and its action per cell. The grid keeps
+            // its size so rows never break.
+            parent
+                .spawn(Node {
+                    display: Display::Grid,
+                    grid_template_columns: RepeatedGridTrack::auto(KEY_HINT_COLUMNS),
+                    column_gap: px(14),
+                    row_gap: px(4),
+                    flex_shrink: 0.0,
+                    ..default()
+                })
+                .with_children(|grid| {
+                    for (key, action) in KEY_HINTS {
+                        grid.spawn(Node {
+                            column_gap: px(5),
+                            align_items: AlignItems::Center,
+                            ..default()
+                        })
+                        .with_children(|hint| {
+                            hint.spawn((
+                                Node {
+                                    padding: UiRect::axes(px(4), px(0)),
+                                    border_radius: BorderRadius::all(px(3)),
+                                    ..default()
+                                },
+                                BackgroundColor(KEYCAP_COLOR),
+                            ))
+                            .with_child((
+                                Text::new(key),
+                                small_font(),
+                                TextColor(KEY_COLOR),
+                            ));
+                            hint.spawn((Text::new(action), small_font(), TextColor(HINT_COLOR)));
+                        });
+                    }
+                });
+        });
 }
 
 fn spawn_floor(
@@ -245,7 +321,7 @@ fn spawn_box(
 }
 
 impl GridPos {
-    fn to_world(self: &Self, width: usize, height: usize, z: f32) -> Vec3 {
+    fn to_world(self, width: usize, height: usize, z: f32) -> Vec3 {
         let offset_x = -(width as f32 * TILE_SIZE) / 2.0 + TILE_SIZE / 2.0;
 
         let offset_y = (height as f32 * TILE_SIZE) / 2.0 - TILE_SIZE / 2.0;

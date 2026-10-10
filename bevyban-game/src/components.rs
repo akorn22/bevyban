@@ -16,6 +16,16 @@ pub struct HudText;
 #[derive(Component)]
 pub struct ProgressText;
 
+#[derive(Component)]
+pub struct SolverText;
+
+/// A HUD bar; the board is fitted into the space they leave free.
+#[derive(Component)]
+pub enum HudBar {
+    Top,
+    Bottom,
+}
+
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq, Hash, Deref, DerefMut, Default)]
 pub struct GridPos(pub IVec2);
 
