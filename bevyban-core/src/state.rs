@@ -7,15 +7,17 @@ use std::ops::Neg;
 pub struct Pos(pub usize);
 
 impl Pos {
+    /// The neighbouring cell in `dir`, or `None` if it is outside the map.
     pub fn add_dir(self, dir: Direction, width: usize, height: usize) -> Option<Pos> {
-        let (x, y) = dir.delta();
-        let target = self.0 as isize + x as isize + y as isize * width as isize;
+        let (dx, dy) = dir.delta();
+        let x = (self.0 % width).checked_add_signed(dx as isize)?;
+        let y = (self.0 / width).checked_add_signed(dy as isize)?;
 
-        if target < 0 || target >= (width * height) as isize {
+        if x >= width || y >= height {
             return None;
         }
 
-        Some(Pos(target as usize))
+        Some(Pos(y * width + x))
     }
 }
 
@@ -70,7 +72,7 @@ impl MoveState {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MoveType {
     Init,
     Move,
@@ -173,5 +175,25 @@ impl LevelIR {
         }
 
         (static_lvl, MoveState { player, boxes })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Direction, Pos};
+
+    #[test]
+    fn add_dir_stays_in_row() {
+        // 3x2 map: cell 3 is the start of the second row.
+        assert_eq!(Pos(3).add_dir(Direction::Left, 3, 2), None);
+        assert_eq!(Pos(2).add_dir(Direction::Right, 3, 2), None);
+        assert_eq!(Pos(4).add_dir(Direction::Left, 3, 2), Some(Pos(3)));
+    }
+
+    #[test]
+    fn add_dir_stays_in_map() {
+        assert_eq!(Pos(1).add_dir(Direction::Up, 3, 2), None);
+        assert_eq!(Pos(4).add_dir(Direction::Down, 3, 2), None);
+        assert_eq!(Pos(1).add_dir(Direction::Down, 3, 2), Some(Pos(4)));
     }
 }
