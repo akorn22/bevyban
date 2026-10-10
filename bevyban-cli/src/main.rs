@@ -1,7 +1,9 @@
 use bevyban_core::parse_sok;
-use bevyban_solver::common::{SolverConfig, print_metrics, validate_solution};
 use bevyban_solver::progress::NoopReporter;
+use bevyban_solver::progress::print_metrics;
+use bevyban_solver::solver::SolverConfig;
 use bevyban_solver::solver::bfs::BfsConfig;
+use bevyban_solver::validate::validate_solution;
 use clap::{Parser, ValueEnum};
 use std::path::PathBuf;
 use std::range::RangeInclusive;

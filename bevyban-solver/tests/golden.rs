@@ -1,8 +1,9 @@
 // tests/golden.rs
 use bevyban_core::parse_sok;
-use bevyban_solver::common::{SolverConfig, validate_solution};
 use bevyban_solver::progress::NoopReporter;
+use bevyban_solver::solver::SolverConfig;
 use bevyban_solver::solver::bfs::BfsConfig;
+use bevyban_solver::validate::validate_solution;
 
 // (moves, pushes, generated, expanded, visited, pruned)
 const MICROBAN: [(u64, u64, usize, usize, usize, usize); 10] = [

@@ -1,3 +1,7 @@
+use crate::state::{Node, State};
+use bevyban_core::{Direction, Pos, StaticLevel};
+use fixedbitset::FixedBitSet;
+
 pub(crate) struct PlayerPathfinder {
     queue: Vec<Pos>,
     parent: Vec<Pos>,
@@ -8,9 +12,6 @@ pub(crate) struct PlayerPathfinder {
 
     generation: u32,
 }
-
-use bevyban_core::{Direction, Pos, StaticLevel};
-use fixedbitset::FixedBitSet;
 
 impl PlayerPathfinder {
     pub(crate) fn new(map: &StaticLevel) -> Self {
@@ -129,3 +130,77 @@ impl Iterator for PlayerPath<'_> {
 }
 
 impl ExactSizeIterator for PlayerPath<'_> {}
+
+/// Turns the chain of pushes ending at `last_node` into the full move list,
+/// walking backwards from the final state.
+pub(crate) fn reconstruct_path(
+    last_node: Option<usize>,
+    final_state: &State,
+    initial_player_pos: Pos,
+    nodes: &[Node],
+    map: &StaticLevel,
+) -> Vec<Direction> {
+    let Some(mut node_idx) = last_node else {
+        return Vec::new();
+    };
+
+    let mut boxes = final_state.boxes().clone();
+    let mut path = Vec::new();
+    let mut pathfinder = PlayerPathfinder::new(map);
+
+    let mut player;
+
+    loop {
+        let node = &nodes[node_idx];
+
+        let box_before = node
+            .from
+            .add_dir(node.push, map.width, map.height)
+            .expect("box position before push outside map");
+
+        let box_after = box_before
+            .add_dir(node.push, map.width, map.height)
+            .expect("box position after push outside map");
+
+        // Undo the push.
+        path.push(node.push.opposite());
+
+        boxes.set(box_after.0, false);
+        boxes.set(box_before.0, true);
+
+        player = node.from;
+
+        // Find the movement between this push and its parent.
+        let goal = match node.parent {
+            Some(parent_idx) => {
+                let parent = &nodes[parent_idx];
+
+                parent
+                    .from
+                    .add_dir(parent.push, map.width, map.height)
+                    .expect("parent player position outside map")
+            }
+
+            // For the root push, the previous player position is
+            // the actual initial player position.
+            None => initial_player_pos,
+        };
+
+        path.extend(pathfinder.find(map, &boxes, player, goal));
+
+        match node.parent {
+            Some(parent_idx) => {
+                node_idx = parent_idx;
+            }
+
+            None => break,
+        }
+    }
+
+    // Reconstruction was backwards.
+    path.reverse();
+    for dir in &mut path {
+        *dir = dir.opposite();
+    }
+    path
+}

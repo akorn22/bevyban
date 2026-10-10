@@ -20,7 +20,7 @@ use bevy::prelude::*;
 use bevy::tasks::AsyncComputeTaskPool;
 use bevy::tasks::futures::check_ready;
 use bevyban_core::{Direction, MoveState, MoveType};
-use bevyban_solver::common::SolverConfig;
+use bevyban_solver::solver::SolverConfig;
 use bevyban_solver::solver::bfs::BfsConfig;
 use std::collections::VecDeque;
 use std::path::Path;
