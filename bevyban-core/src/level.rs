@@ -51,7 +51,9 @@ pub fn parse_sok(input: &str) -> Result<Vec<LevelIR>, LevelParseError> {
     }
 
     if !current.is_empty() {
-        levels.push(build_ir(&current)?);
+        let next_level = build_ir(&current)?;
+        validate(&next_level)?;
+        levels.push(next_level);
     }
 
     Ok(levels)
