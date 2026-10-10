@@ -1,7 +1,8 @@
-use crate::common::{SokobanSolver, SolverResult, Zobrist, ZobristHash, calculate_zobrist_hash};
+use crate::common::{
+    SokobanSolver, SolverResult, Zobrist, ZobristHash, ZobristSet, calculate_zobrist_hash,
+};
 use crate::path::PlayerPathfinder;
 use crate::progress::{ProgressReport, ProgressReporter};
-use bevy::platform::collections::HashSet;
 use bevyban_core::{Direction, MoveState, Pos, StaticLevel};
 use fixedbitset::FixedBitSet;
 use std::collections::VecDeque;
@@ -98,7 +99,7 @@ impl SokobanSolver for BfsSolver {
         // Transposition Table for lookup
         // INFO: There is a (very small) chance for collisions in the Zobrist Hash of two different states
         //       Maybe add some extra info for disambiguation
-        let mut visited = HashSet::<ZobristHash>::new();
+        let mut visited = ZobristSet::default();
         // Queue of created but unexplored states and the index of their respective Node
         let mut queue = VecDeque::<(State, Option<usize>)>::new();
 

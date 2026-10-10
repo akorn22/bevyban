@@ -2070,7 +2070,6 @@ dependencies = [
 name = "bevyban-solver"
 version = "0.1.0"
 dependencies = [
- "bevy",
  "bevyban-core",
  "criterion",
  "fixedbitset",

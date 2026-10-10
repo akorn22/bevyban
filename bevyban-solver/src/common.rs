@@ -4,7 +4,8 @@ use bevyban_core::{Direction, MoveState, MoveType, Pos, StaticLevel};
 use fixedbitset::FixedBitSet;
 use rand::prelude::StdRng;
 use rand::{RngExt, SeedableRng};
-use std::hash::Hash;
+use std::collections::HashSet;
+use std::hash::{BuildHasherDefault, Hash, Hasher};
 
 pub trait SokobanSolver: Send {
     fn solve(&mut self, initial: &MoveState, reporter: &mut dyn ProgressReporter) -> SolverResult;
@@ -36,6 +37,31 @@ pub struct Zobrist {
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
 pub struct ZobristHash(pub u64);
+
+/// A `ZobristHash` is already uniformly distributed, so hashing it a second
+/// time would be wasted work: the hasher just passes the value through.
+#[derive(Default)]
+pub struct IdentityHasher(u64);
+
+impl Hasher for IdentityHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    #[inline]
+    fn write(&mut self, _: &[u8]) {
+        unreachable!("IdentityHasher only supports u64 keys");
+    }
+
+    #[inline]
+    fn write_u64(&mut self, n: u64) {
+        self.0 = n;
+    }
+}
+
+/// Transposition table keyed by Zobrist hash.
+pub type ZobristSet = HashSet<ZobristHash, BuildHasherDefault<IdentityHasher>>;
 
 impl Zobrist {
     pub fn new(num_positions: usize) -> Self {

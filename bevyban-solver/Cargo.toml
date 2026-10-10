@@ -6,7 +6,6 @@ edition = "2024"
 [dependencies]
 bevyban-core = { version = "0.1.0", path = "../bevyban-core" }
 fixedbitset = "0.5.7"
-bevy = "0.20.0-rc.2"
 rand = "0.10.3"
 
 [dev-dependencies]
