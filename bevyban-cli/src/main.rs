@@ -1,14 +1,17 @@
 use bevyban_core::parse_sok;
 use bevyban_solver::limits::SearchLimits;
 use bevyban_solver::progress::NoopReporter;
+use bevyban_solver::solver::HeuristicKind;
 use bevyban_solver::solver::SolverConfig;
 use bevyban_solver::solver::astar::AStarConfig;
 use bevyban_solver::solver::bfs::BfsConfig;
 use bevyban_solver::validate::Outcome;
+use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::{Parser, ValueEnum};
 use std::path::PathBuf;
 use std::range::RangeInclusive;
 use std::str::FromStr;
+use std::time::Duration;
 
 #[derive(Parser, Debug)]
 #[command(version, about, long_about = None)]
@@ -26,6 +29,34 @@ struct Args {
         help = "Level to solve: N, N-M, or all"
     )]
     level: LevelSelection,
+
+    /// Lower bound used by the astar solver
+    #[arg(long, value_parser = heuristic_parser(), default_value = HeuristicKind::default().id())]
+    heuristic: HeuristicKind,
+
+    /// Give up on a level after expanding this many states
+    #[arg(long, value_name = "STATES")]
+    max_expanded: Option<usize>,
+
+    /// Give up on a level after this many seconds
+    #[arg(long, value_name = "SECONDS", value_parser = parse_seconds)]
+    time_limit: Option<Duration>,
+}
+
+fn heuristic_parser() -> impl TypedValueParser<Value = HeuristicKind> {
+    PossibleValuesParser::new(HeuristicKind::ALL.map(HeuristicKind::id)).map(|id| {
+        HeuristicKind::ALL
+            .into_iter()
+            .find(|h| h.id() == id)
+            .expect("clap only accepts listed ids")
+    })
+}
+
+fn parse_seconds(value: &str) -> Result<Duration, String> {
+    let seconds: f64 = value
+        .parse()
+        .map_err(|_| format!("not a number of seconds: {value}"))?;
+    Duration::try_from_secs_f64(seconds).map_err(|e| e.to_string())
 }
 
 #[derive(Debug, Clone, ValueEnum)]
@@ -33,15 +64,6 @@ enum Solver {
     Bfs,
     #[value(name = "astar")]
     AStar,
-}
-
-impl Solver {
-    fn name(&self) -> &'static str {
-        match self {
-            Self::Bfs => "bfs",
-            Self::AStar => "astar",
-        }
-    }
 }
 
 #[derive(Debug, Clone)]
@@ -101,6 +123,17 @@ fn main() {
         LevelSelection::All => (1..pack.len() + 1).collect(),
     };
 
+    let limits = SearchLimits {
+        max_expanded: args.max_expanded,
+        time_limit: args.time_limit,
+    };
+
+    // logfmt pairs naming the solver, e.g. `solver=astar heuristic=simple`.
+    let solver_pairs = match args.solver {
+        Solver::Bfs => "solver=bfs".to_string(),
+        Solver::AStar => format!("solver=astar heuristic={}", args.heuristic.id()),
+    };
+
     for level_number in levels {
         let index = level_number - 1;
         let (level, init) = pack[index].to_solver_level();
@@ -109,16 +142,18 @@ fn main() {
 
         let mut solver = match args.solver {
             Solver::Bfs => SolverConfig::Bfs(BfsConfig::new(&level)).create(),
-            Solver::AStar => SolverConfig::AStar(AStarConfig::new(&level)).create(),
+            Solver::AStar => {
+                SolverConfig::AStar(AStarConfig::new(&level).with_heuristic(args.heuristic))
+                    .create()
+            }
         };
 
-        let result = solver.solve(&init, &SearchLimits::default(), &mut NoopReporter);
+        let result = solver.solve(&init, &limits, &mut NoopReporter);
 
         let outcome = Outcome::check(&level, &init, &result.outcome);
 
         println!(
-            "level={level_number} solver={} {outcome} {}",
-            args.solver.name(),
+            "level={level_number} {solver_pairs} {outcome} {}",
             result.stats
         );
     }

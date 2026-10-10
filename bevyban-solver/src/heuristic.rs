@@ -10,6 +10,25 @@ pub enum HeuristicKind {
     SimpleLowerBound,
 }
 
+impl HeuristicKind {
+    /// Every heuristic, e.g. for selection menus.
+    pub const ALL: [HeuristicKind; 1] = [Self::SimpleLowerBound];
+
+    /// Short identifier for command line options and logs.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::SimpleLowerBound => "simple",
+        }
+    }
+
+    /// Human-readable name.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::SimpleLowerBound => "simple lower bound",
+        }
+    }
+}
+
 /// Estimates the pushes still needed to solve a state.
 ///
 /// To keep A* push-optimal, an estimate must never exceed the real number of
