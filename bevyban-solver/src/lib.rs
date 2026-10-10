@@ -1,6 +1,7 @@
 mod deadlock;
 mod debug;
 mod expand;
+mod heuristic;
 mod level;
 mod path;
 pub mod progress;

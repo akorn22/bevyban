@@ -2,6 +2,7 @@
 use bevyban_core::parse_sok;
 use bevyban_solver::progress::NoopReporter;
 use bevyban_solver::solver::SolverConfig;
+use bevyban_solver::solver::astar::AStarConfig;
 use bevyban_solver::solver::bfs::BfsConfig;
 use bevyban_solver::validate::validate_solution;
 
@@ -79,4 +80,33 @@ fn xsokoban_matches_golden_stats() {
             "level {i}"
         );
     }
+}
+
+/// BFS is push-optimal, so A* with an admissible heuristic must find the same
+/// number of pushes. Moves and search stats may differ.
+fn assert_astar_push_optimal(file: &str, golden: &[(u64, u64, usize, usize, usize, usize)]) {
+    let levels = parse_sok(
+        &std::fs::read_to_string(format!("../bevyban-game/assets/levels/{file}")).unwrap(),
+    )
+    .unwrap();
+
+    for (i, &(_, bfs_pushes, ..)) in golden.iter().enumerate() {
+        let (level, start) = levels[i].to_solver_level();
+        let mut solver = SolverConfig::AStar(AStarConfig::new(&level)).create();
+        let result = solver.solve(&start, &mut NoopReporter);
+        let (_, pushes) = validate_solution(&level, &start, &result.solution.expect("solved"))
+            .expect("solution replays");
+        assert_eq!(pushes, bfs_pushes, "level {i}");
+    }
+}
+
+#[test]
+fn microban_astar_is_push_optimal() {
+    assert_astar_push_optimal("Microban_155.xsb", &MICROBAN);
+}
+
+#[test]
+#[ignore]
+fn xsokoban_astar_is_push_optimal() {
+    assert_astar_push_optimal("XSokoban_90.xsb", &XSOKOBAN);
 }

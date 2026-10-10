@@ -33,6 +33,10 @@ impl Expander {
         Self { data, scratch }
     }
 
+    pub(crate) fn data(&self) -> &LevelData {
+        &self.data
+    }
+
     pub(crate) fn level(&self) -> &StaticLevel {
         &self.data.level
     }

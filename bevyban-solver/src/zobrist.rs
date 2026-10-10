@@ -1,6 +1,6 @@
 use bevyban_core::Pos;
 use fixedbitset::FixedBitSet;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
 
 /// Random per-cell keys; a state's hash is the XOR of the keys of its boxes
@@ -40,6 +40,9 @@ impl Hasher for IdentityHasher {
 /// Transposition table keyed by Zobrist hash.
 /// see: https://en.wikipedia.org/wiki/Transposition_table
 pub(crate) type ZobristSet = HashSet<ZobristHash, BuildHasherDefault<IdentityHasher>>;
+
+/// Like `ZobristSet`, with a value per state.
+pub(crate) type ZobristMap<V> = HashMap<ZobristHash, V, BuildHasherDefault<IdentityHasher>>;
 
 impl Zobrist {
     pub(crate) fn new(num_positions: usize) -> Self {

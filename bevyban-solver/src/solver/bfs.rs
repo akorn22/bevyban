@@ -1,7 +1,7 @@
-use super::{SokobanSolver, SolverResult};
+use super::{Counters, SokobanSolver, SolverResult};
 use crate::expand::{Expander, Successor};
 use crate::path::reconstruct_path;
-use crate::progress::{ProgressReport, ProgressReporter};
+use crate::progress::ProgressReporter;
 use crate::state::{Node, State};
 use crate::zobrist::ZobristSet;
 use bevyban_core::{MoveState, StaticLevel};
@@ -29,26 +29,6 @@ impl BfsSolver {
     pub fn new(config: &BfsConfig) -> Self {
         Self {
             expander: Expander::new(config.level),
-        }
-    }
-}
-
-/// Search counters that don't live in the visited set or the frontier.
-#[derive(Default)]
-struct Counters {
-    expanded: usize,
-    generated: usize,
-    pruned_dead_square: usize,
-}
-
-impl Counters {
-    fn report(&self, visited: usize, frontier: usize) -> ProgressReport {
-        ProgressReport {
-            expanded: self.expanded,
-            generated: self.generated,
-            visited,
-            frontier,
-            pruned_dead_square: self.pruned_dead_square,
         }
     }
 }

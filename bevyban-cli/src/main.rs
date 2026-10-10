@@ -1,6 +1,7 @@
 use bevyban_core::parse_sok;
 use bevyban_solver::progress::NoopReporter;
 use bevyban_solver::solver::SolverConfig;
+use bevyban_solver::solver::astar::AStarConfig;
 use bevyban_solver::solver::bfs::BfsConfig;
 use bevyban_solver::validate::Outcome;
 use clap::{Parser, ValueEnum};
@@ -29,12 +30,15 @@ struct Args {
 #[derive(Debug, Clone, ValueEnum)]
 enum Solver {
     Bfs,
+    #[value(name = "astar")]
+    AStar,
 }
 
 impl Solver {
     fn name(&self) -> &'static str {
         match self {
             Self::Bfs => "bfs",
+            Self::AStar => "astar",
         }
     }
 }
@@ -104,6 +108,7 @@ fn main() {
 
         let mut solver = match args.solver {
             Solver::Bfs => SolverConfig::Bfs(BfsConfig::new(&level)).create(),
+            Solver::AStar => SolverConfig::AStar(AStarConfig::new(&level)).create(),
         };
 
         let result = solver.solve(&init, &mut NoopReporter);

@@ -1,0 +1,237 @@
+use super::{Counters, SokobanSolver, SolverResult};
+use crate::expand::{Expander, Successor};
+use crate::heuristic::{Heuristic, HeuristicKind};
+use crate::path::reconstruct_path;
+use crate::progress::ProgressReporter;
+use crate::state::{Node, State};
+use crate::zobrist::ZobristMap;
+use bevyban_core::{MoveState, StaticLevel};
+use std::collections::hash_map::Entry;
+
+#[derive(Debug)]
+pub struct AStarConfig<'a> {
+    pub(super) level: &'a StaticLevel,
+    pub(super) heuristic: HeuristicKind,
+}
+
+impl<'a> AStarConfig<'a> {
+    pub fn new(level: &'a StaticLevel) -> Self {
+        Self {
+            level,
+            heuristic: HeuristicKind::default(),
+        }
+    }
+
+    pub fn with_heuristic(mut self, heuristic: HeuristicKind) -> Self {
+        self.heuristic = heuristic;
+        self
+    }
+}
+
+/// A* over push states with `g` = pushes so far and `f = g + h`. With an
+/// admissible heuristic the first solution found uses the fewest pushes, like
+/// BFS, but far fewer states are expanded.
+/// see: https://en.wikipedia.org/wiki/A*_search_algorithm
+pub(crate) struct AStarSolver<H> {
+    expander: Expander,
+    heuristic: H,
+}
+
+impl<H: Heuristic> AStarSolver<H> {
+    pub(crate) fn new(level: &StaticLevel) -> Self {
+        let expander = Expander::new(level);
+        let heuristic = H::new(expander.data());
+
+        Self {
+            expander,
+            heuristic,
+        }
+    }
+}
+
+impl<H: Heuristic + Send> SokobanSolver for AStarSolver<H> {
+    fn solve(&mut self, initial: &MoveState, reporter: &mut dyn ProgressReporter) -> SolverResult {
+        let initial_player_pos = initial.player;
+        let init = self.expander.initial_state(initial);
+
+        // Tree of pushes for reconstruction
+        let mut nodes = Vec::<Node>::new();
+        // Fewest pushes found so far per state. A state can be generated
+        // through a worse path first and improved before it is expanded.
+        let mut best_g = ZobristMap::<u32>::default();
+        // Generated but unexpanded states with their node index
+        let mut open = BucketQueue::<(State, Option<usize>)>::default();
+
+        let mut counters = Counters::default();
+
+        // Any box on a dead square: nothing to search.
+        let Some(h) = self.heuristic.evaluate(&init) else {
+            return SolverResult {
+                solution: None,
+                stats: counters.report(0, 0),
+            };
+        };
+
+        best_g.insert(init.zobrist, 0);
+        open.push(h, 0, (init, None));
+
+        while let Some((g, (state, node))) = open.pop() {
+            // A cheaper path to this state was found after this entry was queued.
+            if best_g[&state.zobrist] < g {
+                continue;
+            }
+
+            if counters.expanded.is_multiple_of(5_000) {
+                reporter.report_progress(&counters.report(best_g.len(), open.len()));
+            }
+
+            counters.expanded += 1;
+
+            if state.is_solved(self.expander.level()) {
+                let stats = counters.report(best_g.len(), open.len());
+                reporter.report_progress(&stats);
+
+                return SolverResult {
+                    solution: Some(reconstruct_path(
+                        node,
+                        &state,
+                        initial_player_pos,
+                        &nodes,
+                        self.expander.level(),
+                    )),
+                    stats,
+                };
+            }
+
+            let heuristic = &self.heuristic;
+            let pruned = self.expander.expand(&state, |successor| {
+                let Successor { state, push, from } = successor;
+                counters.generated += 1;
+
+                let g = g + 1;
+                match best_g.entry(state.zobrist) {
+                    Entry::Occupied(entry) if *entry.get() <= g => return,
+                    Entry::Occupied(mut entry) => {
+                        entry.insert(g);
+                    }
+                    Entry::Vacant(entry) => {
+                        entry.insert(g);
+                    }
+                }
+
+                // `expand` never puts a box on a dead square, so this always
+                // has a value for the simple lower bound.
+                let Some(h) = heuristic.evaluate(&state) else {
+                    return;
+                };
+
+                nodes.push(Node {
+                    push,
+                    from,
+                    parent: node,
+                });
+                open.push(g + h, g, (state, Some(nodes.len() - 1)));
+            });
+            counters.pruned_dead_square += pruned.dead_square;
+        }
+
+        SolverResult {
+            solution: None,
+            stats: counters.report(best_g.len(), open.len()),
+        }
+    }
+}
+
+/// Priority queue for small integer priorities: pops lowest `f` first, and
+/// among equal `f` the highest `g`, i.e. the state closest to a solution.
+/// see: https://en.wikipedia.org/wiki/Bucket_queue
+struct BucketQueue<T> {
+    /// `buckets[f][g]`; inner vectors are trimmed so the last one is non-empty.
+    buckets: Vec<Vec<Vec<T>>>,
+    /// No bucket below this `f` holds an item.
+    min_f: usize,
+    len: usize,
+}
+
+impl<T> Default for BucketQueue<T> {
+    fn default() -> Self {
+        Self {
+            buckets: Vec::new(),
+            min_f: 0,
+            len: 0,
+        }
+    }
+}
+
+impl<T> BucketQueue<T> {
+    fn len(&self) -> usize {
+        self.len
+    }
+
+    fn push(&mut self, f: u32, g: u32, item: T) {
+        let (f, g) = (f as usize, g as usize);
+
+        if self.buckets.len() <= f {
+            self.buckets.resize_with(f + 1, Vec::new);
+        }
+        let by_g = &mut self.buckets[f];
+        if by_g.len() <= g {
+            by_g.resize_with(g + 1, Vec::new);
+        }
+        by_g[g].push(item);
+
+        self.min_f = self.min_f.min(f);
+        self.len += 1;
+    }
+
+    /// The next item and its `g`.
+    fn pop(&mut self) -> Option<(u32, T)> {
+        while self.min_f < self.buckets.len() {
+            let by_g = &mut self.buckets[self.min_f];
+
+            while let Some(items) = by_g.last_mut() {
+                if let Some(item) = items.pop() {
+                    let g = by_g.len() - 1;
+                    if by_g[g].is_empty() {
+                        by_g.pop();
+                    }
+                    self.len -= 1;
+                    return Some((g as u32, item));
+                }
+                by_g.pop();
+            }
+
+            self.min_f += 1;
+        }
+
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::BucketQueue;
+
+    #[test]
+    fn pops_lowest_f_then_highest_g() {
+        let mut queue = BucketQueue::default();
+        queue.push(5, 1, 'a');
+        queue.push(3, 0, 'b');
+        queue.push(5, 4, 'c');
+        queue.push(3, 2, 'd');
+
+        let order: Vec<_> = std::iter::from_fn(|| queue.pop()).collect();
+        assert_eq!(order, [(2, 'd'), (0, 'b'), (4, 'c'), (1, 'a')]);
+        assert_eq!(queue.len(), 0);
+    }
+
+    #[test]
+    fn push_below_current_minimum() {
+        let mut queue = BucketQueue::default();
+        queue.push(4, 0, 'a');
+        assert_eq!(queue.pop(), Some((0, 'a')));
+        queue.push(2, 1, 'b');
+        assert_eq!(queue.pop(), Some((1, 'b')));
+        assert_eq!(queue.pop(), None);
+    }
+}
