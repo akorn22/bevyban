@@ -1,2 +1,7 @@
 # Build directory
 /target
+
+# Profiling output
+perf.data*
+flamegraph.svg
+massif.out*
