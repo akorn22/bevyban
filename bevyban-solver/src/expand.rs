@@ -4,9 +4,10 @@ use crate::ring;
 use crate::state::State;
 use bevyban_core::{Direction, MoveState, Pos, StaticLevel};
 
-/// A state reached by one push, with the push that led to it.
-pub(crate) struct Successor {
-    pub(crate) state: State,
+/// A state reached by one push, with the push that led to it. Only valid
+/// during the callback: `expand` undoes the push afterwards.
+pub(crate) struct Successor<'a> {
+    pub(crate) state: &'a State,
     pub(crate) push: Direction,
     /// Where the player stood before the push.
     pub(crate) from: Pos,
@@ -23,6 +24,9 @@ pub(crate) struct Pruned {
 pub(crate) struct Expander {
     data: LevelData,
     scratch: ScratchBuffer,
+    /// Box cells of the state being expanded, so pushes can be applied to the
+    /// state while iterating over them.
+    box_cells: Vec<usize>,
 }
 
 impl Expander {
@@ -30,7 +34,11 @@ impl Expander {
         let data = LevelData::new(level);
         let scratch = ScratchBuffer::new(data.size());
 
-        Self { data, scratch }
+        Self {
+            data,
+            scratch,
+            box_cells: Vec::new(),
+        }
     }
 
     pub(crate) fn data(&self) -> &LevelData {
@@ -52,11 +60,14 @@ impl Expander {
 
     /// Calls `on_successor` for every legal push from `state` that doesn't put
     /// a box on a dead square, in box-index then `Direction::DIRS` order.
+    ///
+    /// Each push is applied to `state` in place and undone after the callback,
+    /// so no successor is cloned. `state` is unchanged when this returns.
     #[inline]
     pub(crate) fn expand(
         &mut self,
-        state: &State,
-        mut on_successor: impl FnMut(Successor),
+        state: &mut State,
+        mut on_successor: impl FnMut(Successor<'_>),
     ) -> Pruned {
         let data = &self.data;
         let (region, mut canonicalizer) =
@@ -64,8 +75,13 @@ impl Expander {
                 .player_region(&data.ring, state.boxes(), state.canonical_player());
 
         let mut pruned = Pruned::default();
+        let parent_player = state.canonical_player();
+        let parent_hash = state.zobrist;
 
-        for box_pos in state.boxes().ones() {
+        self.box_cells.clear();
+        self.box_cells.extend(state.boxes().ones());
+
+        for &box_pos in &self.box_cells {
             let free = data.ring.static_free[box_pos];
             let neighbours = &data.ring.idx[box_pos];
 
@@ -95,28 +111,32 @@ impl Expander {
                     continue;
                 }
 
-                let mut next = state.clone();
-                next.move_box(Pos(box_pos), Pos(to), &data.zobrist);
+                state.move_box(Pos(box_pos), Pos(to), &data.zobrist);
 
                 // The new player region can only be built incrementally from
                 // the parent region when the box didn't split it.
                 let can_use_incremental = !region.contains(to)
                     || (Pos(to) != region.canonical()
-                        && data.ring.is_non_separating(next.boxes(), Pos(to)));
+                        && data.ring.is_non_separating(state.boxes(), Pos(to)));
 
                 let canonical = if can_use_incremental {
-                    canonicalizer.incremental(&region, next.boxes(), Pos(box_pos))
+                    canonicalizer.incremental(&region, state.boxes(), Pos(box_pos))
                 } else {
-                    canonicalizer.full(next.boxes(), Pos(box_pos))
+                    canonicalizer.full(state.boxes(), Pos(box_pos))
                 };
 
-                next.set_canonical_player(canonical, &data.zobrist);
+                state.set_canonical_player(canonical, &data.zobrist);
 
                 on_successor(Successor {
-                    state: next,
+                    state,
                     push: direction,
                     from: Pos(from),
                 });
+
+                // Back to the parent for the next push.
+                state.set_canonical_player(parent_player, &data.zobrist);
+                state.move_box(Pos(to), Pos(box_pos), &data.zobrist);
+                debug_assert_eq!(state.zobrist, parent_hash);
             }
         }
 

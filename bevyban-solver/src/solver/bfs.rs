@@ -84,12 +84,12 @@ impl SokobanSolver for BfsSolver {
                 return control.finish(SearchOutcome::Solved(solution), stats);
             }
 
-            let pruned = self.expander.expand(&state, |successor| {
+            let pruned = self.expander.expand(&mut state, |successor| {
                 let Successor { state, push, from } = successor;
                 counters.generated += 1;
 
                 if visited.insert(state.zobrist) {
-                    let id = tree.push(node, from, push, &state);
+                    let id = tree.push(node, from, push, state);
                     queue.push_back(Some(id));
                 }
             });

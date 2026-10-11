@@ -110,7 +110,7 @@ impl<H: Heuristic + Send> SokobanSolver for AStarSolver<H> {
             }
 
             let heuristic = &mut self.heuristic;
-            let pruned = self.expander.expand(&state, |successor| {
+            let pruned = self.expander.expand(&mut state, |successor| {
                 let Successor { state, push, from } = successor;
                 counters.generated += 1;
 
@@ -128,11 +128,11 @@ impl<H: Heuristic + Send> SokobanSolver for AStarSolver<H> {
                 // `expand` never puts a box on a dead square, but a heuristic
                 // can still detect a deadlock, e.g. boxes that can't all be
                 // matched to distinct goals.
-                let Some(h) = heuristic.evaluate(&state) else {
+                let Some(h) = heuristic.evaluate(state) else {
                     return;
                 };
 
-                let id = tree.push(node, from, push, &state);
+                let id = tree.push(node, from, push, state);
                 open.push(g + h, g, Some(id));
             });
             counters.pruned_dead_square += pruned.dead_square;
