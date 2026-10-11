@@ -2,12 +2,12 @@
 
 A Sokoban game built with [Bevy](https://bevy.org), plus a push-optimal solver.
 
-| Crate | What it is |
-|---|---|
-| `bevyban-core` | Level model and `.xsb` parsing, shared by everything else |
-| `bevyban-solver` | BFS and A* solvers, deadlock detection, heuristics |
-| `bevyban-cli` | Runs the solver on level packs from the command line |
-| `bevyban-game` | The Bevy game, which can also run the solver on the current level |
+| Crate            | What it is                                                        |
+|------------------|-------------------------------------------------------------------|
+| `bevyban-core`   | Level model and `.xsb` parsing, shared by everything else         |
+| `bevyban-solver` | BFS and A* solvers, deadlock detection, heuristics                |
+| `bevyban-cli`    | Runs the solver on level packs from the command line              |
+| `bevyban-game`   | The Bevy game, which can also run the solver on the current level |
 
 Level packs live in `bevyban-game/assets/levels/` (`Microban_155.xsb`, `XSokoban_90.xsb`, ...).
 
@@ -19,17 +19,17 @@ Level packs live in `bevyban-game/assets/levels/` (`Microban_155.xsb`, `XSokoban
 cargo run -p bevyban-game
 ```
 
-| Key | Action |
-|---|---|
-| Arrows / `h` `j` `k` `l` | Move |
-| `u` | Undo |
-| `r` | Restart the level |
-| `n` / `m` | Next / previous level |
-| `p` | Next level pack |
-| `s` | Cycle solver (BFS, A*) |
-| `e` | Cycle A* heuristic |
-| `z` | Solve the current level |
-| `Esc` / `z` | Cancel a running solve |
+| Key                      | Action                  |
+|--------------------------|-------------------------|
+| Arrows / `h` `j` `k` `l` | Move                    |
+| `u`                      | Undo                    |
+| `r`                      | Restart the level       |
+| `n` / `m`                | Next / previous level   |
+| `p`                      | Next level pack         |
+| `s`                      | Cycle solver (BFS, A*)  |
+| `e`                      | Cycle A* heuristic      |
+| `z`                      | Solve the current level |
+| `Esc` / `z`              | Cancel a running solve  |
 
 ### Solver CLI
 
@@ -37,14 +37,14 @@ cargo run -p bevyban-game
 cargo run --release -p bevyban-cli -- -p bevyban-game/assets/levels/Microban_155.xsb -l 1-10
 ```
 
-| Option | Meaning |
-|---|---|
-| `-p, --pack <FILE>` | Level pack to load |
-| `-l, --level <N\|N-M\|all>` | Levels to solve, **1-based** (default `1`) |
-| `-s, --solver <bfs\|astar>` | Search algorithm (default `bfs`) |
-| `--heuristic <simple\|matching>` | Lower bound for A* (default `simple`) |
-| `--max-expanded <STATES>` | Give up on a level after this many expanded states |
-| `--time-limit <SECONDS>` | Give up on a level after this many seconds |
+| Option                           | Meaning                                            |
+|----------------------------------|----------------------------------------------------|
+| `-p, --pack <FILE>`              | Level pack to load                                 |
+| `-l, --level <N\|N-M\|all>`      | Levels to solve, **1-based** (default `1`)         |
+| `-s, --solver <bfs\|astar>`      | Search algorithm (default `bfs`)                   |
+| `--heuristic <simple\|matching>` | Lower bound for A* (default `simple`)              |
+| `--max-expanded <STATES>`        | Give up on a level after this many expanded states |
+| `--time-limit <SECONDS>`         | Give up on a level after this many seconds         |
 
 Each level prints one logfmt line with the outcome and search stats:
 
@@ -84,19 +84,28 @@ cargo fmt --all
 
 ## Benchmarks
 
-The solver has two [criterion](https://bheisler.github.io/criterion.rs/book/)
-benchmarks, each running BFS and A* with every heuristic:
+The solver has one [criterion](https://bheisler.github.io/criterion.rs/book/)
+benchmark, `bevyban-solver/benches/solver.rs`. It runs every level with A* and
+each heuristic, and with BFS where BFS can finish. Levels are grouped by what
+they measure, and benchmark ids read `<group>/<pack>-<level>/<solver>`, with
+the CLI's 1-based level numbers:
 
-- `microban`: Microban levels 0-9, small and fast.
-- `xsokoban`: XSokoban level 0 (about 1.5M expanded states with BFS), 10 samples.
+| Group       | Measures                                                                            | Levels                                        |
+|-------------|-------------------------------------------------------------------------------------|-----------------------------------------------|
+| `overhead`  | Per-solve setup cost; each solve takes 1-3 microseconds                             | Microban 1, 2                                 |
+| `heuristic` | How well the lower bound prunes; matching is 2-10x faster than the simple bound     | Microban 105, 126, 150, 145 and 146 (A* only) |
+| `volume`    | States per second where the heuristics barely prune, including the cost of matching | Microban 98, 117, 123                         |
+| `large`     | Searches of seconds and millions of states: memory and cache effects                | Microban 139, XSokoban 1                      |
 
-Benchmark names count levels from 0, so `level-000` is CLI level `1`.
+The levels were picked from a survey of all Microban levels (see below), to
+cover each group with a few levels that finish in reasonable time.
 
 ```sh
-cargo bench -p bevyban-solver                                  # both
-cargo bench -p bevyban-solver --bench microban                 # one file
-cargo bench -p bevyban-solver --bench microban -- level-005    # filter by name
-cargo bench -p bevyban-solver --bench xsokoban -- AStar-matching
+cargo bench -p bevyban-solver                              # everything
+cargo bench -p bevyban-solver -- heuristic/                # one group
+cargo bench -p bevyban-solver -- microban-105/             # one level
+cargo bench -p bevyban-solver -- astar-matching            # one solver
+cargo bench -p bevyban-solver -- --test                    # run each case once
 ```
 
 Criterion's "change" column only compares against the previous run. To compare
@@ -104,15 +113,29 @@ a change against a fixed point, save a named baseline first:
 
 ```sh
 git switch main   # or stash the change
-cargo bench -p bevyban-solver --bench microban --bench xsokoban -- --save-baseline before
+cargo bench -p bevyban-solver -- --save-baseline before
 git switch -      # back to the change
-cargo bench -p bevyban-solver --bench microban --bench xsokoban -- --baseline before
+cargo bench -p bevyban-solver -- --baseline before
 ```
 
-Name the benches explicitly when passing criterion options: without `--bench`,
-cargo also runs the library's built-in test harness, which rejects them.
-
 HTML reports end up in `target/criterion/report/index.html`.
+
+### Surveying a whole pack
+
+Benchmarks only cover a few levels. `scripts/survey.sh` solves every level of a
+pack with each solver, one process per level with a time limit, and prints one
+row per run plus a summary of what was solved:
+
+```sh
+scripts/survey.sh bevyban-game/assets/levels/Microban_155.xsb 30 > before.txt
+scripts/survey.sh bevyban-game/assets/levels/Microban_155.xsb 30 143-146
+```
+
+Each row is the CLI's logfmt result line with the wall time appended as
+`time=…ms`. Use it to see which levels a change makes solvable, and to check
+that a pruning change keeps every push count: diff two runs without the times,
+e.g. `diff <(sed 's/ time=.*//' before.txt) <(sed 's/ time=.*//' after.txt)`. On Microban, levels 144 and 153 are still unsolved
+within 30 s, and 93 is solved only by A* with the matching heuristic.
 
 ## Profiling
 

@@ -11,9 +11,11 @@ hashbrown = "0.17.1"
 [dev-dependencies]
 criterion = "0.8.2"
 
+[lib]
+# Without this, `cargo bench` also runs its test harness,
+# which rejects criterion's options.
+bench = false
+
 [[bench]]
-name = "microban"
-harness = false
-[[bench]]
-name = "xsokoban"
+name = "solver"
 harness = false
