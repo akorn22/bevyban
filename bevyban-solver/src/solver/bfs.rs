@@ -3,7 +3,7 @@ use crate::expand::{Expander, Successor};
 use crate::limits::SearchLimits;
 use crate::path::reconstruct_path;
 use crate::progress::ProgressReporter;
-use crate::state::{Node, State};
+use crate::state::{NodeId, PushTree, State};
 use crate::zobrist::ZobristSet;
 use bevyban_core::{MoveState, StaticLevel};
 use std::collections::VecDeque;
@@ -46,13 +46,13 @@ impl SokobanSolver for BfsSolver {
         let init = self.expander.initial_state(initial);
 
         // Tree of pushes for reconstruction
-        let mut nodes = Vec::<Node>::new();
+        let mut nodes = PushTree::default();
         // Transposition Table for lookup
         // INFO: There is a (very small) chance for collisions in the Zobrist Hash of two different states
         //       Maybe add some extra info for disambiguation
         let mut visited = ZobristSet::default();
         // Queue of created but unexplored states and the index of their respective Node
-        let mut queue = VecDeque::<(State, Option<usize>)>::new();
+        let mut queue = VecDeque::<(State, Option<NodeId>)>::new();
 
         let mut counters = Counters::default();
 
@@ -84,12 +84,8 @@ impl SokobanSolver for BfsSolver {
                 counters.generated += 1;
 
                 if visited.insert(state.zobrist) {
-                    nodes.push(Node {
-                        push,
-                        from,
-                        parent: node,
-                    });
-                    queue.push_back((state, Some(nodes.len() - 1)));
+                    let id = nodes.push(node, from, push);
+                    queue.push_back((state, Some(id)));
                 }
             });
             counters.pruned_dead_square += pruned.dead_square;

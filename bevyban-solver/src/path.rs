@@ -1,5 +1,5 @@
 use crate::stamps::Stamps;
-use crate::state::{Node, State};
+use crate::state::{NodeId, PushTree, State};
 use bevyban_core::{Direction, Pos, StaticLevel};
 use fixedbitset::FixedBitSet;
 
@@ -128,13 +128,13 @@ impl ExactSizeIterator for PlayerPath<'_> {}
 /// Turns the chain of pushes ending at `last_node` into the full move list,
 /// walking backwards from the final state.
 pub(crate) fn reconstruct_path(
-    last_node: Option<usize>,
+    last_node: Option<NodeId>,
     final_state: &State,
     initial_player_pos: Pos,
-    nodes: &[Node],
+    nodes: &PushTree,
     map: &StaticLevel,
 ) -> Vec<Direction> {
-    let Some(mut node_idx) = last_node else {
+    let Some(mut node_id) = last_node else {
         return Vec::new();
     };
 
@@ -145,33 +145,33 @@ pub(crate) fn reconstruct_path(
     let mut player;
 
     loop {
-        let node = &nodes[node_idx];
+        let node = &nodes[node_id];
 
         let box_before = node
-            .from
-            .add_dir(node.push, map.width, map.height)
+            .from()
+            .add_dir(node.push(), map.width, map.height)
             .expect("box position before push outside map");
 
         let box_after = box_before
-            .add_dir(node.push, map.width, map.height)
+            .add_dir(node.push(), map.width, map.height)
             .expect("box position after push outside map");
 
         // Undo the push.
-        path.push(node.push.opposite());
+        path.push(node.push().opposite());
 
         boxes.set(box_after.0, false);
         boxes.set(box_before.0, true);
 
-        player = node.from;
+        player = node.from();
 
         // Find the movement between this push and its parent.
-        let goal = match node.parent {
-            Some(parent_idx) => {
-                let parent = &nodes[parent_idx];
+        let goal = match node.parent() {
+            Some(parent_id) => {
+                let parent = &nodes[parent_id];
 
                 parent
-                    .from
-                    .add_dir(parent.push, map.width, map.height)
+                    .from()
+                    .add_dir(parent.push(), map.width, map.height)
                     .expect("parent player position outside map")
             }
 
@@ -182,9 +182,9 @@ pub(crate) fn reconstruct_path(
 
         path.extend(pathfinder.find(map, &boxes, player, goal));
 
-        match node.parent {
-            Some(parent_idx) => {
-                node_idx = parent_idx;
+        match node.parent() {
+            Some(parent_id) => {
+                node_id = parent_id;
             }
 
             None => break,

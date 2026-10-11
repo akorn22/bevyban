@@ -4,7 +4,7 @@ use crate::heuristic::{Heuristic, HeuristicKind};
 use crate::limits::SearchLimits;
 use crate::path::reconstruct_path;
 use crate::progress::ProgressReporter;
-use crate::state::{Node, State};
+use crate::state::{NodeId, PushTree, State};
 use crate::zobrist::ZobristMap;
 use bevyban_core::{MoveState, StaticLevel};
 use std::collections::hash_map::Entry;
@@ -62,12 +62,12 @@ impl<H: Heuristic + Send> SokobanSolver for AStarSolver<H> {
         let init = self.expander.initial_state(initial);
 
         // Tree of pushes for reconstruction
-        let mut nodes = Vec::<Node>::new();
+        let mut nodes = PushTree::default();
         // Fewest pushes found so far per state. A state can be generated
         // through a worse path first and improved before it is expanded.
         let mut best_g = ZobristMap::<u32>::default();
         // Generated but unexpanded states with their node index
-        let mut open = BucketQueue::<(State, Option<usize>)>::default();
+        let mut open = BucketQueue::<(State, Option<NodeId>)>::default();
 
         let mut counters = Counters::default();
 
@@ -127,12 +127,8 @@ impl<H: Heuristic + Send> SokobanSolver for AStarSolver<H> {
                     return;
                 };
 
-                nodes.push(Node {
-                    push,
-                    from,
-                    parent: node,
-                });
-                open.push(g + h, g, (state, Some(nodes.len() - 1)));
+                let id = nodes.push(node, from, push);
+                open.push(g + h, g, (state, Some(id)));
             });
             counters.pruned_dead_square += pruned.dead_square;
         }
