@@ -2,9 +2,9 @@
 use bevyban_core::parse_sok;
 use bevyban_solver::limits::SearchLimits;
 use bevyban_solver::progress::NoopReporter;
-use bevyban_solver::solver::SolverConfig;
 use bevyban_solver::solver::astar::AStarConfig;
 use bevyban_solver::solver::bfs::BfsConfig;
+use bevyban_solver::solver::{HeuristicKind, SolverConfig};
 use bevyban_solver::validate::validate_solution;
 
 // (moves, pushes, generated, expanded, visited, pruned)
@@ -83,21 +83,24 @@ fn xsokoban_matches_golden_stats() {
     }
 }
 
-/// BFS is push-optimal, so A* with an admissible heuristic must find the same
-/// number of pushes. Moves and search stats may differ.
+/// BFS is push-optimal, so A* with any (admissible) heuristic must find the
+/// same number of pushes. Moves and search stats may differ.
 fn assert_astar_push_optimal(file: &str, golden: &[(u64, u64, usize, usize, usize, usize)]) {
     let levels = parse_sok(
         &std::fs::read_to_string(format!("../bevyban-game/assets/levels/{file}")).unwrap(),
     )
     .unwrap();
 
-    for (i, &(_, bfs_pushes, ..)) in golden.iter().enumerate() {
-        let (level, start) = levels[i].to_solver_level();
-        let mut solver = SolverConfig::AStar(AStarConfig::new(&level)).create();
-        let result = solver.solve(&start, &SearchLimits::default(), &mut NoopReporter);
-        let (_, pushes) = validate_solution(&level, &start, result.solution().expect("solved"))
-            .expect("solution replays");
-        assert_eq!(pushes, bfs_pushes, "level {i}");
+    for heuristic in HeuristicKind::ALL {
+        for (i, &(_, bfs_pushes, ..)) in golden.iter().enumerate() {
+            let (level, start) = levels[i].to_solver_level();
+            let config = AStarConfig::new(&level).with_heuristic(heuristic);
+            let mut solver = SolverConfig::AStar(config).create();
+            let result = solver.solve(&start, &SearchLimits::default(), &mut NoopReporter);
+            let (_, pushes) = validate_solution(&level, &start, result.solution().expect("solved"))
+                .expect("solution replays");
+            assert_eq!(pushes, bfs_pushes, "level {i}, {}", heuristic.id());
+        }
     }
 }
 

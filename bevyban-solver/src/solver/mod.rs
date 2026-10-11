@@ -1,7 +1,7 @@
 pub mod astar;
 pub mod bfs;
 
-use crate::heuristic::SimpleLowerBound;
+use crate::heuristic::{MinMatching, SimpleLowerBound};
 use crate::limits::{SearchLimits, StopReason};
 use crate::progress::{ProgressReport, ProgressReporter};
 use astar::{AStarConfig, AStarSolver};
@@ -33,6 +33,9 @@ impl SolverConfig<'_> {
             Self::AStar(config) => match config.heuristic {
                 HeuristicKind::SimpleLowerBound => {
                     Box::new(AStarSolver::<SimpleLowerBound>::new(config.level))
+                }
+                HeuristicKind::MinMatching => {
+                    Box::new(AStarSolver::<MinMatching>::new(config.level))
                 }
             },
         }

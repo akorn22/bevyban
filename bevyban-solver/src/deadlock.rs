@@ -15,14 +15,25 @@ pub(crate) const UNREACHABLE: u32 = u32::MAX;
 /// see: http://sokobano.de/wiki/index.php?title=How_to_detect_deadlocks#Detecting_simple_deadlocks
 /// see: http://sokobano.de/wiki/index.php?title=Solver#Simple_Lower_Bound
 pub(crate) fn compute_goal_distances(map: &StaticLevel) -> Vec<u32> {
+    pull_distances(map, map.goals.ones())
+}
+
+/// Like `compute_goal_distances`, but only towards `goal`.
+pub(crate) fn compute_distances_to(map: &StaticLevel, goal: usize) -> Vec<u32> {
+    pull_distances(map, [goal])
+}
+
+/// Pushes from each cell to the nearest of `targets`, found by pulling boxes
+/// backwards from all of them at once (a multi-source BFS).
+fn pull_distances(map: &StaticLevel, targets: impl IntoIterator<Item = usize>) -> Vec<u32> {
     let size = map.width * map.height;
 
     let mut distances = vec![UNREACHABLE; size];
     let mut queue = VecDeque::new();
 
-    for goal in map.goals.ones() {
-        distances[goal] = 0;
-        queue.push_back(goal);
+    for target in targets {
+        distances[target] = 0;
+        queue.push_back(target);
     }
 
     while let Some(box_pos) = queue.pop_front() {

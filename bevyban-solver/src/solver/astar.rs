@@ -104,7 +104,7 @@ impl<H: Heuristic + Send> SokobanSolver for AStarSolver<H> {
                 return control.finish(SearchOutcome::Solved(solution), stats);
             }
 
-            let heuristic = &self.heuristic;
+            let heuristic = &mut self.heuristic;
             let pruned = self.expander.expand(&state, |successor| {
                 let Successor { state, push, from } = successor;
                 counters.generated += 1;
@@ -120,8 +120,9 @@ impl<H: Heuristic + Send> SokobanSolver for AStarSolver<H> {
                     }
                 }
 
-                // `expand` never puts a box on a dead square, so this always
-                // has a value for the simple lower bound.
+                // `expand` never puts a box on a dead square, but a heuristic
+                // can still detect a deadlock, e.g. boxes that can't all be
+                // matched to distinct goals.
                 let Some(h) = heuristic.evaluate(&state) else {
                     return;
                 };
