@@ -1,13 +1,11 @@
 use super::{Counters, SearchControl, SearchOutcome, SokobanSolver, SolverResult};
-use crate::expand::{Expander, Successor};
+use crate::expand::Expander;
 use crate::heuristic::{Heuristic, HeuristicKind};
 use crate::limits::SearchLimits;
 use crate::path::reconstruct_path;
 use crate::progress::ProgressReporter;
 use crate::tree::{NodeId, SearchTree};
-use crate::zobrist::ZobristMap;
 use bevyban_core::{MoveState, StaticLevel};
-use std::collections::hash_map::Entry;
 
 #[derive(Debug)]
 pub struct AStarConfig<'a> {
@@ -61,37 +59,35 @@ impl<H: Heuristic + Send> SokobanSolver for AStarSolver<H> {
         let initial_player_pos = initial.player;
         let init = self.expander.initial_state(initial);
 
-        // Fewest pushes found so far per state. A state can be generated
-        // through a worse path first and improved before it is expanded.
-        let mut best_g = ZobristMap::<u32>::default();
-        // Generated but unexpanded states, `None` for the initial one
-        let mut open = BucketQueue::<Option<NodeId>>::default();
-
         let mut counters = Counters::default();
 
         // Any box on a dead square: nothing to search.
         let Some(h) = self.heuristic.evaluate(&init) else {
             return control.finish(SearchOutcome::Unsolvable, counters.report(0, 0));
         };
-
-        best_g.insert(init.zobrist, 0);
+        // Every state seen so far with the fewest pushes found to it, and the
+        // pushes for reconstruction. A state can be generated through a worse
+        // path first and improved before it is expanded.
+        let Some(mut tree) = SearchTree::new(self.expander.data(), &init, 0u16) else {
+            return control.finish(SearchOutcome::Unsolvable, counters.report(0, 0));
+        };
+        // Generated but unexpanded states, `None` for the initial one
+        let mut open = BucketQueue::<Option<NodeId>>::default();
         open.push(h, 0, None);
 
         // The state being expanded, loaded from the tree.
-        let mut state = init.clone();
-        // Pushes and states for reconstruction
-        let mut tree = SearchTree::new(self.expander.data(), init);
+        let mut state = init;
 
         while let Some((g, node)) = open.pop() {
-            tree.load(node, &mut state, &self.expander.data().zobrist);
+            tree.load(node, &mut state);
 
             // A cheaper path to this state was found after this entry was queued.
-            if best_g[&state.zobrist] < g {
+            if !tree.is_current(node, &state) {
                 continue;
             }
 
-            if let Some(reason) = control.checkpoint(&counters, best_g.len(), open.len()) {
-                let stats = counters.report(best_g.len(), open.len());
+            if let Some(reason) = control.checkpoint(&counters, tree.len(), open.len()) {
+                let stats = counters.report(tree.len(), open.len());
                 return control.finish(SearchOutcome::Stopped(reason), stats);
             }
 
@@ -105,40 +101,34 @@ impl<H: Heuristic + Send> SokobanSolver for AStarSolver<H> {
                     &tree,
                     self.expander.level(),
                 );
-                let stats = counters.report(best_g.len(), open.len());
+                let stats = counters.report(tree.len(), open.len());
                 return control.finish(SearchOutcome::Solved(solution), stats);
             }
 
             let heuristic = &mut self.heuristic;
             let pruned = self.expander.expand(&mut state, |successor| {
-                let Successor { state, push, from } = successor;
                 counters.generated += 1;
 
                 let g = g + 1;
-                match best_g.entry(state.zobrist) {
-                    Entry::Occupied(entry) if *entry.get() <= g => return,
-                    Entry::Occupied(mut entry) => {
-                        entry.insert(g);
-                    }
-                    Entry::Vacant(entry) => {
-                        entry.insert(g);
-                    }
-                }
+                let pushes = u16::try_from(g).expect("fewer than u16::MAX pushes");
+                let cheaper = |&best: &u16| pushes < best;
+                let Some(id) = tree.insert(node, &successor, pushes, cheaper) else {
+                    return;
+                };
 
                 // `expand` never puts a box on a dead square, but a heuristic
                 // can still detect a deadlock, e.g. boxes that can't all be
                 // matched to distinct goals.
-                let Some(h) = heuristic.evaluate(state) else {
+                let Some(h) = heuristic.evaluate(successor.state) else {
                     return;
                 };
 
-                let id = tree.push(node, from, push, state);
                 open.push(g + h, g, Some(id));
             });
             counters.pruned_dead_square += pruned.dead_square;
         }
 
-        let stats = counters.report(best_g.len(), open.len());
+        let stats = counters.report(tree.len(), open.len());
         control.finish(SearchOutcome::Unsolvable, stats)
     }
 }

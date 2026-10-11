@@ -128,11 +128,11 @@ impl ExactSizeIterator for PlayerPath<'_> {}
 
 /// Turns the chain of pushes ending at `last_node` into the full move list,
 /// walking backwards from the final state.
-pub(crate) fn reconstruct_path(
+pub(crate) fn reconstruct_path<T>(
     last_node: Option<NodeId>,
     final_state: &State,
     initial_player_pos: Pos,
-    nodes: &SearchTree,
+    nodes: &SearchTree<T>,
     map: &StaticLevel,
 ) -> Vec<Direction> {
     let Some(mut node_id) = last_node else {

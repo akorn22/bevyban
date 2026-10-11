@@ -6,11 +6,15 @@ use bevyban_core::{Direction, MoveState, Pos, StaticLevel};
 
 /// A state reached by one push, with the push that led to it. Only valid
 /// during the callback: `expand` undoes the push afterwards.
+#[derive(Clone, Copy)]
 pub(crate) struct Successor<'a> {
     pub(crate) state: &'a State,
     pub(crate) push: Direction,
     /// Where the player stood before the push.
     pub(crate) from: Pos,
+    /// The pushed box's cell before and after the push.
+    pub(crate) box_from: Pos,
+    pub(crate) box_to: Pos,
 }
 
 /// Counters for pushes that `expand` rejected instead of yielding.
@@ -131,6 +135,8 @@ impl Expander {
                     state,
                     push: direction,
                     from: Pos(from),
+                    box_from: Pos(box_pos),
+                    box_to: Pos(to),
                 });
 
                 // Back to the parent for the next push.

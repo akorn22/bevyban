@@ -1,10 +1,9 @@
 use super::{Counters, SearchControl, SearchOutcome, SokobanSolver, SolverResult};
-use crate::expand::{Expander, Successor};
+use crate::expand::Expander;
 use crate::limits::SearchLimits;
 use crate::path::reconstruct_path;
 use crate::progress::ProgressReporter;
 use crate::tree::{NodeId, SearchTree};
-use crate::zobrist::ZobristSet;
 use bevyban_core::{MoveState, StaticLevel};
 use std::collections::VecDeque;
 
@@ -45,28 +44,25 @@ impl SokobanSolver for BfsSolver {
         let initial_player_pos = initial.player;
         let init = self.expander.initial_state(initial);
 
-        // Transposition Table for lookup
-        // INFO: There is a (very small) chance for collisions in the Zobrist Hash of two different states
-        //       Maybe add some extra info for disambiguation
-        let mut visited = ZobristSet::default();
-        // Created but unexplored states, `None` for the initial one
-        let mut queue = VecDeque::<Option<NodeId>>::new();
-
         let mut counters = Counters::default();
 
-        visited.insert(init.zobrist);
+        // Every state seen so far, with the pushes for reconstruction
+        let Some(mut tree) = SearchTree::new(self.expander.data(), &init, ()) else {
+            // A box on a dead square: nothing to search.
+            return control.finish(SearchOutcome::Unsolvable, counters.report(0, 0));
+        };
+        // Created but unexplored states, `None` for the initial one
+        let mut queue = VecDeque::<Option<NodeId>>::new();
         queue.push_back(None);
 
         // The state being expanded, loaded from the tree.
-        let mut state = init.clone();
-        // Pushes and states for reconstruction
-        let mut tree = SearchTree::new(self.expander.data(), init);
+        let mut state = init;
 
         while let Some(node) = queue.pop_front() {
-            tree.load(node, &mut state, &self.expander.data().zobrist);
+            tree.load(node, &mut state);
 
-            if let Some(reason) = control.checkpoint(&counters, visited.len(), queue.len()) {
-                let stats = counters.report(visited.len(), queue.len());
+            if let Some(reason) = control.checkpoint(&counters, tree.len(), queue.len()) {
+                let stats = counters.report(tree.len(), queue.len());
                 return control.finish(SearchOutcome::Stopped(reason), stats);
             }
 
@@ -80,23 +76,21 @@ impl SokobanSolver for BfsSolver {
                     &tree,
                     self.expander.level(),
                 );
-                let stats = counters.report(visited.len(), queue.len());
+                let stats = counters.report(tree.len(), queue.len());
                 return control.finish(SearchOutcome::Solved(solution), stats);
             }
 
             let pruned = self.expander.expand(&mut state, |successor| {
-                let Successor { state, push, from } = successor;
                 counters.generated += 1;
 
-                if visited.insert(state.zobrist) {
-                    let id = tree.push(node, from, push, state);
+                if let Some(id) = tree.insert(node, &successor, (), |_| false) {
                     queue.push_back(Some(id));
                 }
             });
             counters.pruned_dead_square += pruned.dead_square;
         }
 
-        let stats = counters.report(visited.len(), queue.len());
+        let stats = counters.report(tree.len(), queue.len());
         control.finish(SearchOutcome::Unsolvable, stats)
     }
 }

@@ -1,48 +1,17 @@
 use bevyban_core::Pos;
 use fixedbitset::FixedBitSet;
-use std::collections::{HashMap, HashSet};
-use std::hash::{BuildHasherDefault, Hasher};
 
 /// Random per-cell keys; a state's hash is the XOR of the keys of its boxes
 /// and canonical player cell, so a push updates it in O(1).
 /// see: https://en.wikipedia.org/wiki/Zobrist_hashing
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct Zobrist {
     pub(crate) player: Vec<u64>,
     pub(crate) boxes: Vec<u64>,
 }
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub(crate) struct ZobristHash(pub(crate) u64);
-
-/// A `ZobristHash` is already uniformly distributed, so hashing it a second
-/// time would be wasted work: the hasher just passes the value through.
-#[derive(Default)]
-pub(crate) struct IdentityHasher(u64);
-
-impl Hasher for IdentityHasher {
-    #[inline]
-    fn finish(&self) -> u64 {
-        self.0
-    }
-
-    #[inline]
-    fn write(&mut self, _: &[u8]) {
-        unreachable!("IdentityHasher only supports u64 keys");
-    }
-
-    #[inline]
-    fn write_u64(&mut self, n: u64) {
-        self.0 = n;
-    }
-}
-
-/// Transposition table keyed by Zobrist hash.
-/// see: https://en.wikipedia.org/wiki/Transposition_table
-pub(crate) type ZobristSet = HashSet<ZobristHash, BuildHasherDefault<IdentityHasher>>;
-
-/// Like `ZobristSet`, with a value per state.
-pub(crate) type ZobristMap<V> = HashMap<ZobristHash, V, BuildHasherDefault<IdentityHasher>>;
 
 impl Zobrist {
     pub(crate) fn new(num_positions: usize) -> Self {
