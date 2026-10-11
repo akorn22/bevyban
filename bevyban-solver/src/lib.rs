@@ -11,5 +11,6 @@ mod ring;
 pub mod solver;
 mod stamps;
 mod state;
+mod tree;
 pub mod validate;
 mod zobrist;

@@ -4,7 +4,7 @@ use crate::heuristic::{Heuristic, HeuristicKind};
 use crate::limits::SearchLimits;
 use crate::path::reconstruct_path;
 use crate::progress::ProgressReporter;
-use crate::state::{NodeId, PushTree, State};
+use crate::tree::{NodeId, SearchTree};
 use crate::zobrist::ZobristMap;
 use bevyban_core::{MoveState, StaticLevel};
 use std::collections::hash_map::Entry;
@@ -61,13 +61,11 @@ impl<H: Heuristic + Send> SokobanSolver for AStarSolver<H> {
         let initial_player_pos = initial.player;
         let init = self.expander.initial_state(initial);
 
-        // Tree of pushes for reconstruction
-        let mut nodes = PushTree::default();
         // Fewest pushes found so far per state. A state can be generated
         // through a worse path first and improved before it is expanded.
         let mut best_g = ZobristMap::<u32>::default();
-        // Generated but unexpanded states with their node index
-        let mut open = BucketQueue::<(State, Option<NodeId>)>::default();
+        // Generated but unexpanded states, `None` for the initial one
+        let mut open = BucketQueue::<Option<NodeId>>::default();
 
         let mut counters = Counters::default();
 
@@ -77,9 +75,16 @@ impl<H: Heuristic + Send> SokobanSolver for AStarSolver<H> {
         };
 
         best_g.insert(init.zobrist, 0);
-        open.push(h, 0, (init, None));
+        open.push(h, 0, None);
 
-        while let Some((g, (state, node))) = open.pop() {
+        // The state being expanded, loaded from the tree.
+        let mut state = init.clone();
+        // Pushes and states for reconstruction
+        let mut tree = SearchTree::new(self.expander.data(), init);
+
+        while let Some((g, node)) = open.pop() {
+            tree.load(node, &mut state, &self.expander.data().zobrist);
+
             // A cheaper path to this state was found after this entry was queued.
             if best_g[&state.zobrist] < g {
                 continue;
@@ -97,7 +102,7 @@ impl<H: Heuristic + Send> SokobanSolver for AStarSolver<H> {
                     node,
                     &state,
                     initial_player_pos,
-                    &nodes,
+                    &tree,
                     self.expander.level(),
                 );
                 let stats = counters.report(best_g.len(), open.len());
@@ -127,8 +132,8 @@ impl<H: Heuristic + Send> SokobanSolver for AStarSolver<H> {
                     return;
                 };
 
-                let id = nodes.push(node, from, push);
-                open.push(g + h, g, (state, Some(id)));
+                let id = tree.push(node, from, push, &state);
+                open.push(g + h, g, Some(id));
             });
             counters.pruned_dead_square += pruned.dead_square;
         }

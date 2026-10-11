@@ -1,5 +1,6 @@
 use crate::stamps::Stamps;
-use crate::state::{NodeId, PushTree, State};
+use crate::state::State;
+use crate::tree::{NodeId, SearchTree};
 use bevyban_core::{Direction, Pos, StaticLevel};
 use fixedbitset::FixedBitSet;
 
@@ -131,7 +132,7 @@ pub(crate) fn reconstruct_path(
     last_node: Option<NodeId>,
     final_state: &State,
     initial_player_pos: Pos,
-    nodes: &PushTree,
+    nodes: &SearchTree,
     map: &StaticLevel,
 ) -> Vec<Direction> {
     let Some(mut node_id) = last_node else {
