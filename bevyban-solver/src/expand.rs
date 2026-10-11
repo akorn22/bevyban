@@ -1,3 +1,4 @@
+use crate::freeze::FreezeCheck;
 use crate::level::LevelData;
 use crate::reach::ScratchBuffer;
 use crate::ring;
@@ -21,6 +22,7 @@ pub(crate) struct Successor<'a> {
 #[derive(Default)]
 pub(crate) struct Pruned {
     pub(crate) dead_square: usize,
+    pub(crate) freeze: usize,
 }
 
 /// Generates the successors of a state, independent of the search order, so
@@ -31,6 +33,7 @@ pub(crate) struct Expander {
     /// Box cells of the state being expanded, so pushes can be applied to the
     /// state while iterating over them.
     box_cells: Vec<usize>,
+    freeze: FreezeCheck,
 }
 
 impl Expander {
@@ -42,6 +45,7 @@ impl Expander {
             data,
             scratch,
             box_cells: Vec::new(),
+            freeze: FreezeCheck::default(),
         }
     }
 
@@ -116,6 +120,13 @@ impl Expander {
                 }
 
                 state.move_box(Pos(box_pos), Pos(to), &data.zobrist);
+
+                // Checked before the player region, the most expensive part.
+                if self.freeze.is_deadlock(data, state.boxes(), to) {
+                    state.move_box(Pos(to), Pos(box_pos), &data.zobrist);
+                    pruned.freeze += 1;
+                    continue;
+                }
 
                 // The new player region can only be built incrementally from
                 // the parent region when the box didn't split it.

@@ -126,6 +126,7 @@ impl<H: Heuristic + Send> SokobanSolver for AStarSolver<H> {
                 open.push(g + h, g, Some(id));
             });
             counters.pruned_dead_square += pruned.dead_square;
+            counters.pruned_freeze += pruned.freeze;
         }
 
         let stats = counters.report(tree.len(), open.len());

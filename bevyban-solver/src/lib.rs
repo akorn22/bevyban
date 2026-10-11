@@ -1,6 +1,7 @@
 mod deadlock;
 mod debug;
 mod expand;
+mod freeze;
 mod heuristic;
 mod level;
 pub mod limits;

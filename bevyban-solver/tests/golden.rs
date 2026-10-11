@@ -7,18 +7,20 @@ use bevyban_solver::solver::bfs::BfsConfig;
 use bevyban_solver::solver::{HeuristicKind, SolverConfig};
 use bevyban_solver::validate::validate_solution;
 
-// (moves, pushes, generated, expanded, visited, pruned)
-const MICROBAN: [(u64, u64, usize, usize, usize, usize); 10] = [
-    (25, 8, 36, 20, 22, 21),
-    (13, 3, 16, 7, 9, 14),
-    (28, 13, 134, 81, 83, 51),
-    (24, 7, 210, 56, 56, 128),
-    (23, 6, 2541, 388, 470, 1162),
-    (114, 29, 1135, 464, 465, 487),
-    (38, 6, 5645, 853, 907, 3169),
-    (65, 32, 190, 133, 133, 58),
-    (20, 10, 20, 19, 19, 27),
-    (88, 21, 359, 161, 161, 77),
+// (moves, pushes, generated, expanded, visited, pruned_dead, pruned_freeze)
+type Golden = (u64, u64, usize, usize, usize, usize, usize);
+
+const MICROBAN: [Golden; 10] = [
+    (25, 8, 31, 18, 20, 21, 5),
+    (13, 3, 14, 7, 8, 14, 2),
+    (28, 13, 129, 79, 80, 51, 5),
+    (24, 7, 161, 45, 45, 117, 30),
+    (23, 6, 2322, 353, 427, 1102, 77),
+    (114, 29, 1028, 404, 405, 455, 49),
+    (38, 6, 4761, 720, 755, 2951, 462),
+    (65, 32, 181, 124, 124, 58, 9),
+    (20, 10, 17, 16, 16, 27, 3),
+    (88, 21, 270, 118, 118, 67, 44),
 ];
 
 #[test]
@@ -42,7 +44,8 @@ fn microban_matches_golden_stats() {
                 s.generated,
                 s.expanded,
                 s.visited,
-                s.pruned_dead_square
+                s.pruned_dead_square,
+                s.pruned_freeze,
             ),
             *expected,
             "level {i}"
@@ -50,8 +53,7 @@ fn microban_matches_golden_stats() {
     }
 }
 
-const XSOKOBAN: [(u64, u64, usize, usize, usize, usize); 1] =
-    [(409, 97, 5780863, 1531708, 1531710, 1182989)];
+const XSOKOBAN: [Golden; 1] = [(409, 97, 3810839, 983557, 983557, 844851, 334474)];
 
 #[test]
 #[ignore]
@@ -75,7 +77,8 @@ fn xsokoban_matches_golden_stats() {
                 s.generated,
                 s.expanded,
                 s.visited,
-                s.pruned_dead_square
+                s.pruned_dead_square,
+                s.pruned_freeze,
             ),
             *expected,
             "level {i}"
@@ -85,7 +88,7 @@ fn xsokoban_matches_golden_stats() {
 
 /// BFS is push-optimal, so A* with any (admissible) heuristic must find the
 /// same number of pushes. Moves and search stats may differ.
-fn assert_astar_push_optimal(file: &str, golden: &[(u64, u64, usize, usize, usize, usize)]) {
+fn assert_astar_push_optimal(file: &str, golden: &[Golden]) {
     let levels = parse_sok(
         &std::fs::read_to_string(format!("../bevyban-game/assets/levels/{file}")).unwrap(),
     )

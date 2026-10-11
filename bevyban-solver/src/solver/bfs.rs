@@ -88,6 +88,7 @@ impl SokobanSolver for BfsSolver {
                 }
             });
             counters.pruned_dead_square += pruned.dead_square;
+            counters.pruned_freeze += pruned.freeze;
         }
 
         let stats = counters.report(tree.len(), queue.len());

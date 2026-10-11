@@ -63,8 +63,8 @@ cargo test                     # whole workspace
 cargo test -p bevyban-solver   # solver only
 ```
 
-`bevyban-solver/tests/golden.rs` checks solutions and exact search stats
-(generated, expanded, visited, pruned, ...) against recorded values, and that
+`bevyban-solver/tests/golden.rs` checks solutions and exact search stats (generated, expanded, visited, pruned, ...)
+against recorded values, and that
 A* finds as few pushes as BFS with every heuristic. The XSokoban cases are
 `#[ignore]`d because they are slow in debug builds; run them in release:
 
@@ -134,7 +134,8 @@ scripts/survey.sh bevyban-game/assets/levels/Microban_155.xsb 30 143-146
 Each row is the CLI's logfmt result line with the wall time appended as
 `time=…ms`. Use it to see which levels a change makes solvable, and to check
 that a pruning change keeps every push count: diff two runs without the times,
-e.g. `diff <(sed 's/ time=.*//' before.txt) <(sed 's/ time=.*//' after.txt)`. On Microban, levels 144 and 153 are still unsolved
+e.g. `diff <(sed 's/ time=.*//' before.txt) <(sed 's/ time=.*//' after.txt)`. On Microban, levels 144 and 153 are still
+unsolved
 within 30 s, and 93 is solved only by A* with the matching heuristic.
 
 ## Profiling

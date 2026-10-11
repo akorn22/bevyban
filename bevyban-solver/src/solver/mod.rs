@@ -73,6 +73,7 @@ pub(crate) struct Counters {
     pub(crate) expanded: usize,
     pub(crate) generated: usize,
     pub(crate) pruned_dead_square: usize,
+    pub(crate) pruned_freeze: usize,
 }
 
 impl Counters {
@@ -83,6 +84,7 @@ impl Counters {
             visited,
             frontier,
             pruned_dead_square: self.pruned_dead_square,
+            pruned_freeze: self.pruned_freeze,
         }
     }
 }

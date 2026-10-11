@@ -12,7 +12,10 @@ pub struct ProgressReport {
     pub generated: usize,
     pub visited: usize,
     pub frontier: usize,
+    /// Pushes rejected because the box would end up on a dead square.
     pub pruned_dead_square: usize,
+    /// Pushes rejected because they left boxes frozen off a goal.
+    pub pruned_freeze: usize,
 }
 
 pub struct NoopReporter;
@@ -30,8 +33,13 @@ impl fmt::Display for ProgressReport {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "generated={} expanded={} visited={} frontier={} pruned={}",
-            self.generated, self.expanded, self.visited, self.frontier, self.pruned_dead_square,
+            "generated={} expanded={} visited={} frontier={} pruned_dead={} pruned_freeze={}",
+            self.generated,
+            self.expanded,
+            self.visited,
+            self.frontier,
+            self.pruned_dead_square,
+            self.pruned_freeze,
         )
     }
 }
