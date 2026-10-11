@@ -1,6 +1,6 @@
-use crate::stamps::Stamps;
+use crate::reach::stamps::Stamps;
 use crate::state::State;
-use crate::tree::{NodeId, SearchTree};
+use crate::state::tree::{NodeId, SearchTree};
 use bevyban_core::{Direction, Pos, StaticLevel};
 use fixedbitset::FixedBitSet;
 

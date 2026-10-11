@@ -1,17 +1,10 @@
 mod deadlock;
 mod debug;
-mod expand;
-mod freeze;
 mod heuristic;
 mod level;
 pub mod limits;
-mod path;
 pub mod progress;
 mod reach;
-mod ring;
 pub mod solver;
-mod stamps;
 mod state;
-mod tree;
 pub mod validate;
-mod zobrist;

@@ -1,7 +1,7 @@
-use crate::expand::Successor;
 use crate::level::LevelData;
 use crate::state::State;
-use crate::zobrist::Zobrist;
+use crate::state::expand::Successor;
+use crate::state::zobrist::Zobrist;
 use bevyban_core::{Direction, Pos};
 use fixedbitset::FixedBitSet;
 use hashbrown::HashTable;
@@ -303,9 +303,9 @@ impl BoxPacking {
 #[cfg(test)]
 mod tests {
     use super::{Node, NodeId, SearchTree};
-    use crate::expand::Successor;
     use crate::level::LevelData;
     use crate::state::State;
+    use crate::state::expand::Successor;
     use bevyban_core::{Direction, Pos, parse_sok};
 
     fn setup(xsb: &str) -> (LevelData, State) {

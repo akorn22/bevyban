@@ -1,4 +1,8 @@
-use crate::zobrist::{Zobrist, ZobristHash};
+pub(crate) mod expand;
+pub(crate) mod tree;
+pub(crate) mod zobrist;
+
+use crate::state::zobrist::{Zobrist, ZobristHash};
 use bevyban_core::{MoveState, Pos, StaticLevel};
 use fixedbitset::FixedBitSet;
 

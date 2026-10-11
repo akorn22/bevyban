@@ -1,6 +1,8 @@
-use crate::deadlock::{compute_goal_distances, live_squares};
-use crate::ring::Ring;
-use crate::zobrist::Zobrist;
+pub(crate) mod ring;
+
+use crate::deadlock::dead_squares::{compute_goal_distances, live_squares};
+use crate::level::ring::Ring;
+use crate::state::zobrist::Zobrist;
 use bevyban_core::StaticLevel;
 use fixedbitset::FixedBitSet;
 

@@ -1,5 +1,5 @@
 use crate::level::LevelData;
-use crate::ring;
+use crate::level::ring;
 use bevyban_core::Direction;
 use fixedbitset::FixedBitSet;
 
@@ -28,7 +28,7 @@ pub(crate) struct FreezeCheck {
 impl FreezeCheck {
     /// Whether the box on `cell`, which was just pushed there, is now frozen
     /// together with boxes of which at least one is off a goal.
-    pub(crate) fn is_deadlock(
+    pub(crate) fn check_for_deadlock(
         &mut self,
         data: &LevelData,
         boxes: &FixedBitSet,
@@ -148,7 +148,7 @@ mod tests {
         // A search never puts boxes on dead squares.
         assert!(start.boxes.ones().all(|b| data.goal_reachable.contains(b)));
 
-        FreezeCheck::default().is_deadlock(&data, &start.boxes, cell)
+        FreezeCheck::default().check_for_deadlock(&data, &start.boxes, cell)
     }
 
     #[test]
@@ -206,7 +206,7 @@ mod tests {
         let data = LevelData::new(&level);
         let cell = level.width + 4;
 
-        assert!(!FreezeCheck::default().is_deadlock(&data, &start.boxes, cell));
+        assert!(!FreezeCheck::default().check_for_deadlock(&data, &start.boxes, cell));
     }
 
     #[test]

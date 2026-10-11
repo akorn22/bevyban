@@ -1,7 +1,7 @@
-use crate::freeze::FreezeCheck;
+use crate::deadlock::freeze::FreezeCheck;
 use crate::level::LevelData;
+use crate::level::ring;
 use crate::reach::ScratchBuffer;
-use crate::ring;
 use crate::state::State;
 use bevyban_core::{Direction, MoveState, Pos, StaticLevel};
 
@@ -122,7 +122,7 @@ impl Expander {
                 state.move_box(Pos(box_pos), Pos(to), &data.zobrist);
 
                 // Checked before the player region, the most expensive part.
-                if self.freeze.is_deadlock(data, state.boxes(), to) {
+                if self.freeze.check_for_deadlock(data, state.boxes(), to) {
                     state.move_box(Pos(to), Pos(box_pos), &data.zobrist);
                     pruned.freeze += 1;
                     continue;

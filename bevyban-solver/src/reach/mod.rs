@@ -1,5 +1,8 @@
-use crate::ring::{ORTHO, Ring};
-use crate::stamps::Stamps;
+pub(crate) mod path;
+pub(crate) mod stamps;
+
+use crate::level::ring::{ORTHO, Ring};
+use crate::reach::stamps::Stamps;
 use bevyban_core::Pos;
 use fixedbitset::FixedBitSet;
 
