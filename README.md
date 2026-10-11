@@ -104,10 +104,13 @@ a change against a fixed point, save a named baseline first:
 
 ```sh
 git switch main   # or stash the change
-cargo bench -p bevyban-solver -- --save-baseline before
+cargo bench -p bevyban-solver --bench microban --bench xsokoban -- --save-baseline before
 git switch -      # back to the change
-cargo bench -p bevyban-solver -- --baseline before
+cargo bench -p bevyban-solver --bench microban --bench xsokoban -- --baseline before
 ```
+
+Name the benches explicitly when passing criterion options: without `--bench`,
+cargo also runs the library's built-in test harness, which rejects them.
 
 HTML reports end up in `target/criterion/report/index.html`.
 
