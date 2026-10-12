@@ -61,7 +61,10 @@ fn main() {
         .add_sub_state::<Replay>()
         .add_computed_state::<Choosing>()
         .init_resource::<Selection>()
-        .add_systems(Startup, (spawn_hud, spawn_camera, discover_level_packs))
+        .add_systems(
+            Startup,
+            (use_full_font, spawn_hud, spawn_camera, discover_level_packs),
+        )
         .add_systems(OnExit(Mode::Solving), end_solving)
         .add_systems(OnExit(Mode::Replaying), end_replaying)
         .add_systems(OnEnter(Choosing), spawn_chooser)
@@ -495,4 +498,16 @@ fn load_target_pack(
         index: target_pack.index,
         handle: pack.handle.clone(),
     });
+}
+
+/// Fira Code (the Nerd Font build, OFL-1.1, see `assets/fonts`). Bevy's
+/// built-in font only covers ASCII, so names like "François" in the level
+/// packs would show as "Fran?ois".
+const FONT: &[u8] = include_bytes!("../assets/fonts/FiraCodeNerdFontMono-Medium.ttf");
+
+/// Puts `FONT` in place of Bevy's default font, which all text here uses.
+fn use_full_font(mut fonts: ResMut<Assets<Font>>) {
+    fonts
+        .insert(AssetId::default(), Font::from_bytes(FONT.to_vec()))
+        .expect("the default font handle can be replaced");
 }
