@@ -20,7 +20,7 @@ use crate::resources::{
 use crate::solver::ChannelReporter;
 use crate::spawner::{TILE_SIZE, spawn_camera, spawn_hud, spawn_level};
 use crate::ui::{
-    fit_camera, update_hud, update_key_hints, update_level_info, update_replay_text,
+    fit_camera, scale_ui, update_hud, update_key_hints, update_level_info, update_replay_text,
     update_solver_progress, update_solver_text,
 };
 use bevy::ecs::schedule::FixedBitSet;
@@ -87,6 +87,7 @@ fn main() {
                 sync_transforms,
                 update_hud,
                 update_solver_text,
+                scale_ui.before(fit_camera),
                 fit_camera,
                 // Chained so a new pack is current before its level spawns,
                 // and after the inputs that pick packs and levels.

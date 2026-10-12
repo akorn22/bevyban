@@ -72,11 +72,34 @@ pub const KEY_HINT_ROW_HEIGHT: f32 = 18.0;
 pub const KEY_COLOR: Color = Color::srgb(0.95, 0.95, 0.95);
 pub const KEYCAP_COLOR: Color = Color::srgb(0.25, 0.25, 0.3);
 
+/// The window size the UI layout is designed for.
+const DESIGN_SIZE: Vec2 = Vec2::new(800.0, 600.0);
+const MAX_UI_SCALE: f32 = 3.0;
+
+/// Scales the UI with the window, so text and bars stay readable on large
+/// screens: by how many times the design size fits, in quarter steps, since
+/// every new scale renders the fonts at new sizes.
+pub fn scale_ui(window: Query<&Window, With<PrimaryWindow>>, mut ui_scale: ResMut<UiScale>) {
+    let Ok(window) = window.single() else {
+        return;
+    };
+    let scale = ui_scale_for(window.size());
+    if ui_scale.0 != scale {
+        ui_scale.0 = scale;
+    }
+}
+
+fn ui_scale_for(window: Vec2) -> f32 {
+    let fits = (window / DESIGN_SIZE).min_element();
+    ((fits * 4.0).floor() / 4.0).clamp(1.0, MAX_UI_SCALE)
+}
+
 /// Scales and moves the camera so the level fills the space between the HUD
 /// bars, for every level and window size.
 pub fn fit_camera(
     static_lvl: If<Res<StaticLevel>>,
     window: Query<&Window, With<PrimaryWindow>>,
+    ui_scale: Res<UiScale>,
     bars: Query<(&HudBar, &ComputedNode)>,
     mut camera: Query<(&mut Projection, &mut Transform), With<Camera2d>>,
 ) {
@@ -89,11 +112,12 @@ pub fn fit_camera(
     };
     let current_scale = ortho.scale;
 
-    // Logical heights of the bars, falling back to their minimum before the
-    // first layout.
-    let (mut top, mut bottom) = (TOP_BAR_HEIGHT, BOTTOM_BAR_HEIGHT);
+    // Heights of the bars in window pixels (not UI units, which `UiScale`
+    // enlarges), falling back to their minimum before the first layout.
+    let (mut top, mut bottom) = (TOP_BAR_HEIGHT * ui_scale.0, BOTTOM_BAR_HEIGHT * ui_scale.0);
+    let margin = BOARD_MARGIN * ui_scale.0;
     for (bar, node) in &bars {
-        let height = node.size().y * node.inverse_scale_factor();
+        let height = node.size().y / window.scale_factor();
         match bar {
             HudBar::Top => top = top.max(height),
             HudBar::Bottom => bottom = bottom.max(height),
@@ -102,8 +126,8 @@ pub fn fit_camera(
 
     let level_width = static_lvl.width as f32 * TILE_SIZE;
     let level_height = static_lvl.height as f32 * TILE_SIZE;
-    let free_width = (window.width() - 2.0 * BOARD_MARGIN).max(1.0);
-    let free_height = (window.height() - top - bottom - 2.0 * BOARD_MARGIN).max(1.0);
+    let free_width = (window.width() - 2.0 * margin).max(1.0);
+    let free_height = (window.height() - top - bottom - 2.0 * margin).max(1.0);
 
     // World units per pixel.
     let scale = (level_width / free_width)
@@ -327,7 +351,20 @@ pub fn author_without_title<'a>(author: &'a str, title: &str) -> &'a str {
 
 #[cfg(test)]
 mod tests {
-    use super::author_without_title;
+    use super::{author_without_title, ui_scale_for};
+    use bevy::math::Vec2;
+
+    #[test]
+    fn ui_scales_in_quarter_steps() {
+        assert_eq!(ui_scale_for(Vec2::new(800.0, 600.0)), 1.0);
+        // Never smaller than designed, never larger than 3x.
+        assert_eq!(ui_scale_for(Vec2::new(640.0, 480.0)), 1.0);
+        assert_eq!(ui_scale_for(Vec2::new(7680.0, 4320.0)), 3.0);
+        // 2560x1440 minus window decorations: the height decides.
+        assert_eq!(ui_scale_for(Vec2::new(2560.0, 1400.0)), 2.25);
+        // A wide but low window stays small.
+        assert_eq!(ui_scale_for(Vec2::new(2560.0, 700.0)), 1.0);
+    }
 
     #[test]
     fn repeated_titles_are_dropped_from_authors() {
