@@ -88,71 +88,85 @@ struct Hungarian {
     visited: Vec<bool>,
 }
 
+/// Clears `buf` and fills it with `len` copies of `value`.
+fn refill<T: Clone>(buf: &mut Vec<T>, len: usize, value: T) {
+    buf.clear();
+    buf.resize(len, value);
+}
+
 impl Hungarian {
     fn solve(&mut self, rows: usize, cols: usize, cost: impl Fn(usize, usize) -> i64) -> i64 {
         debug_assert!(rows <= cols);
-        fn reset<T: Clone>(buf: &mut Vec<T>, len: usize, value: T) {
-            buf.clear();
-            buf.resize(len, value);
-        }
-        reset(&mut self.u, rows + 1, 0);
-        reset(&mut self.v, cols + 1, 0);
-        reset(&mut self.row_of, cols + 1, 0);
-        reset(&mut self.way, cols + 1, 0);
+        self.reset(rows, cols);
 
-        // Add rows one by one, each time finding the shortest augmenting path
-        // in reduced costs from the new row to a free column.
+        // Add rows one by one.
         for row in 1..=rows {
-            self.row_of[0] = row;
-            let mut col0 = 0;
-            reset(&mut self.min_to, cols + 1, i64::MAX);
-            reset(&mut self.visited, cols + 1, false);
-
-            loop {
-                self.visited[col0] = true;
-                let row0 = self.row_of[col0];
-                let mut delta = i64::MAX;
-                let mut col1 = 0;
-
-                for col in 1..=cols {
-                    if self.visited[col] {
-                        continue;
-                    }
-                    let reduced = cost(row0 - 1, col - 1) - self.u[row0] - self.v[col];
-                    if reduced < self.min_to[col] {
-                        self.min_to[col] = reduced;
-                        self.way[col] = col0;
-                    }
-                    if self.min_to[col] < delta {
-                        delta = self.min_to[col];
-                        col1 = col;
-                    }
-                }
-
-                for col in 0..=cols {
-                    if self.visited[col] {
-                        self.u[self.row_of[col]] += delta;
-                        self.v[col] -= delta;
-                    } else {
-                        self.min_to[col] -= delta;
-                    }
-                }
-
-                col0 = col1;
-                if self.row_of[col0] == 0 {
-                    break;
-                }
-            }
-
-            // Flip the assignments along the path back to the new row.
-            while col0 != 0 {
-                let prev = self.way[col0];
-                self.row_of[col0] = self.row_of[prev];
-                col0 = prev;
-            }
+            self.augment(row, cols, &cost);
         }
 
         -self.v[0]
+    }
+
+    /// Clears the potentials and the assignment for a `rows` x `cols` problem.
+    fn reset(&mut self, rows: usize, cols: usize) {
+        refill(&mut self.u, rows + 1, 0);
+        refill(&mut self.v, cols + 1, 0);
+        refill(&mut self.row_of, cols + 1, 0);
+        refill(&mut self.way, cols + 1, 0);
+    }
+
+    /// Assigns the unassigned `row` (1-based) along the shortest augmenting
+    /// path in reduced costs to a free column, keeping the matching of the
+    /// other rows optimal.
+    #[inline]
+    fn augment(&mut self, row: usize, cols: usize, cost: &impl Fn(usize, usize) -> i64) {
+        self.row_of[0] = row;
+        let mut col0 = 0;
+        refill(&mut self.min_to, cols + 1, i64::MAX);
+        refill(&mut self.visited, cols + 1, false);
+
+        loop {
+            self.visited[col0] = true;
+            let row0 = self.row_of[col0];
+            let mut delta = i64::MAX;
+            let mut col1 = 0;
+
+            for col in 1..=cols {
+                if self.visited[col] {
+                    continue;
+                }
+                let reduced = cost(row0 - 1, col - 1) - self.u[row0] - self.v[col];
+                if reduced < self.min_to[col] {
+                    self.min_to[col] = reduced;
+                    self.way[col] = col0;
+                }
+                if self.min_to[col] < delta {
+                    delta = self.min_to[col];
+                    col1 = col;
+                }
+            }
+
+            for col in 0..=cols {
+                if self.visited[col] {
+                    self.u[self.row_of[col]] += delta;
+                    self.v[col] -= delta;
+                } else {
+                    self.min_to[col] -= delta;
+                }
+            }
+
+            col0 = col1;
+            if self.row_of[col0] == 0 {
+                break;
+            }
+        }
+
+        // Flip the assignments along the path back to the new row.
+        while col0 != 0 {
+            let prev = self.way[col0];
+            self.row_of[col0] = self.row_of[prev];
+            col0 = prev;
+        }
     }
 }
 
