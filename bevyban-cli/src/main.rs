@@ -1,4 +1,4 @@
-use bevyban_core::parse_sok;
+use bevyban_core::{decode_pack, parse_sok};
 use bevyban_solver::limits::SearchLimits;
 use bevyban_solver::progress::NoopReporter;
 use bevyban_solver::solver::HeuristicKind;
@@ -110,10 +110,8 @@ fn main() {
 
     eprintln!("Loading level pack: {}", args.pack.display());
 
-    let pack = parse_sok(
-        &std::fs::read_to_string(&args.pack).expect("Pack should be a path to a sokoban pack"),
-    )
-    .expect("Failed to parse the sokoban pack");
+    let bytes = std::fs::read(&args.pack).expect("Pack should be a path to a sokoban pack");
+    let pack = parse_sok(&decode_pack(&bytes)).expect("Failed to parse the sokoban pack");
 
     eprintln!("Level pack loaded: {} levels", pack.len());
 

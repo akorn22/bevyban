@@ -13,14 +13,13 @@ pub struct SokobanLevelLoader;
 
 use bevy::tasks::ConditionalSendFuture;
 
-use bevyban_core::{LevelIR, LevelParseError, parse_sok};
+use bevyban_core::{LevelIR, LevelParseError, decode_pack, parse_sok};
 use std::path::PathBuf;
 use std::{fmt, fs};
 
 #[derive(Debug)]
 pub enum LevelLoadError {
     Io(std::io::Error),
-    Utf8(std::string::FromUtf8Error),
     Parse(LevelParseError),
     UnknownFormat,
 }
@@ -29,7 +28,6 @@ impl fmt::Display for LevelLoadError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Io(e) => write!(f, "IO error: {e}"),
-            Self::Utf8(e) => write!(f, "UTF8 error: {e}"),
             Self::UnknownFormat => write!(f, "Unknown format"),
             Self::Parse(e) => match e {
                 LevelParseError::InvalidPlayerCount(count) => {
@@ -67,7 +65,7 @@ impl AssetLoader for SokobanLevelLoader {
                 .await
                 .map_err(LevelLoadError::Io)?;
 
-            let text = String::from_utf8(bytes).map_err(LevelLoadError::Utf8)?;
+            let text = decode_pack(&bytes);
 
             let levels = match load_context.path().get_full_extension() {
                 Some("sok" | "xsb") => parse_sok(&text).map_err(LevelLoadError::Parse)?,

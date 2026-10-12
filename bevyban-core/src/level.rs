@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 #[derive(Clone, Copy, Debug)]
 pub enum Tile {
     Wall,
@@ -31,6 +33,20 @@ pub enum LevelParseError {
     },
     /// The player can walk off the edge of the map.
     NotEnclosed,
+}
+
+/// The text of a level pack file: UTF-8 if it is valid UTF-8, otherwise
+/// Latin-1 (ISO-8859-1), which older packs use and which maps every byte to a
+/// character. A leading byte order mark is dropped.
+///
+/// Using encoding-rs is overkill here as all valid board characters are ASCII,
+/// so a wrong codepoint can only garble notes like titles, never a board.
+pub fn decode_pack(bytes: &[u8]) -> Cow<'_, str> {
+    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    match std::str::from_utf8(bytes) {
+        Ok(text) => Cow::Borrowed(text),
+        Err(_) => Cow::Owned(bytes.iter().map(|&b| char::from(b)).collect()),
+    }
 }
 
 /// Reads every board of a level pack. Any other text, like titles, authors
@@ -214,7 +230,7 @@ pub fn validate(ir: &LevelIR) -> Result<(), LevelParseError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{LevelParseError, Occupant, Tile, parse_sok};
+    use super::{LevelParseError, Occupant, Tile, decode_pack, parse_sok};
 
     #[test]
     fn padding_becomes_outside() {
@@ -224,6 +240,13 @@ mod tests {
         assert!(matches!(level.tiles[1], Tile::Outside));
         // Floor inside the walls (row 2, column 1) stays floor.
         assert!(matches!(level.tiles[13], Tile::Floor(Occupant::None)));
+    }
+
+    #[test]
+    fn packs_decode_as_utf8_or_latin1() {
+        assert_eq!(decode_pack("Fran\u{e7}ois".as_bytes()), "Fran\u{e7}ois");
+        assert_eq!(decode_pack(b"Fran\xE7ois"), "Fran\u{e7}ois");
+        assert_eq!(decode_pack(b"\xEF\xBB\xBF#####"), "#####");
     }
 
     #[test]
@@ -293,8 +316,8 @@ Comment-End:
             };
 
             let bytes = std::fs::read(&path).unwrap();
-            let levels = parse_sok(&String::from_utf8_lossy(&bytes))
-                .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+            let levels =
+                parse_sok(&decode_pack(&bytes)).unwrap_or_else(|e| panic!("{name}: {e:?}"));
             assert_eq!(levels.len(), expected, "{name}");
         }
     }
