@@ -1,3 +1,4 @@
+pub mod chooser;
 pub mod components;
 pub mod input;
 pub mod loader;
@@ -7,10 +8,11 @@ pub mod solver;
 pub mod spawner;
 pub mod ui;
 
+use crate::chooser::{Selection, chooser_input, spawn_chooser, update_chooser, update_preview};
 use crate::components::{BoxTile, Player, ProgressText};
 use crate::input::typed;
 use crate::loader::{LevelPack, SokobanLevelLoader, discover_level_packs_in_dir};
-use crate::mode::{Mode, Replay};
+use crate::mode::{Choosing, List, Mode, Replay};
 use crate::resources::{
     CurrentLevelPack, DynamicLevel, LevelPacks, MoveEntityState, ProgressStats, ReplaySpeed,
     Solution, SolutionTask, SolverKind, SolverSettings, StaticLevel, TargetLevel, TargetLevelPack,
@@ -57,9 +59,12 @@ fn main() {
         .init_resource::<ReplaySpeed>()
         .init_state::<Mode>()
         .add_sub_state::<Replay>()
+        .add_computed_state::<Choosing>()
+        .init_resource::<Selection>()
         .add_systems(Startup, (spawn_hud, spawn_camera, discover_level_packs))
         .add_systems(OnExit(Mode::Solving), end_solving)
         .add_systems(OnExit(Mode::Replaying), end_replaying)
+        .add_systems(OnEnter(Choosing), spawn_chooser)
         .add_systems(
             Update,
             (
@@ -75,13 +80,20 @@ fn main() {
                 (replay_input, replay_pace_input, update_replay_text)
                     .run_if(in_state(Mode::Replaying)),
                 execute_solution.run_if(in_state(Replay::Running)),
+                (chooser_input, update_chooser, update_preview)
+                    .chain()
+                    .run_if(in_state(Choosing)),
                 update_key_hints,
                 sync_transforms,
                 update_hud,
                 update_solver_text,
                 fit_camera,
-                load_target_pack,
-                spawn_level,
+                // Chained so a new pack is current before its level spawns,
+                // and after the inputs that pick packs and levels.
+                (load_target_pack, spawn_level)
+                    .chain()
+                    .after(player_input)
+                    .after(chooser_input),
                 update_level_info,
             ),
         )
@@ -92,27 +104,21 @@ fn main() {
 fn player_input(
     keyboard: Res<ButtonInput<KeyCode>>,
     keys: Res<ButtonInput<Key>>,
-    packs: Res<LevelPacks>,
     // Maybe this should be an option?
     static_lvl: If<Res<StaticLevel>>,
     mut settings: ResMut<SolverSettings>,
     mut mode: ResMut<NextState<Mode>>,
     mut dynamic_lvl: If<ResMut<DynamicLevel>>,
     mut target_level: ResMut<TargetLevel>,
-    mut target_pack: ResMut<TargetLevelPack>,
+    target_pack: Res<TargetLevelPack>,
+    mut selection: ResMut<Selection>,
     mut commands: Commands,
 ) {
-    if typed(&keys, 'p') {
-        if !packs.packs.is_empty() {
-            target_pack.index = (target_pack.index + 1) % packs.packs.len();
-
-            info!(
-                "Selected level pack: {}",
-                packs.packs[target_pack.index].name
-            );
+    for (key, list) in [('p', List::Packs), ('g', List::Levels)] {
+        if typed(&keys, key) {
+            mode.set(selection.open(list, target_pack.index, target_level.level));
+            return;
         }
-
-        return;
     }
 
     if typed(&keys, 's') {
@@ -467,6 +473,8 @@ pub fn discover_level_packs(mut commands: Commands, asset_server: Res<AssetServe
     commands.insert_resource(LevelPacks { packs });
 }
 
+/// Makes the pack in `TargetLevelPack` the current one. Whoever changes it
+/// also sets the level in `TargetLevel`.
 fn load_target_pack(
     mut commands: Commands,
     packs: Res<LevelPacks>,
@@ -481,7 +489,6 @@ fn load_target_pack(
 
     info!("Loading level pack: {}", pack.name);
 
-    target_level.level = 0;
     target_level.spawned = false;
     commands.insert_resource(CurrentLevelPack {
         index: target_pack.index,

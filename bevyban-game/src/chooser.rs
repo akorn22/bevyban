@@ -1,0 +1,653 @@
+//! The overlay for picking a pack or a level, shown while `Mode::Choosing`:
+//! a list on the left and a drawing of the highlighted level on the right.
+//!
+//! Lists can be long (Sven has 1623 levels), so the overlay only has row
+//! entities for the rows that fit and fills them with the part of the list
+//! scrolled into view.
+
+use crate::loader::LevelPack;
+use crate::mode::{Choosing, List, Mode};
+use crate::resources::{CurrentLevelPack, LevelPacks, TargetLevel, TargetLevelPack};
+use crate::spawner::{BOX_COLOR, FLOOR_COLOR, GOAL_COLOR, PLAYER_COLOR, WALL_COLOR};
+use crate::ui::{FONT_SIZE, HINT_COLOR, SEPARATOR, SMALL_FONT_SIZE, author_without_title};
+use bevy::input::ButtonState;
+use bevy::input::keyboard::{Key, KeyboardInput};
+use bevy::prelude::*;
+use bevyban_core::LevelIR;
+use bevyban_core::level::{Occupant, Tile};
+
+const ROW_HEIGHT: f32 = 22.0;
+const BACKDROP_COLOR: Color = Color::srgba(0.0, 0.0, 0.0, 0.8);
+const PANEL_COLOR: Color = Color::srgb(0.12, 0.12, 0.14);
+const CURSOR_COLOR: Color = Color::srgb(0.25, 0.25, 0.32);
+/// Largest tile of the level drawing, in logical pixels.
+const MAX_PREVIEW_TILE: f32 = 28.0;
+
+/// What the overlay highlights and where its lists are scrolled.
+#[derive(Resource, Debug, Default)]
+pub struct Selection {
+    /// Highlighted in the pack list, and the pack whose levels are listed.
+    pub pack: usize,
+    /// Highlighted in the level list.
+    pub level: usize,
+    /// The first row in view.
+    scroll: usize,
+    /// How many rows fit, from the last layout.
+    visible: usize,
+}
+
+impl Selection {
+    /// Opens `list` with the current pack and level highlighted.
+    pub fn open(&mut self, list: List, pack: usize, level: usize) -> Mode {
+        self.pack = pack;
+        self.level = level;
+        self.scroll = 0;
+        Mode::Choosing(list)
+    }
+}
+
+#[derive(Component)]
+pub struct ChooserTitle;
+
+/// The part of the overlay the rows go into.
+#[derive(Component)]
+pub struct ChooserList;
+
+/// The `n`th row in view.
+#[derive(Component)]
+pub struct ChooserRow(usize);
+
+/// The text of a row's cell.
+#[derive(Component)]
+pub struct ChooserCell {
+    row: usize,
+    column: Column,
+}
+
+#[derive(Clone, Copy)]
+enum Column {
+    Number,
+    Name,
+    /// Box count of a level, level count of a pack.
+    Count,
+}
+
+/// Where the level drawing goes.
+#[derive(Component)]
+pub struct PreviewArea;
+
+/// Title, author and size below the drawing.
+#[derive(Component)]
+pub struct PreviewCaption;
+
+fn font(size: f32) -> TextFont {
+    TextFont {
+        font_size: FontSize::Px(size),
+        ..default()
+    }
+}
+
+pub fn spawn_chooser(mut commands: Commands) {
+    commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                width: percent(100),
+                height: percent(100),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            BackgroundColor(BACKDROP_COLOR),
+            GlobalZIndex(10),
+            DespawnOnExit(Choosing),
+        ))
+        .with_children(|backdrop| {
+            backdrop
+                .spawn((
+                    Node {
+                        width: percent(94),
+                        max_width: px(1000),
+                        height: percent(84),
+                        flex_direction: FlexDirection::Column,
+                        padding: UiRect::all(px(12)),
+                        row_gap: px(8),
+                        border_radius: BorderRadius::all(px(6)),
+                        ..default()
+                    },
+                    BackgroundColor(PANEL_COLOR),
+                ))
+                .with_children(|panel| {
+                    panel.spawn((Text::new(""), font(FONT_SIZE), ChooserTitle));
+                    panel
+                        .spawn(Node {
+                            flex_grow: 1.0,
+                            min_height: px(0),
+                            column_gap: px(16),
+                            ..default()
+                        })
+                        .with_children(|body| {
+                            body.spawn((
+                                Node {
+                                    flex_grow: 1.0,
+                                    flex_basis: px(0),
+                                    min_width: px(0),
+                                    flex_direction: FlexDirection::Column,
+                                    overflow: Overflow::clip(),
+                                    ..default()
+                                },
+                                ChooserList,
+                            ));
+                            body.spawn(Node {
+                                width: percent(45),
+                                flex_direction: FlexDirection::Column,
+                                row_gap: px(8),
+                                ..default()
+                            })
+                            .with_children(|preview| {
+                                preview.spawn((
+                                    Node {
+                                        flex_grow: 1.0,
+                                        min_height: px(0),
+                                        justify_content: JustifyContent::Center,
+                                        align_items: AlignItems::Center,
+                                        ..default()
+                                    },
+                                    PreviewArea,
+                                ));
+                                preview.spawn((
+                                    Text::new(""),
+                                    font(SMALL_FONT_SIZE),
+                                    TextColor(HINT_COLOR),
+                                    PreviewCaption,
+                                ));
+                            });
+                        });
+                });
+        });
+}
+
+fn spawn_row(list: &mut ChildSpawnerCommands, row: usize) {
+    let columns = [
+        (Column::Number, px(48), HINT_COLOR),
+        (Column::Name, Val::Auto, Color::WHITE),
+        (Column::Count, px(90), HINT_COLOR),
+    ];
+
+    list.spawn((
+        Node {
+            height: px(ROW_HEIGHT),
+            flex_shrink: 0.0,
+            column_gap: px(12),
+            padding: UiRect::horizontal(px(8)),
+            align_items: AlignItems::Center,
+            border_radius: BorderRadius::all(px(3)),
+            ..default()
+        },
+        BackgroundColor(Color::NONE),
+        ChooserRow(row),
+    ))
+    .with_children(|cells| {
+        for (column, width, color) in columns {
+            let name = matches!(column, Column::Name);
+            // Text isn't clipped by its own node, only by a parent's.
+            cells
+                .spawn(Node {
+                    width,
+                    flex_grow: if name { 1.0 } else { 0.0 },
+                    flex_shrink: if name { 1.0 } else { 0.0 },
+                    min_width: px(0),
+                    // Numbers line up on the right.
+                    justify_content: if name {
+                        JustifyContent::FlexStart
+                    } else {
+                        JustifyContent::FlexEnd
+                    },
+                    overflow: Overflow::clip(),
+                    ..default()
+                })
+                .with_child((
+                    Text::new(""),
+                    font(SMALL_FONT_SIZE),
+                    TextColor(color),
+                    TextLayout::no_wrap(),
+                    ChooserCell { row, column },
+                ));
+        }
+    });
+}
+
+/// The highlighted entry: the pack with its first level, or the level, with
+/// the level's index.
+fn highlighted<'a>(
+    shown: List,
+    selection: &Selection,
+    packs: &LevelPacks,
+    assets: &'a Assets<LevelPack>,
+) -> Option<(&'a LevelPack, usize)> {
+    let pack = assets.get(&packs.packs.get(selection.pack)?.handle)?;
+    let index = match shown {
+        List::Packs => 0,
+        List::Levels => selection.level,
+    };
+    (index < pack.levels.len()).then_some((pack, index))
+}
+
+/// Fits the rows to the overlay's height, scrolls the highlighted entry into
+/// view and fills the rows and the caption.
+#[allow(clippy::too_many_arguments, clippy::complexity)]
+pub fn update_chooser(
+    mode: Res<State<Mode>>,
+    mut selection: ResMut<Selection>,
+    packs: Res<LevelPacks>,
+    assets: Res<Assets<LevelPack>>,
+    list: Query<(Entity, &ComputedNode), With<ChooserList>>,
+    mut rows: Query<(Entity, &ChooserRow, &mut BackgroundColor)>,
+    // Title, caption and row cells, all text.
+    mut texts: ParamSet<(
+        Query<&mut Text, With<ChooserTitle>>,
+        Query<&mut Text, With<PreviewCaption>>,
+        Query<(&ChooserCell, &mut Text)>,
+    )>,
+    mut commands: Commands,
+) {
+    let Mode::Choosing(shown) = *mode.get() else {
+        return;
+    };
+    let Ok((list_entity, list_node)) = list.single() else {
+        return;
+    };
+
+    let info = packs.packs.get(selection.pack);
+    let pack = info.and_then(|info| assets.get(&info.handle));
+    let (len, cursor) = match shown {
+        List::Packs => (packs.packs.len(), selection.pack),
+        List::Levels => (pack.map_or(0, |p| p.levels.len()), selection.level),
+    };
+
+    if let Ok(mut title) = texts.p0().single_mut() {
+        let text = match (shown, info, pack) {
+            (List::Packs, _, _) => format!("Level packs{SEPARATOR}{len}"),
+            (List::Levels, Some(info), Some(_)) => format!("{}{SEPARATOR}{len} levels", info.name),
+            (List::Levels, Some(info), None) => format!("{}{SEPARATOR}loading...", info.name),
+            (List::Levels, None, _) => String::new(),
+        };
+        set_text(&mut title, text);
+    }
+
+    if let Ok(mut caption) = texts.p1().single_mut() {
+        let text = match (shown, info, highlighted(shown, &selection, &packs, &assets)) {
+            (List::Packs, Some(info), Some((pack, _))) => pack_caption(&info.name, pack),
+            (List::Levels, _, Some((pack, index))) => level_caption(index, &pack.levels[index]),
+            _ => String::new(),
+        };
+        set_text(&mut caption, text);
+    }
+
+    // Rows that fit, once the list has a size.
+    let height = list_node.size().y * list_node.inverse_scale_factor();
+    selection.visible = ((height / ROW_HEIGHT).floor() as usize).max(1);
+    let wanted = selection.visible.min(len);
+
+    selection.scroll = scroll_for(cursor, selection.scroll, selection.visible, len);
+
+    let existing = rows.iter().count();
+    for (entity, row, _) in &rows {
+        if row.0 >= wanted {
+            commands.entity(entity).despawn();
+        }
+    }
+    if existing < wanted {
+        commands.entity(list_entity).with_children(|list| {
+            for row in existing..wanted {
+                spawn_row(list, row);
+            }
+        });
+    }
+
+    for (_, row, mut background) in &mut rows {
+        let color = if selection.scroll + row.0 == cursor {
+            CURSOR_COLOR
+        } else {
+            Color::NONE
+        };
+        if background.0 != color {
+            background.0 = color;
+        }
+    }
+
+    for (cell, mut text) in &mut texts.p2() {
+        let index = selection.scroll + cell.row;
+        let value = match shown {
+            List::Packs => packs.packs.get(index).map(|info| {
+                let pack = assets.get(&info.handle);
+                pack_cell(cell.column, index, &info.name, pack)
+            }),
+            List::Levels => pack
+                .and_then(|pack| pack.levels.get(index))
+                .map(|level| level_cell(cell.column, index, level)),
+        };
+        set_text(&mut text, value.unwrap_or_default());
+    }
+}
+
+/// Rows kept in view above and below the cursor, like vim's `scrolloff`.
+const SCROLL_MARGIN: usize = 3;
+
+/// The first row in view once the cursor moved: scrolls as little as
+/// possible while keeping `SCROLL_MARGIN` rows around the cursor, except at
+/// the ends of the list.
+fn scroll_for(cursor: usize, scroll: usize, visible: usize, len: usize) -> usize {
+    // Short lists get a smaller margin, so the cursor always fits.
+    let margin = SCROLL_MARGIN.min(visible.saturating_sub(1) / 2);
+    let lowest = (cursor + margin + 1).saturating_sub(visible);
+    let highest = cursor.saturating_sub(margin);
+    scroll
+        .clamp(lowest, highest)
+        .min(len.saturating_sub(visible))
+}
+
+/// Writes only on change, so text layout isn't redone every frame.
+fn set_text(text: &mut Text, value: String) {
+    if text.0 != value {
+        text.0 = value;
+    }
+}
+
+fn pack_cell(column: Column, index: usize, name: &str, pack: Option<&LevelPack>) -> String {
+    match column {
+        Column::Number => (index + 1).to_string(),
+        Column::Name => name.to_owned(),
+        Column::Count => pack.map_or_else(
+            || "...".to_string(),
+            |pack| format!("{} levels", pack.levels.len()),
+        ),
+    }
+}
+
+/// A level's title, unless it's just its number, as in many packs.
+fn level_title(index: usize, level: &LevelIR) -> Option<&str> {
+    level
+        .title
+        .as_deref()
+        .filter(|title| *title != (index + 1).to_string())
+}
+
+fn box_count(level: &LevelIR) -> usize {
+    level
+        .tiles
+        .iter()
+        .filter(|tile| matches!(tile, Tile::Floor(Occupant::Box) | Tile::Goal(Occupant::Box)))
+        .count()
+}
+
+fn level_cell(column: Column, index: usize, level: &LevelIR) -> String {
+    match column {
+        Column::Number => (index + 1).to_string(),
+        Column::Name => level_title(index, level).unwrap_or_default().to_owned(),
+        Column::Count => format!("{} boxes", box_count(level)),
+    }
+}
+
+fn pack_caption(name: &str, pack: &LevelPack) -> String {
+    let mut lines = vec![name.to_owned()];
+    lines.extend(pack.author.clone());
+    lines.push(format!("{} levels", pack.levels.len()));
+    lines.join("\n")
+}
+
+fn level_caption(index: usize, level: &LevelIR) -> String {
+    let title = level_title(index, level);
+    let mut lines = vec![format!(
+        "Level {}{}",
+        index + 1,
+        title.map(|title| format!(": {title}")).unwrap_or_default()
+    )];
+    lines.extend(level.author.as_deref().map(|author| {
+        let author = title.map_or(author, |title| author_without_title(author, title));
+        format!("by {author}")
+    }));
+    lines.push(format!(
+        "{}x{}{SEPARATOR}{} boxes",
+        level.width,
+        level.height,
+        box_count(level)
+    ));
+    lines.join("\n")
+}
+
+/// Draws the highlighted level (the first level of a highlighted pack) in
+/// the game's colors, scaled to the preview area. Redrawn only when the
+/// level or the area changes.
+pub fn update_preview(
+    mode: Res<State<Mode>>,
+    selection: Res<Selection>,
+    packs: Res<LevelPacks>,
+    assets: Res<Assets<LevelPack>>,
+    area: Query<(Entity, &ComputedNode), With<PreviewArea>>,
+    mut drawn: Local<Option<(Entity, usize, usize, UVec2)>>,
+    mut commands: Commands,
+) {
+    let Mode::Choosing(shown) = *mode.get() else {
+        return;
+    };
+    let Ok((area, area_node)) = area.single() else {
+        return;
+    };
+
+    let size = area_node.size() * area_node.inverse_scale_factor();
+    let level = highlighted(shown, &selection, &packs, &assets);
+    // The area entity is part of the key: the overlay is new each time it
+    // opens.
+    let key = level.map(|(_, index)| (area, selection.pack, index, size.as_uvec2()));
+    if *drawn == key {
+        return;
+    }
+    *drawn = key;
+
+    commands.entity(area).despawn_children();
+    let Some((pack, index)) = level else {
+        return;
+    };
+    let level = &pack.levels[index];
+
+    let tile = (size.x / level.width as f32)
+        .min(size.y / level.height as f32)
+        .min(MAX_PREVIEW_TILE)
+        .floor();
+    if tile < 2.0 {
+        return;
+    }
+
+    commands.entity(area).with_children(|area| {
+        area.spawn(Node {
+            width: px(tile * level.width as f32),
+            height: px(tile * level.height as f32),
+            ..default()
+        })
+        .with_children(|board| {
+            for (index, &cell) in level.tiles.iter().enumerate() {
+                let (x, y) = (index % level.width, index / level.width);
+                spawn_preview_tile(board, cell, Vec2::new(x as f32, y as f32) * tile, tile);
+            }
+        });
+    });
+}
+
+/// One tile, layered like in the game: floor, goal, then a box or the player.
+fn spawn_preview_tile(board: &mut ChildSpawnerCommands, cell: Tile, at: Vec2, tile: f32) {
+    let (base, goal, occupant) = match cell {
+        Tile::Outside => return,
+        Tile::Wall => (WALL_COLOR, false, Occupant::None),
+        Tile::Floor(occupant) => (FLOOR_COLOR, false, occupant),
+        Tile::Goal(occupant) => (FLOOR_COLOR, true, occupant),
+    };
+    // Sizes as in the game, relative to its 48 pixel tiles.
+    let square = |color: Color, fraction: f32| {
+        let side = tile * fraction;
+        (
+            Node {
+                position_type: PositionType::Absolute,
+                left: px(at.x + (tile - side) / 2.0),
+                top: px(at.y + (tile - side) / 2.0),
+                width: px(side),
+                height: px(side),
+                ..default()
+            },
+            BackgroundColor(color),
+        )
+    };
+
+    board.spawn(square(base, 46.0 / 48.0));
+    if goal {
+        board.spawn(square(GOAL_COLOR, 42.0 / 48.0));
+    }
+    match occupant {
+        Occupant::Box => {
+            board.spawn(square(BOX_COLOR, 36.0 / 48.0));
+        }
+        Occupant::Player => {
+            board.spawn(square(PLAYER_COLOR, 36.0 / 48.0));
+        }
+        Occupant::None => {}
+    }
+}
+
+/// A move through the list: steps, or to an end.
+enum Step {
+    Up(usize),
+    Down(usize),
+    First,
+    Last,
+}
+
+/// Moving through the lists, opening a pack, playing a level, closing.
+/// Movement keys repeat while held, at the system's key repeat rate.
+#[allow(clippy::too_many_arguments)]
+pub fn chooser_input(
+    keyboard: Res<ButtonInput<KeyCode>>,
+    keys: Res<ButtonInput<Key>>,
+    mut key_events: MessageReader<KeyboardInput>,
+    mode: Res<State<Mode>>,
+    mut next_mode: ResMut<NextState<Mode>>,
+    mut selection: ResMut<Selection>,
+    packs: Res<LevelPacks>,
+    assets: Res<Assets<LevelPack>>,
+    current_pack: Option<Res<CurrentLevelPack>>,
+    mut target_pack: Option<ResMut<TargetLevelPack>>,
+    mut target_level: ResMut<TargetLevel>,
+) {
+    let Mode::Choosing(shown) = *mode.get() else {
+        return;
+    };
+    // Presses from before the overlay opened or the list changed are still
+    // queued, e.g. the arrow that last moved the player.
+    let fresh = mode.is_changed();
+
+    if keyboard.just_pressed(KeyCode::Escape) {
+        next_mode.set(Mode::Playing);
+        return;
+    }
+
+    let len = match shown {
+        List::Packs => packs.packs.len(),
+        List::Levels => packs
+            .packs
+            .get(selection.pack)
+            .and_then(|info| assets.get(&info.handle))
+            .map_or(0, |pack| pack.levels.len()),
+    };
+    let page = selection.visible.max(1);
+
+    let steps: Vec<Step> = key_events
+        .read()
+        .filter(|event| event.state == ButtonState::Pressed && !fresh)
+        .filter_map(|event| match (&event.key_code, &event.logical_key) {
+            (KeyCode::ArrowUp, _) => Some(Step::Up(1)),
+            (KeyCode::ArrowDown, _) => Some(Step::Down(1)),
+            (KeyCode::PageUp, _) => Some(Step::Up(page)),
+            (KeyCode::PageDown, _) => Some(Step::Down(page)),
+            (KeyCode::Home, _) => Some(Step::First),
+            (KeyCode::End, _) => Some(Step::Last),
+            (_, Key::Character(c)) if c.eq_ignore_ascii_case("k") => Some(Step::Up(1)),
+            (_, Key::Character(c)) if c.eq_ignore_ascii_case("j") => Some(Step::Down(1)),
+            _ => None,
+        })
+        .collect();
+
+    let cursor = match shown {
+        List::Packs => &mut selection.pack,
+        List::Levels => &mut selection.level,
+    };
+    for step in steps {
+        *cursor = match step {
+            Step::Up(n) => cursor.saturating_sub(n),
+            Step::Down(n) => *cursor + n,
+            Step::First => 0,
+            Step::Last => len.saturating_sub(1),
+        };
+    }
+    *cursor = (*cursor).min(len.saturating_sub(1));
+
+    let enter = keyboard.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter]);
+    let typed = |c: char| crate::input::typed(&keys, c);
+    match shown {
+        List::Packs if enter || typed('g') => {
+            // Back in the current pack, start at the current level.
+            let current = current_pack.as_ref().map(|current| current.index);
+            selection.level = if current == Some(selection.pack) {
+                target_level.level
+            } else {
+                0
+            };
+            selection.scroll = 0;
+            next_mode.set(Mode::Choosing(List::Levels));
+        }
+        List::Levels if typed('p') || keyboard.just_pressed(KeyCode::Backspace) => {
+            selection.scroll = 0;
+            next_mode.set(Mode::Choosing(List::Packs));
+        }
+        List::Levels if enter && len > 0 => {
+            // A changed pack is loaded by `load_target_pack`.
+            if let Some(target_pack) = target_pack.as_mut()
+                && target_pack.index != selection.pack
+            {
+                target_pack.index = selection.pack;
+            }
+            target_level.level = selection.level;
+            target_level.spawned = false;
+            next_mode.set(Mode::Playing);
+        }
+        _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::scroll_for;
+
+    #[test]
+    fn scrolling_keeps_rows_around_the_cursor() {
+        // 20 rows in view: moving down to row 18 (index 17) already shows
+        // row 21.
+        assert_eq!(scroll_for(16, 0, 20, 100), 0);
+        assert_eq!(scroll_for(17, 0, 20, 100), 1);
+        // Moving back up scrolls once 3 rows are left above.
+        assert_eq!(scroll_for(13, 10, 20, 100), 10);
+        assert_eq!(scroll_for(12, 10, 20, 100), 9);
+    }
+
+    #[test]
+    fn the_cursor_reaches_the_ends_of_the_list() {
+        assert_eq!(scroll_for(0, 5, 20, 100), 0);
+        assert_eq!(scroll_for(99, 0, 20, 100), 80);
+        // A list that fits never scrolls.
+        assert_eq!(scroll_for(9, 0, 20, 10), 0);
+    }
+
+    #[test]
+    fn short_views_shrink_the_margin() {
+        assert_eq!(scroll_for(5, 0, 1, 100), 5);
+        assert_eq!(scroll_for(5, 0, 3, 100), 4);
+    }
+}

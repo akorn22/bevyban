@@ -1,7 +1,7 @@
 use crate::components::{HudBar, HudText, KeyHints, LevelInfoText, ProgressText, SolverText};
 use crate::loader::LevelPack;
 use crate::mode::Mode;
-use crate::mode::Replay;
+use crate::mode::{List, Replay};
 use crate::resources::{
     CurrentLevelPack, DynamicLevel, LevelPacks, ProgressStats, ReplaySpeed, Solution, SolutionTask,
     SolverSettings, StaticLevel, TargetLevel,
@@ -39,7 +39,8 @@ pub fn key_hints(mode: Mode) -> &'static [(&'static str, &'static str)] {
             ("U", "undo"),
             ("R", "reset"),
             ("N/M", "level"),
-            ("P", "pack"),
+            ("P", "packs"),
+            ("G", "levels"),
         ],
         Mode::Solving => &[("Esc", "cancel")],
         Mode::Replaying => &[
@@ -47,6 +48,20 @@ pub fn key_hints(mode: Mode) -> &'static [(&'static str, &'static str)] {
             ("F", "finish"),
             ("Space", "pause"),
             ("+/-", "speed"),
+        ],
+        Mode::Choosing(List::Packs) => &[
+            ("Enter", "open"),
+            ("Esc", "close"),
+            ("j/k", "move"),
+            ("PgUp/Dn", "page"),
+            ("G", "levels"),
+        ],
+        Mode::Choosing(List::Levels) => &[
+            ("Enter", "play"),
+            ("Esc", "close"),
+            ("j/k", "move"),
+            ("PgUp/Dn", "page"),
+            ("P", "packs"),
         ],
     }
 }
@@ -197,7 +212,7 @@ pub fn update_solver_progress(
 }
 
 /// Separates items on one HUD line. The default font has no middle dot.
-const SEPARATOR: &str = " | ";
+pub const SEPARATOR: &str = " | ";
 
 /// Short number for the HUD: 950, 12.3k, 4.5M.
 fn compact(value: f64) -> String {
@@ -246,11 +261,7 @@ pub fn update_level_info(
         .filter(|title| *title != number.to_string());
     match (title, level.author.as_deref()) {
         (Some(title), Some(author)) => {
-            // Some packs repeat the title in the author, "Name - Title".
-            let author = author
-                .strip_suffix(title)
-                .and_then(|author| author.strip_suffix(" - "))
-                .unwrap_or(author);
+            let author = author_without_title(author, title);
             text.0 += &format!("{SEPARATOR}{title} by {author}");
         }
         (Some(title), None) => text.0 += &format!("{SEPARATOR}{title}"),
@@ -304,4 +315,31 @@ pub fn update_key_hints(
             }
         });
     *shown = Some(mode);
+}
+
+/// `author` without a repeated title: some packs write "Name - Title".
+pub fn author_without_title<'a>(author: &'a str, title: &str) -> &'a str {
+    author
+        .strip_suffix(title)
+        .and_then(|author| author.strip_suffix(" - "))
+        .unwrap_or(author)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::author_without_title;
+
+    #[test]
+    fn repeated_titles_are_dropped_from_authors() {
+        assert_eq!(
+            author_without_title("GRIGoRusha - Bardak #01", "Bardak #01"),
+            "GRIGoRusha"
+        );
+        assert_eq!(
+            author_without_title("GRIGoRusha", "Bardak #01"),
+            "GRIGoRusha"
+        );
+        // Only after the separator.
+        assert_eq!(author_without_title("Mr Spade", "Spade"), "Mr Spade");
+    }
 }

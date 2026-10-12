@@ -12,6 +12,31 @@ pub enum Mode {
     Solving,
     /// A found solution is played back step by step, see `Solution`.
     Replaying,
+    /// The overlay lists packs or levels to pick from, see `Selection`.
+    Choosing(List),
+}
+
+/// The list the overlay shows while `Mode::Choosing`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum List {
+    Packs,
+    /// The levels of the pack in `Selection::pack`.
+    Levels,
+}
+
+/// `Mode::Choosing` with either list: the overlay exists while this state
+/// does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Choosing;
+
+impl ComputedStates for Choosing {
+    type SourceStates = Mode;
+    /// Switching lists isn't leaving the overlay.
+    const ALLOW_SAME_STATE_TRANSITIONS: bool = false;
+
+    fn compute(mode: Mode) -> Option<Self> {
+        matches!(mode, Mode::Choosing(_)).then_some(Choosing)
+    }
 }
 
 /// Whether a replay advances, only while `Mode::Replaying`.
