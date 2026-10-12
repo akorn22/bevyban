@@ -24,7 +24,6 @@ pub struct LevelIR {
 
 #[derive(Debug)]
 pub enum LevelParseError {
-    InvalidCharacter(char),
     InvalidPlayerCount(usize),
     BoxGoalMismatch {
         boxes: usize,
@@ -34,37 +33,73 @@ pub enum LevelParseError {
     NotEnclosed,
 }
 
+/// Reads every board of a level pack. Any other text, like titles, authors
+/// and comments, is skipped.
+///
+/// Boards are told apart from text as in the SOK format: a board is a run of
+/// lines made only of board characters, at least 3 x 3, where every row
+/// starts with a wall or a box on a goal.
+/// see: http://sokobano.de/wiki/index.php?title=Sok_format
 pub fn parse_sok(input: &str) -> Result<Vec<LevelIR>, LevelParseError> {
+    let lines: Vec<&str> = input.lines().collect();
     let mut levels = Vec::new();
-    let mut current = Vec::new();
 
-    for line in input.lines() {
-        let line = line.trim_end();
-
-        if line.starts_with(';') || line.starts_with('\'') {
-            continue;
-        }
-
-        if line.is_empty() {
-            if !current.is_empty() {
-                levels.push(finish_level(&current)?);
-                current.clear();
+    let mut next = 0;
+    while next < lines.len() {
+        match board_at(&lines[next..]) {
+            Some(rows) => {
+                next += rows.len();
+                levels.push(finish_level(&rows)?);
             }
-            continue;
+            None => next += 1,
         }
-
-        current.push(line.chars().collect());
-    }
-
-    if !current.is_empty() {
-        levels.push(finish_level(&current)?);
     }
 
     Ok(levels)
 }
 
-fn finish_level(rows: &[Vec<char>]) -> Result<LevelIR, LevelParseError> {
-    let mut level = build_ir(rows)?;
+/// Floor characters besides space. Needed for rows that would otherwise be
+/// empty, since an empty line separates boards.
+const FLOOR_MARKS: [char; 2] = ['-', '_'];
+
+/// `line` without trailing whitespace, if it can be a board row.
+fn board_row(line: &str) -> Option<&str> {
+    let row = line.trim_end();
+    let is_board_char = |c| matches!(c, '#' | '@' | '+' | '$' | '*' | '.' | ' ' | '-' | '_');
+    (!row.is_empty() && row.chars().all(is_board_char)).then_some(row)
+}
+
+/// The row with only floor, e.g. an empty row inside a board.
+fn is_empty_row(row: &str) -> bool {
+    row.chars().all(|c| c == ' ' || FLOOR_MARKS.contains(&c))
+}
+
+/// The board whose first row is `lines[0]`, if there is one.
+fn board_at<'a>(lines: &[&'a str]) -> Option<Vec<&'a str>> {
+    let mut rows: Vec<&str> = lines.iter().map_while(|line| board_row(line)).collect();
+    if rows.first().is_none_or(|row| is_empty_row(row)) {
+        return None;
+    }
+    while rows.last().is_some_and(|row| is_empty_row(row)) {
+        rows.pop();
+    }
+
+    // Keeps short text made of board characters, e.g. a title like "...",
+    // from being read as a board.
+    let starts_with_wall = |row: &&str| {
+        let first = row.trim_start_matches(|c| c == ' ' || FLOOR_MARKS.contains(&c));
+        first.is_empty() || first.starts_with(['#', '*'])
+    };
+    let width = rows
+        .iter()
+        .map(|row| row.chars().count())
+        .max()
+        .unwrap_or(0);
+    (rows.len() >= 3 && width >= 3 && rows.iter().all(starts_with_wall)).then_some(rows)
+}
+
+fn finish_level(rows: &[&str]) -> Result<LevelIR, LevelParseError> {
+    let mut level = build_ir(rows);
     validate(&level)?;
     mark_outside(&mut level)?;
     Ok(level)
@@ -116,36 +151,33 @@ fn mark_outside(level: &mut LevelIR) -> Result<(), LevelParseError> {
     Ok(())
 }
 
-fn build_ir(rows: &[Vec<char>]) -> Result<LevelIR, LevelParseError> {
+/// Builds the tiles of board rows checked by `board_row`. Short rows are
+/// padded with floor.
+fn build_ir(rows: &[&str]) -> LevelIR {
     let height = rows.len();
-    let width = rows.iter().map(|r| r.len()).max().unwrap_or(0);
+    let width = rows.iter().map(|r| r.chars().count()).max().unwrap_or(0);
 
     let mut tiles = vec![Tile::Floor(Occupant::None); width * height];
 
-    let idx = |x: usize, y: usize| y * width + x;
-
     for (y, row) in rows.iter().enumerate() {
-        for x in 0..width {
-            let ch = *row.get(x).unwrap_or(&' ');
-
-            tiles[idx(x, y)] = match ch {
+        for (x, ch) in row.chars().enumerate() {
+            tiles[y * width + x] = match ch {
                 '#' => Tile::Wall,
                 '.' => Tile::Goal(Occupant::None),
                 '@' => Tile::Floor(Occupant::Player),
                 '$' => Tile::Floor(Occupant::Box),
                 '*' => Tile::Goal(Occupant::Box),
                 '+' => Tile::Goal(Occupant::Player),
-                ' ' => Tile::Floor(Occupant::None),
-                _ => return Err(LevelParseError::InvalidCharacter(ch)),
+                _ => Tile::Floor(Occupant::None),
             }
         }
     }
 
-    Ok(LevelIR {
+    LevelIR {
         width,
         height,
         tiles,
-    })
+    }
 }
 
 pub fn validate(ir: &LevelIR) -> Result<(), LevelParseError> {
@@ -192,6 +224,79 @@ mod tests {
         assert!(matches!(level.tiles[1], Tile::Outside));
         // Floor inside the walls (row 2, column 1) stays floor.
         assert!(matches!(level.tiles[13], Tile::Floor(Occupant::None)));
+    }
+
+    #[test]
+    fn text_around_boards_is_skipped() {
+        let pack = "\
+Collection: Test
+Copyright (c) someone
+
+1
+#####
+#@$.#
+#####
+Title: First
+Author: Someone
+Comment:
+#####
+Comment-End:
+
+; Second
+ #####
+ #@$.#
+ #####
+";
+        let levels = parse_sok(pack).unwrap();
+        assert_eq!(levels.len(), 2);
+        assert_eq!((levels[0].width, levels[0].height), (5, 3));
+        assert_eq!((levels[1].width, levels[1].height), (6, 3));
+    }
+
+    #[test]
+    fn dashes_mark_empty_rows_inside_a_board() {
+        // A decorative wall above the board, separated by an empty row.
+        let pack = " #\n-\n#####\n#@$.#\n#####\n";
+        let levels = parse_sok(pack).unwrap();
+        assert_eq!(levels.len(), 1);
+        assert_eq!(levels[0].height, 5);
+        assert!(matches!(levels[0].tiles[5], Tile::Outside));
+    }
+
+    #[test]
+    fn rows_may_start_with_a_box_on_a_goal() {
+        // A decorative box on a goal outside the walls.
+        let levels = parse_sok(" #####\n*#@$.#\n #####\n").unwrap();
+        assert_eq!(levels.len(), 1);
+    }
+
+    #[test]
+    fn board_characters_alone_dont_make_a_board() {
+        // Too small, or rows that don't start with a wall.
+        assert!(parse_sok("...\n").unwrap().is_empty());
+        assert!(parse_sok("###\n###\n").unwrap().is_empty());
+        assert!(parse_sok("$$$\n$.$\n$$$\n").unwrap().is_empty());
+    }
+
+    /// Every pack in the game's level folder has as many boards as its file
+    /// name says, e.g. `Microban_155.xsb`.
+    #[test]
+    fn packs_have_the_level_count_in_their_name() {
+        let Ok(dir) = std::fs::read_dir("../bevyban-game/assets/levels") else {
+            return;
+        };
+        for entry in dir {
+            let path = entry.unwrap().path();
+            let name = path.file_stem().unwrap().to_string_lossy().into_owned();
+            let Some(Ok(expected)) = name.rsplit_once('_').map(|(_, n)| n.parse::<usize>()) else {
+                continue;
+            };
+
+            let bytes = std::fs::read(&path).unwrap();
+            let levels = parse_sok(&String::from_utf8_lossy(&bytes))
+                .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+            assert_eq!(levels.len(), expected, "{name}");
+        }
     }
 
     #[test]

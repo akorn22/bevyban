@@ -32,7 +32,6 @@ impl fmt::Display for LevelLoadError {
             Self::Utf8(e) => write!(f, "UTF8 error: {e}"),
             Self::UnknownFormat => write!(f, "Unknown format"),
             Self::Parse(e) => match e {
-                LevelParseError::InvalidCharacter(char) => write!(f, "Unknown character: {char}"),
                 LevelParseError::InvalidPlayerCount(count) => {
                     write!(f, "Invalid player count {count}")
                 }
