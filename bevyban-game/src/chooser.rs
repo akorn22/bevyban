@@ -34,6 +34,8 @@ pub struct Selection {
     scroll: usize,
     /// How many rows fit, from the last layout.
     visible: usize,
+    /// The number being typed to jump to, 1-based.
+    go_to: Option<usize>,
 }
 
 impl Selection {
@@ -41,9 +43,28 @@ impl Selection {
     pub fn open(&mut self, list: List, pack: usize, level: usize) -> Mode {
         self.pack = pack;
         self.level = level;
+        self.switch(list)
+    }
+
+    /// Shows `list` from the top of its view, with nothing typed.
+    fn switch(&mut self, list: List) -> Mode {
         self.scroll = 0;
+        self.go_to = None;
         Mode::Choosing(list)
     }
+}
+
+/// The number to jump to after typing `digit`, in a list of `len` entries.
+/// A digit that would go past the end starts a new number, so a wrong number
+/// needn't be deleted first; a digit that can't start one is ignored.
+fn type_digit(go_to: Option<usize>, digit: usize, len: usize) -> Option<usize> {
+    let in_list = |n: &usize| (1..=len).contains(n);
+    let longer = go_to
+        .unwrap_or(0)
+        .checked_mul(10)
+        .and_then(|n| n.checked_add(digit))
+        .filter(in_list);
+    longer.or(Some(digit).filter(in_list)).or(go_to)
 }
 
 #[derive(Component)]
@@ -272,7 +293,11 @@ pub fn update_chooser(
             (List::Levels, Some(info), None) => format!("{}{SEPARATOR}loading...", info.name),
             (List::Levels, None, _) => String::new(),
         };
-        set_text(&mut title, text);
+        let go_to = selection
+            .go_to
+            .map(|n| format!("{SEPARATOR}go to {n}"))
+            .unwrap_or_default();
+        set_text(&mut title, text + &go_to);
     }
 
     if let Ok(mut caption) = texts.p1().single_mut() {
@@ -521,6 +546,12 @@ enum Step {
     Last,
 }
 
+/// What a key press in the overlay does to the cursor.
+enum Press {
+    Step(Step),
+    Digit(usize),
+}
+
 /// Moving through the lists, opening a pack, playing a level, closing.
 /// Movement keys repeat while held, at the system's key repeat rate.
 #[allow(clippy::too_many_arguments)]
@@ -544,9 +575,17 @@ pub fn chooser_input(
     // queued, e.g. the arrow that last moved the player.
     let fresh = mode.is_changed();
 
+    // Esc and Backspace first undo a typed number.
     if keyboard.just_pressed(KeyCode::Escape) {
-        next_mode.set(Mode::Playing);
+        if selection.go_to.take().is_none() {
+            next_mode.set(Mode::Playing);
+        }
         return;
+    }
+    let backspace = keyboard.just_pressed(KeyCode::Backspace);
+    let had_go_to = selection.go_to.is_some();
+    if backspace && let Some(n) = selection.go_to {
+        selection.go_to = Some(n / 10).filter(|&n| n > 0);
     }
 
     let len = match shown {
@@ -559,33 +598,52 @@ pub fn chooser_input(
     };
     let page = selection.visible.max(1);
 
-    let steps: Vec<Step> = key_events
+    let presses: Vec<Press> = key_events
         .read()
         .filter(|event| event.state == ButtonState::Pressed && !fresh)
         .filter_map(|event| match (&event.key_code, &event.logical_key) {
-            (KeyCode::ArrowUp, _) => Some(Step::Up(1)),
-            (KeyCode::ArrowDown, _) => Some(Step::Down(1)),
-            (KeyCode::PageUp, _) => Some(Step::Up(page)),
-            (KeyCode::PageDown, _) => Some(Step::Down(page)),
-            (KeyCode::Home, _) => Some(Step::First),
-            (KeyCode::End, _) => Some(Step::Last),
-            (_, Key::Character(c)) if c.eq_ignore_ascii_case("k") => Some(Step::Up(1)),
-            (_, Key::Character(c)) if c.eq_ignore_ascii_case("j") => Some(Step::Down(1)),
+            (KeyCode::ArrowUp, _) => Some(Press::Step(Step::Up(1))),
+            (KeyCode::ArrowDown, _) => Some(Press::Step(Step::Down(1))),
+            (KeyCode::PageUp, _) => Some(Press::Step(Step::Up(page))),
+            (KeyCode::PageDown, _) => Some(Press::Step(Step::Down(page))),
+            (KeyCode::Home, _) => Some(Press::Step(Step::First)),
+            (KeyCode::End, _) => Some(Press::Step(Step::Last)),
+            (_, Key::Character(c)) if c.eq_ignore_ascii_case("k") => Some(Press::Step(Step::Up(1))),
+            (_, Key::Character(c)) if c.eq_ignore_ascii_case("j") => {
+                Some(Press::Step(Step::Down(1)))
+            }
+            // Held digits don't repeat: "1111" by accident is no help.
+            (_, Key::Character(c)) if !event.repeat => {
+                let digit = c.parse::<usize>().ok().filter(|_| c.len() == 1)?;
+                Some(Press::Digit(digit))
+            }
             _ => None,
         })
         .collect();
 
+    let Selection {
+        pack, level, go_to, ..
+    } = &mut *selection;
     let cursor = match shown {
-        List::Packs => &mut selection.pack,
-        List::Levels => &mut selection.level,
+        List::Packs => pack,
+        List::Levels => level,
     };
-    for step in steps {
-        *cursor = match step {
-            Step::Up(n) => cursor.saturating_sub(n),
-            Step::Down(n) => *cursor + n,
-            Step::First => 0,
-            Step::Last => len.saturating_sub(1),
-        };
+    for press in presses {
+        match press {
+            Press::Step(step) => {
+                *go_to = None;
+                *cursor = match step {
+                    Step::Up(n) => cursor.saturating_sub(n),
+                    Step::Down(n) => *cursor + n,
+                    Step::First => 0,
+                    Step::Last => len.saturating_sub(1),
+                };
+            }
+            Press::Digit(digit) => *go_to = type_digit(*go_to, digit, len),
+        }
+    }
+    if let Some(n) = *go_to {
+        *cursor = n - 1;
     }
     *cursor = (*cursor).min(len.saturating_sub(1));
 
@@ -600,12 +658,11 @@ pub fn chooser_input(
             } else {
                 0
             };
-            selection.scroll = 0;
-            next_mode.set(Mode::Choosing(List::Levels));
+            next_mode.set(selection.switch(List::Levels));
         }
-        List::Levels if typed('p') || keyboard.just_pressed(KeyCode::Backspace) => {
-            selection.scroll = 0;
-            next_mode.set(Mode::Choosing(List::Packs));
+        // Backspace with a typed number only removed a digit.
+        List::Levels if typed('p') || (backspace && !had_go_to) => {
+            next_mode.set(selection.switch(List::Packs));
         }
         List::Levels if enter && len > 0 => {
             // A changed pack is loaded by `load_target_pack`.
@@ -624,7 +681,24 @@ pub fn chooser_input(
 
 #[cfg(test)]
 mod tests {
-    use super::scroll_for;
+    use super::{scroll_for, type_digit};
+
+    #[test]
+    fn digits_build_the_number_to_jump_to() {
+        let typed = |digits: &[usize], len| {
+            digits
+                .iter()
+                .fold(None, |go_to, &digit| type_digit(go_to, digit, len))
+        };
+        assert_eq!(typed(&[1, 2, 3, 4], 1623), Some(1234));
+        // Leading zeros and numbers past the end start over.
+        assert_eq!(typed(&[0, 4], 1623), Some(4));
+        assert_eq!(typed(&[2, 9], 25), Some(9));
+        assert_eq!(typed(&[1, 0], 25), Some(10));
+        // A digit that can't be in a short list is ignored.
+        assert_eq!(typed(&[7], 5), None);
+        assert_eq!(typed(&[3, 7], 5), Some(3));
+    }
 
     #[test]
     fn scrolling_keeps_rows_around_the_cursor() {

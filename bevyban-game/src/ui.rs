@@ -54,6 +54,7 @@ pub fn key_hints(mode: Mode) -> &'static [(&'static str, &'static str)] {
             ("Esc", "close"),
             ("j/k", "move"),
             ("PgUp/Dn", "page"),
+            ("0-9", "go to"),
             ("G", "levels"),
         ],
         Mode::Choosing(List::Levels) => &[
@@ -61,6 +62,7 @@ pub fn key_hints(mode: Mode) -> &'static [(&'static str, &'static str)] {
             ("Esc", "close"),
             ("j/k", "move"),
             ("PgUp/Dn", "page"),
+            ("0-9", "go to"),
             ("P", "packs"),
         ],
     }
