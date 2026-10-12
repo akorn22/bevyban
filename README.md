@@ -9,7 +9,16 @@ A Sokoban game built with [Bevy](https://bevy.org), plus a push-optimal solver.
 | `bevyban-cli`    | Runs the solver on level packs from the command line              |
 | `bevyban-game`   | The Bevy game, which can also run the solver on the current level |
 
-Level packs live in `bevyban-game/assets/levels/` (`Microban_155.xsb`, `XSokoban_90.xsb`, ...).
+## Level packs
+
+Level packs live in `bevyban-game/assets/levels/`. Only `easy.xsb` is in git: the
+other packs belong to their authors and come from the
+[Sokoban Solver Statistics](https://sourceforge.net/projects/sokoban-solver-statistics/)
+collection on SourceForge, so they are gitignored and have to be copied in by
+hand. The tests and benchmarks need `Microban_155.xsb` and `XSokoban_90.xsb`.
+
+Only part of the collection is used so far: many of its files have comment
+blocks the `.xsb` parser doesn't accept yet, and some aren't UTF-8.
 
 ## Running
 
