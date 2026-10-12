@@ -4,6 +4,7 @@ use crate::level::LevelData;
 use crate::state::State;
 use crate::state::expand::Successor;
 use bevyban_core::Pos;
+use fixedbitset::FixedBitSet;
 
 /// Cost of a box-goal pair the box can't reach. Larger than any sum of real
 /// distances, so a matching that needs such a pair means a deadlock.
@@ -22,11 +23,18 @@ pub(crate) struct MinMatching {
     goals: usize,
     /// `distance[cell * goals + goal]`: pushes from `cell` onto `goal`.
     distance: Vec<u32>,
-    /// Cells of the evaluated or expanded state's boxes, one per row, reused
-    /// between calls.
+    /// Cells of the last expanded state's boxes, one per row. A row keeps its
+    /// cell until that box moves, so the matching can be carried over.
     boxes: Vec<usize>,
-    /// Solved matching of the state whose successors are being estimated.
+    /// `row_of_cell[cell]`: the row of the box on `cell`, for cells in `boxes`.
+    row_of_cell: Vec<usize>,
+    /// The boxes of `boxes` as a set, to diff against the next expanded state.
+    solved_boxes: FixedBitSet,
+    /// Solved matching of the last expanded state: the state whose successors
+    /// are being estimated, and the starting point for the next one.
     parent: Hungarian,
+    /// Cells of the evaluated state's boxes, one per row.
+    evaluated_boxes: Vec<usize>,
     /// Matching of the evaluated state or successor.
     work: Hungarian,
 }
@@ -71,32 +79,79 @@ impl Heuristic for MinMatching {
             goals,
             distance,
             boxes: Vec::new(),
+            row_of_cell: vec![0; data.size()],
+            // No boxes solved yet, so the first expansion solves from scratch.
+            solved_boxes: FixedBitSet::with_capacity(data.size()),
             parent: Hungarian::default(),
+            evaluated_boxes: Vec::new(),
             work: Hungarian::default(),
         }
     }
 
     fn evaluate(&mut self, state: &State) -> Option<u32> {
-        self.boxes.clear();
-        self.boxes.extend(state.boxes().ones());
-        if self.boxes.len() > self.goals {
+        self.evaluated_boxes.clear();
+        self.evaluated_boxes.extend(state.boxes().ones());
+        if self.evaluated_boxes.len() > self.goals {
             return None;
         }
 
-        let cost = pair_cost(&self.distance, self.goals, &self.boxes);
-        estimate(self.work.solve(self.boxes.len(), self.goals, cost))
+        let boxes = &self.evaluated_boxes;
+        let cost = pair_cost(&self.distance, self.goals, boxes);
+        estimate(self.work.solve(boxes.len(), self.goals, cost))
     }
 
     fn successors(&mut self, parent: &State) -> MatchingSuccessors<'_> {
+        let boxes = parent.boxes();
+        let rows = boxes.count_ones(..);
+        debug_assert!(rows <= self.goals);
+
+        // A* mostly expands a child or sibling of the last expanded state, so
+        // usually only one or two boxes moved since then.
+        let moved = boxes.difference(&self.solved_boxes).count();
+        let total = if rows == self.goals && 2 * moved <= rows {
+            self.repair_parent(boxes)
+        } else {
+            self.solve_parent(boxes)
+        };
+        self.solved_boxes.clone_from(boxes);
+
+        let h = estimate(total).expect("expanded states have an estimate");
+        MatchingSuccessors { matching: self, h }
+    }
+}
+
+impl MinMatching {
+    /// Solves the matching of `boxes` from scratch into `parent`.
+    fn solve_parent(&mut self, boxes: &FixedBitSet) -> i64 {
         self.boxes.clear();
-        self.boxes.extend(parent.boxes().ones());
-        debug_assert!(self.boxes.len() <= self.goals);
+        self.boxes.extend(boxes.ones());
+        for (row, &cell) in self.boxes.iter().enumerate() {
+            self.row_of_cell[cell] = row;
+        }
 
         let cost = pair_cost(&self.distance, self.goals, &self.boxes);
-        let total = self.parent.solve(self.boxes.len(), self.goals, cost);
-        let h = estimate(total).expect("expanded states have an estimate");
+        self.parent.solve(self.boxes.len(), self.goals, cost)
+    }
 
-        MatchingSuccessors { matching: self, h }
+    /// Turns the matching in `parent` into the one for `boxes` by
+    /// re-solving only the rows whose box moved, one at a time with
+    /// [`Hungarian::reassign`]. Square problems only.
+    fn repair_parent(&mut self, boxes: &FixedBitSet) -> i64 {
+        // Each new cell takes the row of a cell that lost its box. Which one
+        // doesn't matter, since that row is solved again.
+        let gone = self.solved_boxes.difference(boxes);
+        let arrived = boxes.difference(&self.solved_boxes);
+        for (old, new) in gone.zip(arrived) {
+            let row = self.row_of_cell[old];
+            self.boxes[row] = new;
+            self.row_of_cell[new] = row;
+
+            let cost = pair_cost(&self.distance, self.goals, &self.boxes);
+            self.parent.reassign(row + 1, self.goals, &cost);
+        }
+
+        let cost = pair_cost(&self.distance, self.goals, &self.boxes);
+        self.parent.total(self.goals, &cost)
     }
 }
 
@@ -114,15 +169,15 @@ impl SuccessorHeuristic for MatchingSuccessors<'_> {
             goals,
             distance,
             boxes,
+            row_of_cell,
             parent,
             work,
+            ..
         } = &mut *self.matching;
         let goals = *goals;
 
-        let row = boxes
-            .iter()
-            .position(|&cell| cell == successor.box_from.0)
-            .expect("the pushed box is a box of the parent");
+        let row = row_of_cell[successor.box_from.0];
+        debug_assert_eq!(boxes[row], successor.box_from.0);
 
         // Consistency keeps the successor's estimate at h - 1 or more, and the
         // parent's assignment reaches h - 1 when the box got one push closer
@@ -301,7 +356,9 @@ mod tests {
     use crate::heuristic::{Heuristic, SimpleLowerBound};
     use crate::level::LevelData;
     use crate::state::State;
-    use bevyban_core::parse_sok;
+    use crate::state::expand::Expander;
+    use bevyban_core::{LevelIR, parse_sok};
+    use std::collections::HashSet;
 
     /// Tries every assignment of rows to distinct columns.
     fn brute_force(rows: usize, cols: usize, cost: &[i64]) -> i64 {
@@ -380,6 +437,62 @@ mod tests {
 
                 let got = hungarian.total(n, &cost_fn);
                 assert_eq!(got, brute_force(n, n, &cost), "{n}x{n} {cost:?}");
+            }
+        }
+    }
+
+    /// Up to `limit` solvable states of the level, in breadth-first order.
+    fn reachable_states(level: &LevelIR, limit: usize) -> (Expander, Vec<State>) {
+        let (level, start) = level.to_solver_level();
+        let mut expander = Expander::new(&level);
+        let mut fresh = MinMatching::new(expander.data());
+
+        let init = expander.initial_state(&start);
+        let mut seen = HashSet::from([init.zobrist.0]);
+        let mut states = vec![init];
+        let mut next = 0;
+        while next < states.len() && states.len() < limit {
+            let mut parent = states[next].clone();
+            next += 1;
+            expander.expand(&mut parent, |successor| {
+                if fresh.evaluate(successor.state).is_some()
+                    && seen.insert(successor.state.zobrist.0)
+                {
+                    states.push(successor.state.clone());
+                }
+            });
+        }
+
+        (expander, states)
+    }
+
+    #[test]
+    fn repaired_parents_match_fresh() {
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+
+        for file in ["Microban_155.xsb", "XSokoban_90.xsb"] {
+            let path = format!("../bevyban-game/assets/levels/{file}");
+            for level in parse_sok(&std::fs::read_to_string(path).unwrap()).unwrap() {
+                let (expander, mut states) = reachable_states(&level, 300);
+                let mut repaired = MinMatching::new(expander.data());
+                let mut fresh = MinMatching::new(expander.data());
+
+                // Breadth-first order moves few boxes between parents, a
+                // shuffled order many, which takes the full-solve fallback.
+                for shuffle in [false, true] {
+                    if shuffle {
+                        for i in (1..states.len()).rev() {
+                            seed = seed
+                                .wrapping_mul(6_364_136_223_846_793_005)
+                                .wrapping_add(1_442_695_040_888_963_407);
+                            states.swap(i, (seed >> 33) as usize % (i + 1));
+                        }
+                    }
+                    for state in &states {
+                        let expected = fresh.evaluate(state);
+                        assert_eq!(Some(repaired.successors(state).h), expected);
+                    }
+                }
             }
         }
     }
