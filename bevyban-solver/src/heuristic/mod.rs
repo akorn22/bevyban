@@ -11,9 +11,9 @@ pub(crate) use matching::MinMatching;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum HeuristicKind {
     /// Sum of each box's push distance to its nearest goal.
-    #[default]
     SimpleLowerBound,
     /// Cheapest assignment of boxes to distinct goals.
+    #[default]
     MinMatching,
 }
 
