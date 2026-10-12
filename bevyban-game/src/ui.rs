@@ -1,5 +1,6 @@
 use crate::components::{HudBar, HudText, LevelInfoText, ProgressText, SolverText};
 use crate::loader::LevelPack;
+use crate::mode::Mode;
 use crate::resources::{
     CurrentLevelPack, DynamicLevel, LevelPacks, ProgressStats, SolutionTask, SolverSettings,
     StaticLevel, TargetLevel,
@@ -126,7 +127,7 @@ pub fn update_hud(
 
 pub fn update_solver_text(
     settings: Res<SolverSettings>,
-    solution_task: Option<Res<SolutionTask>>,
+    mode: Res<State<Mode>>,
     mut query: Query<&mut Text, With<SolverText>>,
 ) {
     let Ok(mut text) = query.single_mut() else {
@@ -134,7 +135,7 @@ pub fn update_solver_text(
     };
 
     text.0 = format!("Solver: {}", settings.label());
-    if solution_task.is_some() {
+    if *mode.get() == Mode::Solving {
         text.0.push_str(&format!("{SEPARATOR}solving..."));
     }
 }

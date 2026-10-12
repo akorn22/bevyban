@@ -1,5 +1,6 @@
 pub mod components;
 pub mod loader;
+pub mod mode;
 pub mod resources;
 pub mod solver;
 pub mod spawner;
@@ -7,6 +8,7 @@ pub mod ui;
 
 use crate::components::{BoxTile, Player, ProgressText};
 use crate::loader::{LevelPack, SokobanLevelLoader, discover_level_packs_in_dir};
+use crate::mode::Mode;
 use crate::resources::{
     CurrentLevelPack, DynamicLevel, LevelPacks, MoveEntityState, ProgressStats, Solution,
     SolutionTask, SolverKind, SolverSettings, StaticLevel, TargetLevel, TargetLevelPack,
@@ -50,20 +52,24 @@ fn main() {
             spawned: false,
         })
         .init_resource::<SolverSettings>()
+        .init_state::<Mode>()
         .add_systems(Startup, (spawn_hud, spawn_camera, discover_level_packs))
+        .add_systems(OnExit(Mode::Solving), end_solving)
+        .add_systems(OnExit(Mode::Replaying), end_replaying)
         .add_systems(
             Update,
             (
-                player_input,
-                // Before input, so the key press that starts a search
-                // can't also cancel it in the same frame.
-                cancel_solver.before(player_input),
+                player_input.run_if(in_state(Mode::Playing)),
+                (
+                    cancel_solver,
+                    // Before the result check, so the final status isn't
+                    // overwritten by the last progress report.
+                    update_solver_progress.before(check_for_solution),
+                    check_for_solution,
+                )
+                    .run_if(in_state(Mode::Solving)),
                 sync_transforms,
                 update_hud,
-                // Before the result check, so the final status isn't
-                // overwritten by the last progress report.
-                update_solver_progress.before(check_for_solution),
-                check_for_solution,
                 update_solver_text,
                 fit_camera,
                 load_target_pack,
@@ -71,7 +77,10 @@ fn main() {
                 update_level_info,
             ),
         )
-        .add_systems(FixedUpdate, execute_solution)
+        .add_systems(
+            FixedUpdate,
+            execute_solution.run_if(in_state(Mode::Replaying)),
+        )
         .run();
 }
 
@@ -81,18 +90,13 @@ fn player_input(
     packs: Res<LevelPacks>,
     // Maybe this should be an option?
     static_lvl: If<Res<StaticLevel>>,
-    solution: Option<Res<Solution>>,
-    solution_task: Option<Res<SolutionTask>>,
     mut settings: ResMut<SolverSettings>,
+    mut mode: ResMut<NextState<Mode>>,
     mut dynamic_lvl: If<ResMut<DynamicLevel>>,
     mut target_level: ResMut<TargetLevel>,
     mut target_pack: ResMut<TargetLevelPack>,
     mut commands: Commands,
 ) {
-    if solution.is_some() || solution_task.is_some() {
-        return;
-    }
-
     if keyboard.just_pressed(KeyCode::KeyP) {
         if !packs.packs.is_empty() {
             target_pack.index = (target_pack.index + 1) % packs.packs.len();
@@ -181,6 +185,7 @@ fn player_input(
         commands.insert_resource(ProgressStats {
             samples: VecDeque::new(),
         });
+        mode.set(Mode::Solving);
         return;
     }
 
@@ -229,17 +234,25 @@ fn cancel_solver(keyboard: Res<ButtonInput<KeyCode>>, solution_task: If<Res<Solu
 fn check_for_solution(
     mut solution_task: If<ResMut<SolutionTask>>,
     mut progress_text: Query<&mut Text, With<ProgressText>>,
+    mut mode: ResMut<NextState<Mode>>,
     mut commands: Commands,
 ) {
     if let Some(t) = check_ready(&mut solution_task.task) {
         info!("Finished solving");
 
         let status = match t.outcome {
-            SearchOutcome::Unsolvable => "No solution exists".to_string(),
-            SearchOutcome::Stopped(reason) => format!("Solver stopped: {reason}"),
+            SearchOutcome::Unsolvable => {
+                mode.set(Mode::Playing);
+                "No solution exists".to_string()
+            }
+            SearchOutcome::Stopped(reason) => {
+                mode.set(Mode::Playing);
+                format!("Solver stopped: {reason}")
+            }
             SearchOutcome::Solved(solution) => {
                 let status = format!("Solution found: {} steps", solution.len());
                 commands.insert_resource(Solution { s: solution, i: 0 });
+                mode.set(Mode::Replaying);
                 status
             }
         };
@@ -247,17 +260,19 @@ fn check_for_solution(
         if let Ok(mut text) = progress_text.single_mut() {
             text.0 = status;
         }
-
-        commands.remove_resource::<SolutionTask>();
-        commands.remove_resource::<ProgressStats>();
     }
+}
+
+fn end_solving(mut commands: Commands) {
+    commands.remove_resource::<SolutionTask>();
+    commands.remove_resource::<ProgressStats>();
 }
 
 fn execute_solution(
     static_lvl: Res<StaticLevel>,
     mut dynamic_lvl: If<ResMut<DynamicLevel>>,
     mut solution: If<ResMut<Solution>>,
-    mut commands: Commands,
+    mut mode: ResMut<NextState<Mode>>,
 ) {
     if let Some(direction) = solution.s.get(solution.i) {
         let (_prev_move, prev_state) = dynamic_lvl.last().unwrap();
@@ -268,12 +283,16 @@ fn execute_solution(
         } else {
             warn!("Solver solution incorrect, can't move player");
             warn!("Discarding solution...");
-            commands.remove_resource::<Solution>();
+            mode.set(Mode::Playing);
         }
 
         return;
     }
 
+    mode.set(Mode::Playing);
+}
+
+fn end_replaying(mut commands: Commands) {
     commands.remove_resource::<Solution>();
 }
 
