@@ -22,6 +22,20 @@ pub struct LevelIR {
     pub width: usize,
     pub height: usize,
     pub tiles: Vec<Tile>,
+    /// From a `Title:` note, or else the title line before the board.
+    pub title: Option<String>,
+    /// From an `Author:` note.
+    pub author: Option<String>,
+}
+
+/// A level pack with the notes at the top of its file.
+#[derive(Debug)]
+pub struct Pack {
+    /// From a `Collection:` or `Set:` note.
+    pub name: Option<String>,
+    /// From an `Author:` note.
+    pub author: Option<String>,
+    pub levels: Vec<LevelIR>,
 }
 
 #[derive(Debug)]
@@ -49,29 +63,118 @@ pub fn decode_pack(bytes: &[u8]) -> Cow<'_, str> {
     }
 }
 
-/// Reads every board of a level pack. Any other text, like titles, authors
-/// and comments, is skipped.
-///
-/// Boards are told apart from text as in the SOK format: a board is a run of
-/// lines made only of board characters, at least 3 x 3, where every row
-/// starts with a wall or a box on a goal.
-/// see: http://sokobano.de/wiki/index.php?title=Sok_format
+/// Reads the boards of a level pack, see [`parse_pack`].
 pub fn parse_sok(input: &str) -> Result<Vec<LevelIR>, LevelParseError> {
-    let lines: Vec<&str> = input.lines().collect();
-    let mut levels = Vec::new();
+    parse_pack(input).map(|pack| pack.levels)
+}
 
-    let mut next = 0;
+/// Reads a level pack in the SOK format: its boards, and the titles and
+/// authors from the surrounding text.
+///
+/// Boards are told apart from text by their lines: a board is a run of lines
+/// made only of board characters, at least 3 x 3, where every row starts with
+/// a wall or a box on a goal. Text before the first board describes the pack,
+/// text after a board describes that board, except for a title line right
+/// before the next board.
+/// see: http://sokobano.de/wiki/index.php?title=Sok_format
+pub fn parse_pack(input: &str) -> Result<Pack, LevelParseError> {
+    let lines: Vec<&str> = input.lines().collect();
+    let mut boards = Vec::new();
+    // `notes[i]` is the text before board `i`, the last entry the text after
+    // the last board.
+    let mut notes = Vec::new();
+
+    let (mut next, mut notes_start) = (0, 0);
     while next < lines.len() {
         match board_at(&lines[next..]) {
             Some(rows) => {
+                notes.push(&lines[notes_start..next]);
                 next += rows.len();
-                levels.push(finish_level(&rows)?);
+                notes_start = next;
+                boards.push(rows);
             }
             None => next += 1,
         }
     }
+    notes.push(&lines[notes_start..]);
 
-    Ok(levels)
+    // A title line belongs to the board after it, the rest of the text before
+    // a board to the board (or pack header) before it.
+    let mut title_lines = Vec::with_capacity(boards.len());
+    for text in &mut notes[..boards.len()] {
+        let (rest, title_line) = split_title_line(text);
+        *text = rest;
+        title_lines.push(title_line);
+    }
+
+    let levels = boards
+        .iter()
+        .zip(title_lines)
+        .zip(&notes[1..])
+        .map(|((rows, title_line), notes)| {
+            let mut level = finish_level(rows)?;
+            level.title = note(notes, "title").or_else(|| title_line.and_then(clean_title));
+            level.author = note(notes, "author");
+            Ok(level)
+        })
+        .collect::<Result<_, _>>()?;
+
+    let header = notes[0];
+    Ok(Pack {
+        name: note(header, "collection").or_else(|| note(header, "set")),
+        author: note(header, "author"),
+        levels,
+    })
+}
+
+/// Splits the text before a board into the rest and the board's title line:
+/// the last non-blank line, if it is the only one or follows a blank line.
+fn split_title_line<'a, 'b>(text: &'b [&'a str]) -> (&'b [&'a str], Option<&'a str>) {
+    let text = trim_blank_tail(text);
+    match text {
+        [rest @ .., title] if rest.last().is_none_or(|line| line.trim().is_empty()) => {
+            (trim_blank_tail(rest), Some(title))
+        }
+        _ => (text, None),
+    }
+}
+
+fn trim_blank_tail<'a, 'b>(mut text: &'b [&'a str]) -> &'b [&'a str] {
+    while let [rest @ .., last] = text
+        && last.trim().is_empty()
+    {
+        text = rest;
+    }
+    text
+}
+
+/// A title line without the `;` that marks comments in older packs, and
+/// without quotes around it.
+fn clean_title(line: &str) -> Option<String> {
+    let title = line.trim().trim_start_matches(';').trim();
+    let unquoted = ['"', '\''].iter().find_map(|&quote| {
+        title
+            .strip_prefix(quote)
+            .and_then(|title| title.strip_suffix(quote))
+    });
+    let title = unquoted.unwrap_or(title).trim();
+    (!title.is_empty()).then(|| title.to_owned())
+}
+
+/// The value of the first `key: value` line in `text`, ignoring the key's
+/// case.
+fn note(text: &[&str], key: &str) -> Option<String> {
+    let value = text.iter().find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        name.trim().eq_ignore_ascii_case(key).then_some(value)
+    })?;
+    // Some packs were joined from files with a byte order mark, which ends up
+    // in the text, also as Latin-1 ("ï»¿").
+    let value = value
+        .replace(['\u{feff}'], "")
+        .replace("\u{ef}\u{bb}\u{bf}", "");
+    let value = value.trim();
+    (!value.is_empty()).then(|| value.to_owned())
 }
 
 /// Floor characters besides space. Needed for rows that would otherwise be
@@ -193,6 +296,8 @@ fn build_ir(rows: &[&str]) -> LevelIR {
         width,
         height,
         tiles,
+        title: None,
+        author: None,
     }
 }
 
@@ -230,7 +335,7 @@ pub fn validate(ir: &LevelIR) -> Result<(), LevelParseError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{LevelParseError, Occupant, Tile, decode_pack, parse_sok};
+    use super::{LevelParseError, Occupant, Tile, decode_pack, parse_pack, parse_sok};
 
     #[test]
     fn padding_becomes_outside() {
@@ -274,6 +379,90 @@ Comment-End:
         assert_eq!(levels.len(), 2);
         assert_eq!((levels[0].width, levels[0].height), (5, 3));
         assert_eq!((levels[1].width, levels[1].height), (6, 3));
+    }
+
+    #[test]
+    fn titles_and_authors_come_from_the_text_around_boards() {
+        let pack = "\
+Collection: Test pack
+Author: Pack Author
+
+;One
+#####
+#@$.#
+#####
+Title: First
+Author: Someone
+Comment:
+Not the title of the next board
+Comment-End:
+
+;Two
+#####
+#@$.#
+#####
+
+'Three'
+#####
+#@$.#
+#####
+Author: Third
+Just a note
+#####
+#@$.#
+#####
+";
+        let pack = parse_pack(pack).unwrap();
+        assert_eq!(pack.name.as_deref(), Some("Test pack"));
+        assert_eq!(pack.author.as_deref(), Some("Pack Author"));
+
+        let titles: Vec<_> = pack.levels.iter().map(|l| l.title.as_deref()).collect();
+        // A `Title:` note wins over the title line, and a line right after
+        // other text isn't a title line but a note of the board above.
+        assert_eq!(titles, [Some("First"), Some("Two"), Some("Three"), None]);
+        let authors: Vec<_> = pack.levels.iter().map(|l| l.author.as_deref()).collect();
+        assert_eq!(authors, [Some("Someone"), None, Some("Third"), None]);
+    }
+
+    /// Spot checks on packs of the collection, skipped if they're missing.
+    #[test]
+    fn titles_and_authors_of_real_packs() {
+        let read = |file: &str| {
+            let path = format!("../bevyban-game/assets/levels/{file}");
+            let bytes = std::fs::read(path).ok()?;
+            Some(parse_pack(&decode_pack(&bytes)).unwrap())
+        };
+
+        if let Some(pack) = read("Sven_1623.xsb") {
+            assert_eq!(pack.name.as_deref(), Some("Sven Egevad"));
+            assert_eq!(pack.levels[0].title.as_deref(), Some("SE 1"));
+            // Level 500's author line ends in a stray byte order mark.
+            assert!(
+                pack.levels
+                    .iter()
+                    .all(|l| l.author.as_deref() == Some("Sven Egevad"))
+            );
+        }
+        if let Some(pack) = read("GrigrSpecial_40.xsb") {
+            let level = &pack.levels[1];
+            assert_eq!(level.title.as_deref(), Some("Jump in Depth"));
+            assert_eq!(
+                level.author.as_deref(),
+                Some("David Holland and GRIGoRusha")
+            );
+        }
+        if let Some(pack) = read("Aymeric_Du_Peloux_282.xsb") {
+            // Latin-1.
+            assert!(
+                pack.levels
+                    .iter()
+                    .any(|l| l.title.as_deref() == Some("Bonza\u{ef}"))
+            );
+        }
+        if let Some(pack) = read("SokEvo_107.xsb") {
+            assert_eq!(pack.author.as_deref(), Some("Lee J Haywood"));
+            assert_eq!(pack.levels[0].title.as_deref(), Some("Claire"));
+        }
     }
 
     #[test]
