@@ -3,6 +3,7 @@ use crate::heuristic::{Heuristic, SuccessorHeuristic};
 use crate::level::LevelData;
 use crate::state::State;
 use crate::state::expand::Successor;
+use bevyban_core::Pos;
 
 /// Cost of a box-goal pair the box can't reach. Larger than any sum of real
 /// distances, so a matching that needs such a pair means a deadlock.
@@ -93,9 +94,9 @@ impl Heuristic for MinMatching {
 
         let cost = pair_cost(&self.distance, self.goals, &self.boxes);
         let total = self.parent.solve(self.boxes.len(), self.goals, cost);
-        debug_assert!(total < NO_PATH, "expanded states have an estimate");
+        let h = estimate(total).expect("expanded states have an estimate");
 
-        MatchingSuccessors { matching: self }
+        MatchingSuccessors { matching: self, h }
     }
 }
 
@@ -103,6 +104,8 @@ impl Heuristic for MinMatching {
 /// matching is repaired from the parent's instead of solved from scratch.
 pub(crate) struct MatchingSuccessors<'a> {
     matching: &'a mut MinMatching,
+    /// The parent's estimate.
+    h: u32,
 }
 
 impl SuccessorHeuristic for MatchingSuccessors<'_> {
@@ -120,6 +123,16 @@ impl SuccessorHeuristic for MatchingSuccessors<'_> {
             .iter()
             .position(|&cell| cell == successor.box_from.0)
             .expect("the pushed box is a box of the parent");
+
+        // Consistency keeps the successor's estimate at h - 1 or more, and the
+        // parent's assignment reaches h - 1 when the box got one push closer
+        // to its assigned goal.
+        let goal = parent.col_of(row + 1) - 1;
+        let to_goal = |cell: Pos| distance[cell.0 * goals + goal];
+        if to_goal(successor.box_from).checked_sub(1) == Some(to_goal(successor.box_to)) {
+            return Some(self.h - 1);
+        }
+
         boxes[row] = successor.box_to.0;
 
         let total = {
@@ -169,7 +182,6 @@ impl Hungarian {
         debug_assert!(rows <= cols);
         self.reset(rows, cols);
 
-        // Add rows one by one.
         for row in 1..=rows {
             self.augment(row, cols, &cost);
         }
@@ -204,15 +216,20 @@ impl Hungarian {
     /// the Assignment Problem with Changing Costs", CMU-RI-TR-07-27, 2007
     fn reassign(&mut self, row: usize, cols: usize, cost: &impl Fn(usize, usize) -> i64) {
         debug_assert_eq!(self.u.len(), self.v.len(), "square problems only");
-        let col = (1..=cols)
-            .find(|&col| self.row_of[col] == row)
-            .expect("every row is assigned");
+        let col = self.col_of(row);
         self.row_of[col] = 0;
 
         // The row's old potential may not fit its new costs, but the first
         // step of `augment` only looks at this row and shifts its potential to
         // its smallest reduced cost, which makes it feasible again.
         self.augment(row, cols, cost);
+    }
+
+    /// The column assigned to `row` (1-based), 1-based.
+    fn col_of(&self, row: usize) -> usize {
+        (1..self.row_of.len())
+            .find(|&col| self.row_of[col] == row)
+            .expect("every row is assigned")
     }
 
     /// Total cost of the current assignment.
