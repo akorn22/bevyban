@@ -39,4 +39,11 @@ mod tests {
         assert!(!typed(&pressed(Key::Character("+".into())), '-'));
         assert!(!typed(&pressed(Key::Space), ' '));
     }
+
+    /// Shortcuts still work with Shift or Caps Lock.
+    #[test]
+    fn letters_ignore_case() {
+        assert!(typed(&pressed(Key::Character("Z".into())), 'z'));
+        assert!(typed(&pressed(Key::Character("z".into())), 'z'));
+    }
 }

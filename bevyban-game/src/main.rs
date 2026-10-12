@@ -91,6 +91,7 @@ fn main() {
 #[allow(clippy::too_many_arguments)]
 fn player_input(
     keyboard: Res<ButtonInput<KeyCode>>,
+    keys: Res<ButtonInput<Key>>,
     packs: Res<LevelPacks>,
     // Maybe this should be an option?
     static_lvl: If<Res<StaticLevel>>,
@@ -101,7 +102,7 @@ fn player_input(
     mut target_pack: ResMut<TargetLevelPack>,
     mut commands: Commands,
 ) {
-    if keyboard.just_pressed(KeyCode::KeyP) {
+    if typed(&keys, 'p') {
         if !packs.packs.is_empty() {
             target_pack.index = (target_pack.index + 1) % packs.packs.len();
 
@@ -114,39 +115,39 @@ fn player_input(
         return;
     }
 
-    if keyboard.just_pressed(KeyCode::KeyS) {
+    if typed(&keys, 's') {
         settings.next_solver();
         info!("Selected solver: {}", settings.label());
         return;
     }
 
-    if keyboard.just_pressed(KeyCode::KeyE) {
+    if typed(&keys, 'e') {
         settings.next_heuristic();
         info!("Selected solver: {}", settings.label());
         return;
     }
 
-    if keyboard.just_pressed(KeyCode::KeyN) {
+    if typed(&keys, 'n') {
         info!("Loading next level");
         target_level.level += 1;
         target_level.spawned = false;
         return;
     }
 
-    if keyboard.just_pressed(KeyCode::KeyM) {
+    if typed(&keys, 'm') {
         info!("Loading previous level");
         target_level.level = target_level.level.saturating_sub(1);
         target_level.spawned = false;
         return;
     }
 
-    if keyboard.just_pressed(KeyCode::KeyR) {
+    if typed(&keys, 'r') {
         info!("Reloading level");
         target_level.spawned = false;
         return;
     }
 
-    if keyboard.just_pressed(KeyCode::KeyU) {
+    if typed(&keys, 'u') {
         if dynamic_lvl.len() > 1 {
             dynamic_lvl.0.0.pop();
         }
@@ -165,7 +166,7 @@ fn player_input(
         boxes,
     };
 
-    if keyboard.just_pressed(KeyCode::KeyZ) {
+    if typed(&keys, 'z') {
         info!("Solving level with {}", settings.label());
         let thread_pool = AsyncComputeTaskPool::get();
         let static_lvl = static_lvl.0.clone();
@@ -193,7 +194,7 @@ fn player_input(
         return;
     }
 
-    let Some(direction) = match_input(&keyboard) else {
+    let Some(direction) = match_input(&keyboard, &keys) else {
         return;
     };
 
@@ -228,8 +229,12 @@ fn sync_transforms(
 }
 
 /// Escape (or the solve key again) stops a running search.
-fn cancel_solver(keyboard: Res<ButtonInput<KeyCode>>, solution_task: If<Res<SolutionTask>>) {
-    if keyboard.any_just_pressed([KeyCode::Escape, KeyCode::KeyZ]) {
+fn cancel_solver(
+    keyboard: Res<ButtonInput<KeyCode>>,
+    keys: Res<ButtonInput<Key>>,
+    solution_task: If<Res<SolutionTask>>,
+) {
+    if keyboard.just_pressed(KeyCode::Escape) || typed(&keys, 'z') {
         info!("Cancelling solver");
         solution_task.cancel.store(true, Ordering::Relaxed);
     }
@@ -296,6 +301,7 @@ fn execute_solution(
 /// Keys that end a replay: stop where it is, or finish it at once.
 fn replay_input(
     keyboard: Res<ButtonInput<KeyCode>>,
+    keys: Res<ButtonInput<Key>>,
     static_lvl: Res<StaticLevel>,
     mut dynamic_lvl: If<ResMut<DynamicLevel>>,
     mut solution: If<ResMut<Solution>>,
@@ -303,7 +309,7 @@ fn replay_input(
 ) {
     if keyboard.just_pressed(KeyCode::Escape) {
         mode.set(Mode::Playing);
-    } else if keyboard.just_pressed(KeyCode::KeyF) {
+    } else if typed(&keys, 'f') {
         let rest = solution.s.len() - solution.i;
         play_steps(rest, &mut solution, &static_lvl, &mut dynamic_lvl);
         mode.set(Mode::Playing);
@@ -413,14 +419,15 @@ fn try_move(
     Some((MoveType::Push, next_state))
 }
 
-fn match_input(keyboard: &ButtonInput<KeyCode>) -> Option<Direction> {
-    if keyboard.just_pressed(KeyCode::ArrowUp) || keyboard.just_pressed(KeyCode::KeyK) {
+/// Arrows, or `hjkl` as in vim.
+fn match_input(keyboard: &ButtonInput<KeyCode>, keys: &ButtonInput<Key>) -> Option<Direction> {
+    if keyboard.just_pressed(KeyCode::ArrowUp) || typed(keys, 'k') {
         Some(Direction::Up)
-    } else if keyboard.just_pressed(KeyCode::ArrowDown) || keyboard.just_pressed(KeyCode::KeyJ) {
+    } else if keyboard.just_pressed(KeyCode::ArrowDown) || typed(keys, 'j') {
         Some(Direction::Down)
-    } else if keyboard.just_pressed(KeyCode::ArrowLeft) || keyboard.just_pressed(KeyCode::KeyH) {
+    } else if keyboard.just_pressed(KeyCode::ArrowLeft) || typed(keys, 'h') {
         Some(Direction::Left)
-    } else if keyboard.just_pressed(KeyCode::ArrowRight) || keyboard.just_pressed(KeyCode::KeyL) {
+    } else if keyboard.just_pressed(KeyCode::ArrowRight) || typed(keys, 'l') {
         Some(Direction::Right)
     } else {
         None
