@@ -1,7 +1,7 @@
 use crate::loader::{LevelPack, LevelPackInfo};
 use bevy::asset::Handle;
 use bevy::platform::collections::HashMap;
-use bevy::prelude::{Deref, DerefMut, Entity, Resource};
+use bevy::prelude::{Deref, DerefMut, Entity, Resource, Timer};
 use bevy::tasks::Task;
 use bevyban_core::Pos;
 use bevyban_core::{Direction, MoveType};
@@ -11,7 +11,7 @@ use crossbeam::channel::Receiver;
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 #[derive(Resource, Debug)]
 pub struct SolutionTask {
@@ -75,6 +75,42 @@ fn next_in<T: Copy + PartialEq>(all: &[T], current: T) -> T {
 pub struct Solution {
     pub s: Vec<Direction>,
     pub i: usize,
+    /// Finishes once per step at the replay speed.
+    pub timer: Timer,
+}
+
+/// How fast solutions replay, kept between replays.
+#[derive(Resource, Debug)]
+pub struct ReplaySpeed {
+    index: usize,
+}
+
+impl ReplaySpeed {
+    const STEPS_PER_SECOND: [u32; 8] = [1, 2, 5, 10, 20, 50, 100, 200];
+
+    pub fn steps_per_second(&self) -> u32 {
+        Self::STEPS_PER_SECOND[self.index]
+    }
+
+    /// Time between two steps.
+    pub fn step_time(&self) -> Duration {
+        Duration::from_secs(1) / self.steps_per_second()
+    }
+
+    pub fn faster(&mut self) {
+        self.index = (self.index + 1).min(Self::STEPS_PER_SECOND.len() - 1);
+    }
+
+    pub fn slower(&mut self) {
+        self.index = self.index.saturating_sub(1);
+    }
+}
+
+impl Default for ReplaySpeed {
+    /// 10 steps per second.
+    fn default() -> Self {
+        Self { index: 3 }
+    }
 }
 
 #[derive(Resource, Deref, DerefMut, Default, Debug)]

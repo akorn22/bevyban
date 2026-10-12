@@ -1,4 +1,5 @@
 pub mod components;
+pub mod input;
 pub mod loader;
 pub mod mode;
 pub mod resources;
@@ -7,18 +8,21 @@ pub mod spawner;
 pub mod ui;
 
 use crate::components::{BoxTile, Player, ProgressText};
+use crate::input::typed;
 use crate::loader::{LevelPack, SokobanLevelLoader, discover_level_packs_in_dir};
-use crate::mode::Mode;
+use crate::mode::{Mode, Replay};
 use crate::resources::{
-    CurrentLevelPack, DynamicLevel, LevelPacks, MoveEntityState, ProgressStats, Solution,
-    SolutionTask, SolverKind, SolverSettings, StaticLevel, TargetLevel, TargetLevelPack,
+    CurrentLevelPack, DynamicLevel, LevelPacks, MoveEntityState, ProgressStats, ReplaySpeed,
+    Solution, SolutionTask, SolverKind, SolverSettings, StaticLevel, TargetLevel, TargetLevelPack,
 };
 use crate::solver::ChannelReporter;
 use crate::spawner::{TILE_SIZE, spawn_camera, spawn_hud, spawn_level};
 use crate::ui::{
-    fit_camera, update_hud, update_level_info, update_solver_progress, update_solver_text,
+    fit_camera, update_hud, update_key_hints, update_level_info, update_replay_text,
+    update_solver_progress, update_solver_text,
 };
 use bevy::ecs::schedule::FixedBitSet;
+use bevy::input::keyboard::Key;
 use bevy::prelude::*;
 use bevy::tasks::AsyncComputeTaskPool;
 use bevy::tasks::futures::check_ready;
@@ -31,7 +35,6 @@ use std::collections::VecDeque;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
 
 fn main() {
     App::new()
@@ -45,14 +48,15 @@ fn main() {
         }))
         .init_asset::<LevelPack>()
         .init_asset_loader::<SokobanLevelLoader>()
-        .insert_resource(Time::<Fixed>::from_duration(Duration::from_millis(100)))
         // .insert_resource(StaticLevel::default())
         .insert_resource(TargetLevel {
             level: 0,
             spawned: false,
         })
         .init_resource::<SolverSettings>()
+        .init_resource::<ReplaySpeed>()
         .init_state::<Mode>()
+        .add_sub_state::<Replay>()
         .add_systems(Startup, (spawn_hud, spawn_camera, discover_level_packs))
         .add_systems(OnExit(Mode::Solving), end_solving)
         .add_systems(OnExit(Mode::Replaying), end_replaying)
@@ -68,6 +72,10 @@ fn main() {
                     check_for_solution,
                 )
                     .run_if(in_state(Mode::Solving)),
+                (replay_input, replay_pace_input, update_replay_text)
+                    .run_if(in_state(Mode::Replaying)),
+                execute_solution.run_if(in_state(Replay::Running)),
+                update_key_hints,
                 sync_transforms,
                 update_hud,
                 update_solver_text,
@@ -76,10 +84,6 @@ fn main() {
                 spawn_level,
                 update_level_info,
             ),
-        )
-        .add_systems(
-            FixedUpdate,
-            execute_solution.run_if(in_state(Mode::Replaying)),
         )
         .run();
 }
@@ -233,6 +237,7 @@ fn cancel_solver(keyboard: Res<ButtonInput<KeyCode>>, solution_task: If<Res<Solu
 
 fn check_for_solution(
     mut solution_task: If<ResMut<SolutionTask>>,
+    speed: Res<ReplaySpeed>,
     mut progress_text: Query<&mut Text, With<ProgressText>>,
     mut mode: ResMut<NextState<Mode>>,
     mut commands: Commands,
@@ -251,7 +256,11 @@ fn check_for_solution(
             }
             SearchOutcome::Solved(solution) => {
                 let status = format!("Solution found: {} steps", solution.len());
-                commands.insert_resource(Solution { s: solution, i: 0 });
+                commands.insert_resource(Solution {
+                    s: solution,
+                    i: 0,
+                    timer: Timer::new(speed.step_time(), TimerMode::Repeating),
+                });
                 mode.set(Mode::Replaying);
                 status
             }
@@ -268,31 +277,106 @@ fn end_solving(mut commands: Commands) {
     commands.remove_resource::<ProgressStats>();
 }
 
+/// Plays the steps due at the replay speed, possibly several per frame.
 fn execute_solution(
+    time: Res<Time>,
     static_lvl: Res<StaticLevel>,
     mut dynamic_lvl: If<ResMut<DynamicLevel>>,
     mut solution: If<ResMut<Solution>>,
     mut mode: ResMut<NextState<Mode>>,
 ) {
-    if let Some(direction) = solution.s.get(solution.i) {
-        let (_prev_move, prev_state) = dynamic_lvl.last().unwrap();
+    solution.timer.tick(time.delta());
+    let due = solution.timer.times_finished_this_tick() as usize;
 
-        if let Some(next) = try_move(&static_lvl, prev_state, *direction) {
-            dynamic_lvl.0.0.push(next);
-            solution.i += 1;
-        } else {
-            warn!("Solver solution incorrect, can't move player");
-            warn!("Discarding solution...");
-            mode.set(Mode::Playing);
-        }
-
-        return;
+    if !play_steps(due, &mut solution, &static_lvl, &mut dynamic_lvl) {
+        mode.set(Mode::Playing);
     }
-
-    mode.set(Mode::Playing);
 }
 
-fn end_replaying(mut commands: Commands) {
+/// Keys that end a replay: stop where it is, or finish it at once.
+fn replay_input(
+    keyboard: Res<ButtonInput<KeyCode>>,
+    static_lvl: Res<StaticLevel>,
+    mut dynamic_lvl: If<ResMut<DynamicLevel>>,
+    mut solution: If<ResMut<Solution>>,
+    mut mode: ResMut<NextState<Mode>>,
+) {
+    if keyboard.just_pressed(KeyCode::Escape) {
+        mode.set(Mode::Playing);
+    } else if keyboard.just_pressed(KeyCode::KeyF) {
+        let rest = solution.s.len() - solution.i;
+        play_steps(rest, &mut solution, &static_lvl, &mut dynamic_lvl);
+        mode.set(Mode::Playing);
+    }
+}
+
+/// Keys that pace a replay: pause, faster, slower.
+fn replay_pace_input(
+    keyboard: Res<ButtonInput<KeyCode>>,
+    keys: Res<ButtonInput<Key>>,
+    mut solution: If<ResMut<Solution>>,
+    mut speed: ResMut<ReplaySpeed>,
+    replay: Res<State<Replay>>,
+    mut next_replay: ResMut<NextState<Replay>>,
+) {
+    if keyboard.just_pressed(KeyCode::Space) {
+        next_replay.set(match replay.get() {
+            Replay::Running => Replay::Paused,
+            Replay::Paused => Replay::Running,
+        });
+    }
+
+    let faster = typed(&keys, '+');
+    let slower = typed(&keys, '-');
+    if faster || slower {
+        if faster {
+            speed.faster();
+        } else {
+            speed.slower();
+        }
+        solution.timer.set_duration(speed.step_time());
+    }
+}
+
+/// Plays up to `count` steps of the solution. Returns false once the replay
+/// is over: all steps played, or a step that can't be played.
+fn play_steps(
+    count: usize,
+    solution: &mut Solution,
+    static_lvl: &StaticLevel,
+    dynamic_lvl: &mut DynamicLevel,
+) -> bool {
+    for _ in 0..count {
+        let Some(&direction) = solution.s.get(solution.i) else {
+            break;
+        };
+        let (_prev_move, prev_state) = dynamic_lvl.last().unwrap();
+
+        let Some(next) = try_move(static_lvl, prev_state, direction) else {
+            warn!("Solver solution incorrect, can't move player");
+            warn!("Discarding solution...");
+            return false;
+        };
+        dynamic_lvl.0.push(next);
+        solution.i += 1;
+    }
+
+    solution.i < solution.s.len()
+}
+
+fn end_replaying(
+    solution: Res<Solution>,
+    mut progress_text: Query<&mut Text, With<ProgressText>>,
+    mut commands: Commands,
+) {
+    if let Ok(mut text) = progress_text.single_mut() {
+        let (played, steps) = (solution.i, solution.s.len());
+        text.0 = if played == steps {
+            format!("Solution: {steps} steps")
+        } else {
+            format!("Replay stopped at {played} / {steps}")
+        };
+    }
     commands.remove_resource::<Solution>();
 }
 

@@ -1,11 +1,13 @@
-use crate::components::{HudBar, HudText, LevelInfoText, ProgressText, SolverText};
+use crate::components::{HudBar, HudText, KeyHints, LevelInfoText, ProgressText, SolverText};
 use crate::loader::LevelPack;
 use crate::mode::Mode;
+use crate::mode::Replay;
 use crate::resources::{
-    CurrentLevelPack, DynamicLevel, LevelPacks, ProgressStats, SolutionTask, SolverSettings,
-    StaticLevel, TargetLevel,
+    CurrentLevelPack, DynamicLevel, LevelPacks, ProgressStats, ReplaySpeed, Solution, SolutionTask,
+    SolverSettings, StaticLevel, TargetLevel,
 };
 use crate::spawner::TILE_SIZE;
+use crate::spawner::spawn_key_hint;
 use bevy::asset::Assets;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
@@ -26,19 +28,32 @@ pub const HINT_COLOR: Color = Color::srgb(0.6, 0.6, 0.65);
 pub const FONT_SIZE: f32 = 15.0;
 pub const SMALL_FONT_SIZE: f32 = 13.0;
 
-/// `(key, action)` pairs shown in the bottom bar, laid out in rows of
-/// `KEY_HINT_COLUMNS`.
-pub const KEY_HINTS: [(&str, &str); 8] = [
-    ("Z", "solve"),
-    ("Esc", "cancel"),
-    ("S", "solver"),
-    ("E", "heuristic"),
-    ("U", "undo"),
-    ("R", "reset"),
-    ("N/M", "level"),
-    ("P", "pack"),
-];
+/// `(key, action)` pairs shown in the bottom bar in `mode`, laid out in
+/// `KEY_HINT_ROWS` rows of `KEY_HINT_COLUMNS`.
+pub fn key_hints(mode: Mode) -> &'static [(&'static str, &'static str)] {
+    match mode {
+        Mode::Playing => &[
+            ("Z", "solve"),
+            ("S", "solver"),
+            ("E", "heuristic"),
+            ("U", "undo"),
+            ("R", "reset"),
+            ("N/M", "level"),
+            ("P", "pack"),
+        ],
+        Mode::Solving => &[("Esc", "cancel")],
+        Mode::Replaying => &[
+            ("Esc", "stop"),
+            ("F", "finish"),
+            ("Space", "pause"),
+            ("+/-", "speed"),
+        ],
+    }
+}
 pub const KEY_HINT_COLUMNS: u16 = 4;
+/// Fixed, so the bottom bar keeps its height when the hints change.
+pub const KEY_HINT_ROWS: u16 = 2;
+pub const KEY_HINT_ROW_HEIGHT: f32 = 18.0;
 pub const KEY_COLOR: Color = Color::srgb(0.95, 0.95, 0.95);
 pub const KEYCAP_COLOR: Color = Color::srgb(0.25, 0.25, 0.3);
 
@@ -242,4 +257,51 @@ pub fn update_level_info(
         (None, Some(author)) => text.0 += &format!("{SEPARATOR}by {author}"),
         (None, None) => {}
     }
+}
+
+pub fn update_replay_text(
+    solution: If<Res<Solution>>,
+    speed: Res<ReplaySpeed>,
+    replay: Res<State<Replay>>,
+    mut query: Query<&mut Text, With<ProgressText>>,
+) {
+    let Ok(mut text) = query.single_mut() else {
+        return;
+    };
+
+    text.0 = format!(
+        "Replay {} / {}{SEPARATOR}{} steps/s",
+        solution.i,
+        solution.s.len(),
+        speed.steps_per_second(),
+    );
+    if *replay.get() == Replay::Paused {
+        text.0.push_str(&format!("{SEPARATOR}paused"));
+    }
+}
+
+/// Shows the keys of the current mode in the bottom bar.
+pub fn update_key_hints(
+    mode: Res<State<Mode>>,
+    mut shown: Local<Option<Mode>>,
+    grid: Query<Entity, With<KeyHints>>,
+    mut commands: Commands,
+) {
+    let mode = *mode.get();
+    if *shown == Some(mode) {
+        return;
+    }
+    let Ok(grid) = grid.single() else {
+        return;
+    };
+
+    commands
+        .entity(grid)
+        .despawn_children()
+        .with_children(|grid| {
+            for &(key, action) in key_hints(mode) {
+                spawn_key_hint(grid, key, action);
+            }
+        });
+    *shown = Some(mode);
 }

@@ -1,13 +1,13 @@
 use crate::components::{
-    BoxTile, Goal, GridPos, HudBar, HudText, LevelInfoText, LevelRoot, Player, ProgressText,
-    SolverText,
+    BoxTile, Goal, GridPos, HudBar, HudText, KeyHints, LevelInfoText, LevelRoot, Player,
+    ProgressText, SolverText,
 };
 use crate::loader::LevelPack;
 use crate::resources::{CurrentLevelPack, MoveEntityState, TargetLevel};
 use crate::resources::{DynamicLevel, StaticLevel};
 use crate::ui::{
-    BAR_COLOR, BOTTOM_BAR_HEIGHT, FONT_SIZE, HINT_COLOR, KEY_COLOR, KEY_HINT_COLUMNS, KEY_HINTS,
-    KEYCAP_COLOR, SMALL_FONT_SIZE, TOP_BAR_HEIGHT,
+    BAR_COLOR, BOTTOM_BAR_HEIGHT, FONT_SIZE, HINT_COLOR, KEY_COLOR, KEY_HINT_COLUMNS,
+    KEY_HINT_ROW_HEIGHT, KEY_HINT_ROWS, KEYCAP_COLOR, SMALL_FONT_SIZE, TOP_BAR_HEIGHT,
 };
 use bevy::ecs::relationship::RelatedSpawnerCommands;
 use bevy::platform::collections::HashMap;
@@ -216,43 +216,55 @@ pub fn spawn_hud(mut commands: Commands) {
                         ProgressText,
                     ));
                 });
-            // Key hints: a keycap and its action per cell. The grid keeps
-            // its size so rows never break.
-            parent
-                .spawn(Node {
+            // Key hints of the current mode, see `update_key_hints`. The
+            // grid keeps its size so rows never break.
+            parent.spawn((
+                Node {
                     display: Display::Grid,
                     grid_template_columns: RepeatedGridTrack::auto(KEY_HINT_COLUMNS),
+                    grid_template_rows: RepeatedGridTrack::px(KEY_HINT_ROWS, KEY_HINT_ROW_HEIGHT),
                     column_gap: px(14),
                     row_gap: px(4),
                     flex_shrink: 0.0,
                     ..default()
-                })
-                .with_children(|grid| {
-                    for (key, action) in KEY_HINTS {
-                        grid.spawn(Node {
-                            column_gap: px(5),
-                            align_items: AlignItems::Center,
-                            ..default()
-                        })
-                        .with_children(|hint| {
-                            hint.spawn((
-                                Node {
-                                    padding: UiRect::axes(px(4), px(0)),
-                                    border_radius: BorderRadius::all(px(3)),
-                                    ..default()
-                                },
-                                BackgroundColor(KEYCAP_COLOR),
-                            ))
-                            .with_child((
-                                Text::new(key),
-                                small_font(),
-                                TextColor(KEY_COLOR),
-                            ));
-                            hint.spawn((Text::new(action), small_font(), TextColor(HINT_COLOR)));
-                        });
-                    }
-                });
+                },
+                KeyHints,
+            ));
         });
+}
+
+/// One cell of the key hints: a keycap and its action.
+pub fn spawn_key_hint(grid: &mut RelatedSpawnerCommands<ChildOf>, key: &str, action: &str) {
+    let small_font = || TextFont {
+        font_size: FontSize::Px(SMALL_FONT_SIZE),
+        ..default()
+    };
+
+    grid.spawn(Node {
+        column_gap: px(5),
+        align_items: AlignItems::Center,
+        ..default()
+    })
+    .with_children(|hint| {
+        hint.spawn((
+            Node {
+                padding: UiRect::axes(px(4), px(0)),
+                border_radius: BorderRadius::all(px(3)),
+                ..default()
+            },
+            BackgroundColor(KEYCAP_COLOR),
+        ))
+        .with_child((
+            Text::new(key.to_owned()),
+            small_font(),
+            TextColor(KEY_COLOR),
+        ));
+        hint.spawn((
+            Text::new(action.to_owned()),
+            small_font(),
+            TextColor(HINT_COLOR),
+        ));
+    });
 }
 
 fn spawn_floor(

@@ -19,6 +19,10 @@ pub struct ProgressText;
 #[derive(Component)]
 pub struct SolverText;
 
+/// The grid of key hints in the bottom bar, filled for the current mode.
+#[derive(Component)]
+pub struct KeyHints;
+
 /// A HUD bar; the board is fitted into the space they leave free.
 #[derive(Component)]
 pub enum HudBar {

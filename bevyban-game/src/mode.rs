@@ -13,3 +13,12 @@ pub enum Mode {
     /// A found solution is played back step by step, see `Solution`.
     Replaying,
 }
+
+/// Whether a replay advances, only while `Mode::Replaying`.
+#[derive(SubStates, Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[source(Mode = Mode::Replaying)]
+pub enum Replay {
+    #[default]
+    Running,
+    Paused,
+}
