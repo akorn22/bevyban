@@ -213,10 +213,32 @@ pub fn update_level_info(
         return;
     };
 
+    let number = target_level.level + 1;
     text.0 = format!(
-        "{}{SEPARATOR}Level {} / {}",
+        "{}{SEPARATOR}Level {number} / {}",
         pack_info.name,
-        target_level.level + 1,
         pack.levels.len(),
     );
+
+    let Some(level) = pack.levels.get(target_level.level) else {
+        return;
+    };
+    // Many packs title their levels with just the number.
+    let title = level
+        .title
+        .as_deref()
+        .filter(|title| *title != number.to_string());
+    match (title, level.author.as_deref()) {
+        (Some(title), Some(author)) => {
+            // Some packs repeat the title in the author, "Name - Title".
+            let author = author
+                .strip_suffix(title)
+                .and_then(|author| author.strip_suffix(" - "))
+                .unwrap_or(author);
+            text.0 += &format!("{SEPARATOR}{title} by {author}");
+        }
+        (Some(title), None) => text.0 += &format!("{SEPARATOR}{title}"),
+        (None, Some(author)) => text.0 += &format!("{SEPARATOR}by {author}"),
+        (None, None) => {}
+    }
 }

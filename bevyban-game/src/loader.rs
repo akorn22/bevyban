@@ -3,17 +3,16 @@ use bevy::asset::{AssetLoader, LoadContext, io::Reader};
 use bevy::prelude::*;
 use bevy::reflect::TypePath;
 
-#[derive(Asset, TypePath, Debug)]
-pub struct LevelPack {
-    pub levels: Vec<LevelIR>,
-}
+/// A parsed level pack file.
+#[derive(Asset, TypePath, Debug, Deref)]
+pub struct LevelPack(pub Pack);
 
 #[derive(Default, Reflect, Debug)]
 pub struct SokobanLevelLoader;
 
 use bevy::tasks::ConditionalSendFuture;
 
-use bevyban_core::{LevelIR, LevelParseError, decode_pack, parse_sok};
+use bevyban_core::{LevelParseError, Pack, decode_pack, parse_pack};
 use std::path::PathBuf;
 use std::{fmt, fs};
 
@@ -67,13 +66,13 @@ impl AssetLoader for SokobanLevelLoader {
 
             let text = decode_pack(&bytes);
 
-            let levels = match load_context.path().get_full_extension() {
-                Some("sok" | "xsb") => parse_sok(&text).map_err(LevelLoadError::Parse)?,
+            let pack = match load_context.path().get_full_extension() {
+                Some("sok" | "xsb") => parse_pack(&text).map_err(LevelLoadError::Parse)?,
 
                 _ => return Err(LevelLoadError::UnknownFormat),
             };
 
-            Ok(LevelPack { levels })
+            Ok(LevelPack(pack))
         }
     }
 
@@ -84,11 +83,26 @@ impl AssetLoader for SokobanLevelLoader {
 
 #[derive(Debug, Clone)]
 pub struct LevelPackInfo {
+    /// Shown in the game, see `pack_name`.
     pub name: String,
-    pub path: String,
+    pub handle: Handle<LevelPack>,
 }
 
-pub fn discover_level_packs_in_dir(dir: PathBuf) -> Vec<LevelPackInfo> {
+/// A pack's name from its file name: the collection names its files like
+/// `Sasquatch_III_50.xsb`, with the level count at the end.
+pub fn pack_name(file_stem: &str) -> String {
+    let name = match file_stem.rsplit_once('_') {
+        Some((name, count)) if !count.is_empty() && count.bytes().all(|b| b.is_ascii_digit()) => {
+            name
+        }
+        _ => file_stem,
+    };
+    name.replace('_', " ")
+}
+
+/// Finds the packs in `dir` and starts loading all of them, so their level
+/// counts and notes are known before one is played.
+pub fn discover_level_packs_in_dir(dir: PathBuf, asset_server: &AssetServer) -> Vec<LevelPackInfo> {
     let mut packs = fs::read_dir(dir)
         .expect("Failed to read assets/levels")
         .filter_map(Result::ok)
@@ -101,7 +115,7 @@ pub fn discover_level_packs_in_dir(dir: PathBuf) -> Vec<LevelPackInfo> {
                 return None;
             }
 
-            let name = path.file_stem().and_then(|name| name.to_str())?.to_owned();
+            let name = pack_name(path.file_stem().and_then(|name| name.to_str())?);
 
             let path = path
                 .strip_prefix("bevyban-game/assets")
@@ -109,11 +123,28 @@ pub fn discover_level_packs_in_dir(dir: PathBuf) -> Vec<LevelPackInfo> {
                 .to_string_lossy()
                 .replace('\\', "/");
 
-            Some(LevelPackInfo { name, path })
+            Some(LevelPackInfo {
+                name,
+                handle: asset_server.load(path),
+            })
         })
         .collect::<Vec<_>>();
 
     packs.sort_by(|a, b| a.name.cmp(&b.name));
 
     packs
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pack_name;
+
+    #[test]
+    fn pack_names_drop_the_level_count() {
+        assert_eq!(pack_name("Sasquatch_III_50"), "Sasquatch III");
+        assert_eq!(pack_name("Microban II_135"), "Microban II");
+        assert_eq!(pack_name("Grigr2001_100"), "Grigr2001");
+        assert_eq!(pack_name("easy"), "easy");
+        assert_eq!(pack_name("Sven_1623"), "Sven");
+    }
 }

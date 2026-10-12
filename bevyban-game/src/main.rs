@@ -337,8 +337,11 @@ fn grid_to_world(pos: usize, width: usize, height: usize, z: f32) -> Vec3 {
     )
 }
 
-pub fn discover_level_packs(mut commands: Commands) {
-    let packs = discover_level_packs_in_dir(Path::new("bevyban-game/assets/levels").to_path_buf());
+pub fn discover_level_packs(mut commands: Commands, asset_server: Res<AssetServer>) {
+    let packs = discover_level_packs_in_dir(
+        Path::new("bevyban-game/assets/levels").to_path_buf(),
+        &asset_server,
+    );
 
     info!("Found {} level packs", packs.len());
 
@@ -358,7 +361,6 @@ fn load_target_pack(
     mut commands: Commands,
     packs: Res<LevelPacks>,
     target_pack: If<Res<TargetLevelPack>>,
-    asset_server: Res<AssetServer>,
     mut target_level: ResMut<TargetLevel>,
 ) {
     if !target_pack.is_changed() {
@@ -373,6 +375,6 @@ fn load_target_pack(
     target_level.spawned = false;
     commands.insert_resource(CurrentLevelPack {
         index: target_pack.index,
-        handle: asset_server.load(pack.path.clone()),
+        handle: pack.handle.clone(),
     });
 }
