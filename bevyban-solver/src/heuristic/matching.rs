@@ -1,7 +1,8 @@
 use crate::deadlock::dead_squares::{UNREACHABLE, compute_distances_to};
-use crate::heuristic::Heuristic;
+use crate::heuristic::{Heuristic, SuccessorHeuristic};
 use crate::level::LevelData;
 use crate::state::State;
+use crate::state::expand::Successor;
 
 /// Cost of a box-goal pair the box can't reach. Larger than any sum of real
 /// distances, so a matching that needs such a pair means a deadlock.
@@ -20,12 +21,35 @@ pub(crate) struct MinMatching {
     goals: usize,
     /// `distance[cell * goals + goal]`: pushes from `cell` onto `goal`.
     distance: Vec<u32>,
-    /// Cells of the evaluated state's boxes, reused between calls.
+    /// Cells of the evaluated or expanded state's boxes, one per row, reused
+    /// between calls.
     boxes: Vec<usize>,
-    hungarian: Hungarian,
+    /// Solved matching of the state whose successors are being estimated.
+    parent: Hungarian,
+    /// Matching of the evaluated state or successor.
+    work: Hungarian,
+}
+
+/// Cost of assigning `boxes[b]` to goal `g`.
+fn pair_cost<'a>(
+    distance: &'a [u32],
+    goals: usize,
+    boxes: &'a [usize],
+) -> impl Fn(usize, usize) -> i64 + 'a {
+    move |b, g| match distance[boxes[b] * goals + g] {
+        UNREACHABLE => NO_PATH,
+        d => i64::from(d),
+    }
+}
+
+/// The estimate for a matching of total `cost`, `None` for a deadlock.
+fn estimate(cost: i64) -> Option<u32> {
+    (cost < NO_PATH).then_some(cost as u32)
 }
 
 impl Heuristic for MinMatching {
+    type Successors<'a> = MatchingSuccessors<'a>;
+
     fn new(data: &LevelData) -> Self {
         let level = &data.level;
         let per_goal: Vec<Vec<u32>> = level
@@ -46,7 +70,8 @@ impl Heuristic for MinMatching {
             goals,
             distance,
             boxes: Vec::new(),
-            hungarian: Hungarian::default(),
+            parent: Hungarian::default(),
+            work: Hungarian::default(),
         }
     }
 
@@ -57,15 +82,59 @@ impl Heuristic for MinMatching {
             return None;
         }
 
-        let (goals, distance, boxes) = (self.goals, &self.distance, &self.boxes);
-        let cost = self.hungarian.solve(boxes.len(), goals, |b, g| {
-            match distance[boxes[b] * goals + g] {
-                UNREACHABLE => NO_PATH,
-                d => i64::from(d),
-            }
-        });
+        let cost = pair_cost(&self.distance, self.goals, &self.boxes);
+        estimate(self.work.solve(self.boxes.len(), self.goals, cost))
+    }
 
-        (cost < NO_PATH).then_some(cost as u32)
+    fn successors(&mut self, parent: &State) -> MatchingSuccessors<'_> {
+        self.boxes.clear();
+        self.boxes.extend(parent.boxes().ones());
+        debug_assert!(self.boxes.len() <= self.goals);
+
+        let cost = pair_cost(&self.distance, self.goals, &self.boxes);
+        let total = self.parent.solve(self.boxes.len(), self.goals, cost);
+        debug_assert!(total < NO_PATH, "expanded states have an estimate");
+
+        MatchingSuccessors { matching: self }
+    }
+}
+
+/// A push only changes the costs of the moved box's row, so a successor's
+/// matching is repaired from the parent's instead of solved from scratch.
+pub(crate) struct MatchingSuccessors<'a> {
+    matching: &'a mut MinMatching,
+}
+
+impl SuccessorHeuristic for MatchingSuccessors<'_> {
+    fn evaluate(&mut self, successor: Successor<'_>) -> Option<u32> {
+        let MinMatching {
+            goals,
+            distance,
+            boxes,
+            parent,
+            work,
+        } = &mut *self.matching;
+        let goals = *goals;
+
+        let row = boxes
+            .iter()
+            .position(|&cell| cell == successor.box_from.0)
+            .expect("the pushed box is a box of the parent");
+        boxes[row] = successor.box_to.0;
+
+        let total = {
+            let cost = pair_cost(distance, goals, boxes);
+            if boxes.len() == goals {
+                work.copy_solution(parent);
+                work.reassign(row + 1, goals, &cost);
+                work.total(goals, &cost)
+            } else {
+                work.solve(boxes.len(), goals, cost)
+            }
+        };
+
+        boxes[row] = successor.box_from.0;
+        estimate(total)
     }
 }
 
@@ -77,7 +146,8 @@ impl Heuristic for MinMatching {
 struct Hungarian {
     /// Row potentials, 1-based.
     u: Vec<i64>,
-    /// Column potentials, 1-based; `v[0]` ends up as minus the total cost.
+    /// Column potentials, 1-based; `v[0]` ends up as minus the total cost
+    /// after `solve`.
     v: Vec<i64>,
     /// `row_of[col]`: the row assigned to `col`, 0 for none.
     row_of: Vec<usize>,
@@ -113,6 +183,44 @@ impl Hungarian {
         refill(&mut self.v, cols + 1, 0);
         refill(&mut self.row_of, cols + 1, 0);
         refill(&mut self.way, cols + 1, 0);
+    }
+
+    /// Copies the potentials and the assignment of `other`.
+    fn copy_solution(&mut self, other: &Hungarian) {
+        self.u.clone_from(&other.u);
+        self.v.clone_from(&other.v);
+        self.row_of.clone_from(&other.row_of);
+        self.way.clone_from(&other.way);
+    }
+
+    /// Repairs an optimal matching after the costs of `row` (1-based)
+    /// changed: unassigns the row and adds it again with one augmenting path,
+    /// in O(rows · columns) instead of a full solve.
+    ///
+    /// Only for square problems: in a rectangular one, the freed column can
+    /// stay unassigned with a negative potential, and the result is no longer
+    /// guaranteed optimal.
+    /// see: Mills-Tettey, Stentz, Dias, "The Dynamic Hungarian Algorithm for
+    /// the Assignment Problem with Changing Costs", CMU-RI-TR-07-27, 2007
+    fn reassign(&mut self, row: usize, cols: usize, cost: &impl Fn(usize, usize) -> i64) {
+        debug_assert_eq!(self.u.len(), self.v.len(), "square problems only");
+        let col = (1..=cols)
+            .find(|&col| self.row_of[col] == row)
+            .expect("every row is assigned");
+        self.row_of[col] = 0;
+
+        // The row's old potential may not fit its new costs, but the first
+        // step of `augment` only looks at this row and shifts its potential to
+        // its smallest reduced cost, which makes it feasible again.
+        self.augment(row, cols, cost);
+    }
+
+    /// Total cost of the current assignment.
+    fn total(&self, cols: usize, cost: &impl Fn(usize, usize) -> i64) -> i64 {
+        (1..=cols)
+            .filter(|&col| self.row_of[col] != 0)
+            .map(|col| cost(self.row_of[col] - 1, col - 1))
+            .sum()
     }
 
     /// Assigns the unassigned `row` (1-based) along the shortest augmenting
@@ -172,7 +280,7 @@ impl Hungarian {
 
 #[cfg(test)]
 mod tests {
-    use super::{Hungarian, MinMatching};
+    use super::{Hungarian, MinMatching, NO_PATH};
     use crate::heuristic::{Heuristic, SimpleLowerBound};
     use crate::level::LevelData;
     use crate::state::State;
@@ -220,6 +328,42 @@ mod tests {
                 brute_force(rows, cols, &cost),
                 "{rows}x{cols} {cost:?}"
             );
+        }
+    }
+
+    #[test]
+    fn reassign_matches_brute_force() {
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = || {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) as i64
+        };
+        // Mostly small costs, sometimes a deadlock pair.
+        let random_cost = |next: &mut dyn FnMut() -> i64| match next() % 10 {
+            0 => NO_PATH,
+            _ => next() % 20,
+        };
+
+        let mut hungarian = Hungarian::default();
+        for _ in 0..500 {
+            let n = 1 + next() as usize % 6;
+            let mut cost: Vec<i64> = (0..n * n).map(|_| random_cost(&mut next)).collect();
+            hungarian.solve(n, n, |r, c| cost[r * n + c]);
+
+            // Change one row at a time, as a push changes one box.
+            for _ in 0..4 {
+                let row = next() as usize % n;
+                for col in 0..n {
+                    cost[row * n + col] = random_cost(&mut next);
+                }
+                let cost_fn = |r, c| cost[r * n + c];
+                hungarian.reassign(row + 1, n, &cost_fn);
+
+                let got = hungarian.total(n, &cost_fn);
+                assert_eq!(got, brute_force(n, n, &cost), "{n}x{n} {cost:?}");
+            }
         }
     }
 

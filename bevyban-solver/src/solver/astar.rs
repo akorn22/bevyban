@@ -1,6 +1,6 @@
 use super::control::{Counters, SearchControl};
 use super::{SearchOutcome, SokobanSolver, SolverResult};
-use crate::heuristic::{Heuristic, HeuristicKind};
+use crate::heuristic::{Heuristic, HeuristicKind, SuccessorHeuristic};
 use crate::limits::SearchLimits;
 use crate::progress::ProgressReporter;
 use crate::reach::path::reconstruct_path;
@@ -106,7 +106,7 @@ impl<H: Heuristic + Send> SokobanSolver for AStarSolver<H> {
                 return control.finish(SearchOutcome::Solved(solution), stats);
             }
 
-            let heuristic = &mut self.heuristic;
+            let mut heuristic = self.heuristic.successors(&state);
             let pruned = self.expander.expand(&mut state, |successor| {
                 counters.generated += 1;
 
@@ -120,7 +120,7 @@ impl<H: Heuristic + Send> SokobanSolver for AStarSolver<H> {
                 // `expand` never puts a box on a dead square, but a heuristic
                 // can still detect a deadlock, e.g. boxes that can't all be
                 // matched to distinct goals.
-                let Some(h) = heuristic.evaluate(successor.state) else {
+                let Some(h) = heuristic.evaluate(successor) else {
                     return;
                 };
 

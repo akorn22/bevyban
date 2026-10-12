@@ -1,6 +1,7 @@
 use crate::deadlock::dead_squares::UNREACHABLE;
 use crate::level::LevelData;
 use crate::state::State;
+use crate::state::expand::Successor;
 
 mod matching;
 
@@ -43,10 +44,25 @@ impl HeuristicKind {
 /// pushes (admissible). If it also drops by at most 1 per push (consistent),
 /// A* never has to expand a state twice.
 pub(crate) trait Heuristic {
+    /// Estimates the successors of one parent, reusing work done for it.
+    type Successors<'a>: SuccessorHeuristic
+    where
+        Self: 'a;
+
     fn new(data: &LevelData) -> Self;
 
     /// `None` if the state can't be solved at all.
     fn evaluate(&mut self, state: &State) -> Option<u32>;
+
+    /// Prepares estimating the successors of `parent`, which must have an
+    /// estimate. Successors can only be estimated through the returned value.
+    fn successors(&mut self, parent: &State) -> Self::Successors<'_>;
+}
+
+/// Estimates the successors of the parent it was created for.
+pub(crate) trait SuccessorHeuristic {
+    /// Same as [`Heuristic::evaluate`] on `successor.state`.
+    fn evaluate(&mut self, successor: Successor<'_>) -> Option<u32>;
 }
 
 /// Sums each box's distance to its nearest goal, ignoring the other boxes and
@@ -60,6 +76,8 @@ pub(crate) struct SimpleLowerBound {
 }
 
 impl Heuristic for SimpleLowerBound {
+    type Successors<'a> = SimpleSuccessors<'a>;
+
     fn new(data: &LevelData) -> Self {
         Self {
             goal_distance: data.goal_distance.clone(),
@@ -72,5 +90,96 @@ impl Heuristic for SimpleLowerBound {
             let distance = self.goal_distance[cell];
             (distance != UNREACHABLE).then_some(sum + distance)
         })
+    }
+
+    fn successors(&mut self, parent: &State) -> SimpleSuccessors<'_> {
+        let h = self
+            .evaluate(parent)
+            .expect("expanded states have an estimate");
+
+        SimpleSuccessors {
+            goal_distance: &self.goal_distance,
+            h,
+        }
+    }
+}
+
+/// A push only changes the moved box's term of the sum.
+pub(crate) struct SimpleSuccessors<'a> {
+    goal_distance: &'a [u32],
+    /// The parent's estimate.
+    h: u32,
+}
+
+impl SuccessorHeuristic for SimpleSuccessors<'_> {
+    #[inline]
+    fn evaluate(&mut self, successor: Successor<'_>) -> Option<u32> {
+        let to = self.goal_distance[successor.box_to.0];
+        (to != UNREACHABLE).then(|| self.h - self.goal_distance[successor.box_from.0] + to)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Heuristic, MinMatching, SimpleLowerBound, SuccessorHeuristic};
+    use crate::state::expand::Expander;
+    use bevyban_core::parse_sok;
+    use std::collections::{HashSet, VecDeque};
+
+    /// Expands up to `limit` states of every level breadth-first and checks
+    /// each successor's estimate against a fresh `evaluate`. Returns how many
+    /// successors were deadlocks.
+    fn assert_successors_match_fresh<H: Heuristic>(xsb: &str, limit: usize) -> usize {
+        let mut deadlocks = 0;
+
+        for level in parse_sok(xsb).unwrap() {
+            let (level, start) = level.to_solver_level();
+            let mut expander = Expander::new(&level);
+            let mut heuristic = H::new(expander.data());
+            let mut fresh = H::new(expander.data());
+
+            let init = expander.initial_state(&start);
+            if fresh.evaluate(&init).is_none() {
+                continue;
+            }
+            let mut seen = HashSet::from([init.zobrist.0]);
+            let mut queue = VecDeque::from([init]);
+
+            for _ in 0..limit {
+                let Some(mut parent) = queue.pop_front() else {
+                    break;
+                };
+                let mut successors = heuristic.successors(&parent);
+                expander.expand(&mut parent, |successor| {
+                    let expected = fresh.evaluate(successor.state);
+                    assert_eq!(successors.evaluate(successor), expected);
+
+                    if expected.is_none() {
+                        deadlocks += 1;
+                    } else if seen.insert(successor.state.zobrist.0) {
+                        queue.push_back(successor.state.clone());
+                    }
+                });
+            }
+        }
+
+        deadlocks
+    }
+
+    fn pack(file: &str) -> String {
+        std::fs::read_to_string(format!("../bevyban-game/assets/levels/{file}")).unwrap()
+    }
+
+    #[test]
+    fn simple_successors_match_fresh() {
+        assert_successors_match_fresh::<SimpleLowerBound>(&pack("Microban_155.xsb"), 200);
+    }
+
+    #[test]
+    fn matching_successors_match_fresh() {
+        let deadlocks =
+            assert_successors_match_fresh::<MinMatching>(&pack("Microban_155.xsb"), 200)
+                + assert_successors_match_fresh::<MinMatching>(&pack("XSokoban_90.xsb"), 200);
+        assert!(deadlocks > 0, "no successor was an unmatchable deadlock");
     }
 }
