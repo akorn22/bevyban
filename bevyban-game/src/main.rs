@@ -19,12 +19,13 @@ use crate::mode::{Choosing, List, Mode, Replay};
 use crate::resources::{
     CurrentLevelPack, DynamicLevel, LevelPacks, MoveEntityState, ProgressStats, ReplaySpeed,
     Solution, SolutionTask, SolverKind, SolverSettings, StaticLevel, TargetLevel, TargetLevelPack,
+    TilePixels,
 };
 use crate::solver::ChannelReporter;
 use crate::spawner::{TILE_SIZE, spawn_camera, spawn_hud, spawn_level};
 use crate::ui::{
-    fit_camera, scale_ui, update_hud, update_key_hints, update_level_info, update_replay_text,
-    update_solver_progress, update_solver_text,
+    fit_camera, fit_tile_sprites, scale_ui, update_hud, update_key_hints, update_level_info,
+    update_replay_text, update_solver_progress, update_solver_text,
 };
 use bevy::ecs::schedule::FixedBitSet;
 use bevy::input::keyboard::Key;
@@ -61,6 +62,7 @@ fn main() {
         })
         .init_resource::<SolverSettings>()
         .init_resource::<ReplaySpeed>()
+        .init_resource::<TilePixels>()
         .init_state::<Mode>()
         .add_sub_state::<Replay>()
         .add_computed_state::<Choosing>()
@@ -102,6 +104,7 @@ fn main() {
                 update_solver_text,
                 scale_ui.before(fit_camera),
                 fit_camera,
+                fit_tile_sprites.after(fit_camera),
                 // Chained so a new pack is current before its level spawns,
                 // and after the inputs that pick packs and levels.
                 (load_target_pack, spawn_level)

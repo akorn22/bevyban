@@ -38,3 +38,9 @@ pub struct LevelRoot;
 
 #[derive(Component)]
 pub struct LevelInfoText;
+
+/// How far a board sprite stays inside its cell on each side, in 48ths of a
+/// tile (`TILE_SIZE`, the board's design size). The actual inset is rounded
+/// to whole pixels at the current zoom, see `fit_tile_sprites`.
+#[derive(Component, Clone, Copy)]
+pub struct Inset(pub f32);

@@ -1,10 +1,12 @@
-use crate::components::{HudBar, HudText, KeyHints, LevelInfoText, ProgressText, SolverText};
+use crate::components::{
+    HudBar, HudText, Inset, KeyHints, LevelInfoText, ProgressText, SolverText,
+};
 use crate::loader::LevelPack;
 use crate::mode::Mode;
 use crate::mode::{List, Replay};
 use crate::resources::{
     CurrentLevelPack, DynamicLevel, LevelPacks, ProgressStats, ReplaySpeed, Solution, SolutionTask,
-    SolverSettings, StaticLevel, TargetLevel,
+    SolverSettings, StaticLevel, TargetLevel, TilePixels,
 };
 use crate::spawner::TILE_SIZE;
 use crate::spawner::spawn_key_hint;
@@ -112,6 +114,7 @@ pub fn fit_camera(
     ui_scale: Res<UiScale>,
     bars: Query<(&HudBar, &ComputedNode)>,
     mut camera: Query<(&mut Projection, &mut Transform), With<Camera2d>>,
+    mut tile_pixels: ResMut<TilePixels>,
 ) {
     let (Ok(window), Ok((mut projection, mut transform))) = (window.single(), camera.single_mut())
     else {
@@ -134,18 +137,34 @@ pub fn fit_camera(
         }
     }
 
-    let level_width = static_lvl.width as f32 * TILE_SIZE;
-    let level_height = static_lvl.height as f32 * TILE_SIZE;
-    let free_width = (window.width() - 2.0 * margin).max(1.0);
-    let free_height = (window.height() - top - bottom - 2.0 * margin).max(1.0);
+    // Everything below is in physical pixels, so that tiles are a whole
+    // number of them and their edges land exactly on pixels: otherwise the
+    // gaps between tiles come out one or two pixels wide.
+    let pixels = window.scale_factor();
+    let (width, height) = (static_lvl.width as f32, static_lvl.height as f32);
+    let free_width = ((window.width() - 2.0 * margin) * pixels).max(1.0);
+    let free_height = ((window.height() - top - bottom - 2.0 * margin) * pixels).max(1.0);
+    let tile = (free_width / width)
+        .min(free_height / height)
+        .min(TILE_SIZE * MAX_ZOOM * pixels)
+        .floor()
+        .max(1.0);
+    // Physical pixels per world unit, and world units per window pixel.
+    let zoom = tile / TILE_SIZE;
+    let scale = pixels / zoom;
 
-    // World units per pixel.
-    let scale = (level_width / free_width)
-        .max(level_height / free_height)
-        .max(1.0 / MAX_ZOOM);
-    // The level is centered on the origin; shift the camera so it is centered
-    // between the bars instead of in the whole window.
-    let y = (top - bottom) / 2.0 * scale;
+    // The level is centered on the origin. The camera centers it between the
+    // bars instead of in the whole window, moved by less than a pixel so the
+    // board's top left corner falls on one.
+    let (window_width, window_height) = (
+        window.physical_width() as f32,
+        window.physical_height() as f32,
+    );
+    let left = window_width / 2.0 - width * tile / 2.0;
+    let x = left.fract() / zoom;
+    let centered_y = (top - bottom) / 2.0 * pixels;
+    let board_top = (window_height / 2.0 - height * tile / 2.0 + centered_y).round();
+    let y = (board_top - window_height / 2.0 + height * tile / 2.0) / zoom;
 
     // Only write on change, so change detection stays quiet.
     if current_scale != scale
@@ -153,9 +172,38 @@ pub fn fit_camera(
     {
         ortho.scale = scale;
     }
-    if transform.translation.x != 0.0 || transform.translation.y != y {
-        transform.translation.x = 0.0;
+    if transform.translation.x != x || transform.translation.y != y {
+        transform.translation.x = x;
         transform.translation.y = y;
+    }
+    tile_pixels.set_if_neq(TilePixels(tile));
+}
+
+/// Sizes the board's sprites for the tile size in `TilePixels`, with each
+/// `Inset` rounded to whole pixels (at least one, so neighbouring tiles stay
+/// apart), so every gap on the board is equally wide.
+pub fn fit_tile_sprites(
+    tile_pixels: Res<TilePixels>,
+    mut sprites: Query<(Ref<Inset>, &mut Sprite)>,
+) {
+    let tile = tile_pixels.0;
+    if tile <= 0.0 {
+        return;
+    }
+    for (inset, mut sprite) in &mut sprites {
+        if !tile_pixels.is_changed() && !inset.is_added() {
+            continue;
+        }
+        // At most what leaves one pixel of sprite, for tiny tiles.
+        let pixels = (tile * inset.0 / TILE_SIZE)
+            .round()
+            .max(1.0)
+            .min(((tile - 1.0) / 2.0).floor().max(0.0));
+        let side = (tile - 2.0 * pixels) * TILE_SIZE / tile;
+        let size = Some(Vec2::splat(side));
+        if sprite.custom_size != size {
+            sprite.custom_size = size;
+        }
     }
 }
 

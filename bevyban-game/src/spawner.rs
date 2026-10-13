@@ -1,5 +1,5 @@
 use crate::components::{
-    BoxTile, Goal, GridPos, HudBar, HudText, KeyHints, LevelInfoText, LevelRoot, Player,
+    BoxTile, Goal, GridPos, HudBar, HudText, Inset, KeyHints, LevelInfoText, LevelRoot, Player,
     ProgressText, SolverText,
 };
 use crate::loader::LevelPack;
@@ -286,6 +286,7 @@ fn spawn_floor(
 ) {
     commands.spawn((
         Sprite::from_color(FLOOR_COLOR, Vec2::splat(TILE_SIZE - 2.0)),
+        Inset(1.0),
         Transform::from_translation(pos.to_world(width, height, Z_FLOOR)),
     ));
 }
@@ -298,6 +299,7 @@ fn spawn_wall(
 ) {
     commands.spawn((
         Sprite::from_color(WALL_COLOR, Vec2::splat(TILE_SIZE - 2.0)),
+        Inset(1.0),
         Transform::from_translation(pos.to_world(width, height, Z_WALL)),
     ));
 }
@@ -311,6 +313,7 @@ fn spawn_player(
     commands.spawn((
         Player,
         Sprite::from_color(PLAYER_COLOR, Vec2::splat(TILE_SIZE - 12.0)),
+        Inset(6.0),
         Transform::from_translation(pos.to_world(width, height, Z_PLAYER)),
     ));
 }
@@ -324,6 +327,7 @@ fn spawn_goal(
     commands.spawn((
         Goal,
         Sprite::from_color(GOAL_COLOR, Vec2::splat(TILE_SIZE - 6.0)),
+        Inset(3.0),
         Transform::from_translation(pos.to_world(width, height, Z_GOAL)),
     ));
 }
@@ -338,6 +342,7 @@ fn spawn_box(
         .spawn((
             BoxTile,
             Sprite::from_color(BOX_COLOR, Vec2::splat(TILE_SIZE - 12.0)),
+            Inset(6.0),
             Transform::from_translation(pos.to_world(width, height, Z_BOX)),
         ))
         .id()

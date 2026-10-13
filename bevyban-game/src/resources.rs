@@ -158,3 +158,8 @@ pub struct TargetLevel {
 pub struct TargetLevelPack {
     pub index: usize,
 }
+
+/// The board's tile size in whole physical pixels, chosen by `fit_camera` so
+/// tile edges and insets land exactly on pixels.
+#[derive(Resource, Default, PartialEq)]
+pub struct TilePixels(pub f32);
