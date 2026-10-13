@@ -9,9 +9,9 @@ use crate::reach::path::reconstruct_path;
 use crate::state::tree::{NodeId, SearchTree};
 use bevyban_core::{MoveState, StaticLevel};
 use std::num::NonZeroUsize;
-use std::ops::Range;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 
 #[derive(Debug)]
 pub struct AStarConfig<'a> {
@@ -64,6 +64,11 @@ impl<'a> AStarConfig<'a> {
 /// number of threads, so the search does the same work with any number.
 const ROUND_SIZE: usize = 1024;
 
+/// Nodes a thread claims at a time within a round. Expansion costs vary a
+/// lot between nodes, so threads take small chunks until none are left
+/// instead of equal shares, which would leave them waiting for the slowest.
+const CHUNK_SIZE: usize = 16;
+
 /// A* over push states with `g` = pushes so far and `f = g + h`. With an
 /// admissible heuristic the first solution found uses the fewest pushes, like
 /// BFS, but far fewer states are expanded. A successor can be several pushes
@@ -71,10 +76,10 @@ const ROUND_SIZE: usize = 1024;
 /// by one.
 ///
 /// It expands in rounds of up to `ROUND_SIZE` nodes with the lowest `f`. In
-/// phase A, each thread's worker expands one contiguous part of the round,
+/// phase A, the threads' workers claim chunks of the round and expand them,
 /// reading the tree but not changing it. In phase B, the calling thread stores
 /// the new successors in round order. So the search doesn't depend on how
-/// many threads share the work.
+/// many threads share the work, or which one expanded what.
 /// see: https://en.wikipedia.org/wiki/A*_search_algorithm
 pub(crate) struct AStarSolver<H, const TUNNELS: bool, const CORRALS: bool> {
     /// One per thread; the first one runs on the calling thread.
@@ -92,27 +97,35 @@ impl<H: Heuristic, const TUNNELS: bool, const CORRALS: bool> AStarSolver<H, TUNN
     }
 }
 
-/// A part of a round for a helper thread: the round's parity, which picks
-/// the warm-start tables, the part of the batch, and a buffer for its
-/// children, handed back and forth so it's reused.
-struct Job {
-    parity: usize,
-    range: Range<usize>,
+/// What a chunk of a round produced: its children, reused between rounds,
+/// and what expanding it did.
+#[derive(Default)]
+struct ChunkOutput {
     children: Vec<Child>,
+    result: RoundResult,
 }
 
-/// The calling thread's connection to a helper thread.
+/// The calling thread's connection to a helper thread: it sends the round's
+/// parity to start a round, and the helper answers when it's done.
 struct Helper {
-    jobs: Sender<Job>,
-    results: Receiver<(RoundResult, Vec<Child>)>,
+    rounds: Sender<usize>,
+    done: Receiver<()>,
 }
 
 /// What the threads share during a round. Phase A only reads `tree` and
 /// `batch`; phase B, on the calling thread, writes them while the helpers
-/// wait for their next job.
+/// wait for the next round.
 struct Shared<S> {
     tree: RwLock<SearchTree<u16>>,
     batch: RwLock<Vec<Entry>>,
+    /// The next chunk of the batch to claim.
+    next_chunk: AtomicUsize,
+    /// The first chunk that found a solved node, `usize::MAX` for none yet.
+    /// Chunks after it don't matter, so they are skipped.
+    solved_chunk: AtomicUsize,
+    /// One slot per chunk of a full round, filled by whichever thread claims
+    /// the chunk.
+    chunks: Vec<Mutex<ChunkOutput>>,
     /// The heuristic's work, one table per worker and round parity: index
     /// `parity * workers + worker`. A round reads all tables of the other
     /// parity and writes its own.
@@ -121,16 +134,14 @@ struct Shared<S> {
 }
 
 impl<S: Default> Shared<S> {
-    /// Runs `worker`'s part `range` of the round with parity `parity`.
-    fn run_part<H, const TUNNELS: bool, const CORRALS: bool>(
+    /// Expands chunks of the round with parity `parity` until none are
+    /// left, as worker `index`. Threads that are faster just claim more.
+    fn work<H, const TUNNELS: bool, const CORRALS: bool>(
         &self,
         worker: &mut Worker<H, TUNNELS, CORRALS>,
         index: usize,
         parity: usize,
-        range: Range<usize>,
-        children: &mut Vec<Child>,
-    ) -> RoundResult
-    where
+    ) where
         H: Heuristic<Snapshot = S>,
     {
         let tree = self.tree.read().expect("no thread panicked holding it");
@@ -144,18 +155,30 @@ impl<S: Default> Shared<S> {
         let mut next = self.warm[parity * self.workers + index]
             .write()
             .expect("no thread panicked holding it");
-
         next.clear();
-        children.clear();
-        worker.expand_round(&tree, &batch[range], &previous, &mut next, children)
-    }
-}
 
-/// The parts of a round of `len` nodes for `workers` workers: contiguous, in
-/// order, as even as possible.
-fn parts(len: usize, workers: usize) -> impl Iterator<Item = Range<usize>> {
-    let size = len.div_ceil(workers);
-    (0..workers).map(move |i| (i * size).min(len)..((i + 1) * size).min(len))
+        loop {
+            let chunk = self.next_chunk.fetch_add(1, Ordering::Relaxed);
+            let start = chunk * CHUNK_SIZE;
+            if start >= batch.len() {
+                break;
+            }
+            if chunk > self.solved_chunk.load(Ordering::Relaxed) {
+                continue;
+            }
+
+            let range = start..(start + CHUNK_SIZE).min(batch.len());
+            let mut output = self.chunks[chunk]
+                .lock()
+                .expect("no thread panicked holding it");
+            let ChunkOutput { children, result } = &mut *output;
+            children.clear();
+            *result = worker.expand_round(&tree, &batch[range], &previous, &mut next, children);
+            if result.solved.is_some() {
+                self.solved_chunk.fetch_min(chunk, Ordering::Relaxed);
+            }
+        }
+    }
 }
 
 impl<H: Heuristic + Send, const TUNNELS: bool, const CORRALS: bool> SokobanSolver
@@ -193,6 +216,11 @@ impl<H: Heuristic + Send, const TUNNELS: bool, const CORRALS: bool> SokobanSolve
         let shared = Shared {
             tree: RwLock::new(tree),
             batch: RwLock::new(Vec::with_capacity(ROUND_SIZE)),
+            next_chunk: AtomicUsize::new(0),
+            solved_chunk: AtomicUsize::new(usize::MAX),
+            chunks: (0..ROUND_SIZE.div_ceil(CHUNK_SIZE))
+                .map(|_| Mutex::default())
+                .collect(),
             warm: (0..2 * workers)
                 .map(|_| RwLock::new(WarmStarts::new()))
                 .collect(),
@@ -200,32 +228,23 @@ impl<H: Heuristic + Send, const TUNNELS: bool, const CORRALS: bool> SokobanSolve
         };
 
         std::thread::scope(|scope| {
-            // A job channel to each helper, and a channel back for its result.
             let mut links = Vec::new();
             for (offset, worker) in helpers.iter_mut().enumerate() {
-                let (jobs, job_receiver) = channel::<Job>();
-                let (result_sender, results) = channel();
+                let (rounds, round_receiver) = channel();
+                let (done_sender, done) = channel();
                 let shared = &shared;
                 scope.spawn(move || {
-                    // Ends when the search drops the job sender.
-                    for mut job in job_receiver {
-                        let result = shared.run_part(
-                            worker,
-                            offset + 1,
-                            job.parity,
-                            job.range,
-                            &mut job.children,
-                        );
-                        if result_sender.send((result, job.children)).is_err() {
+                    // Ends when the search drops the round sender.
+                    for parity in round_receiver {
+                        shared.work(worker, offset + 1, parity);
+                        if done_sender.send(()).is_err() {
                             break;
                         }
                     }
                 });
-                links.push(Helper { jobs, results });
+                links.push(Helper { rounds, done });
             }
 
-            let mut children: Vec<Vec<Child>> = (0..workers).map(|_| Vec::new()).collect();
-            let mut results = Vec::with_capacity(workers);
             let mut parity = 0;
 
             loop {
@@ -252,50 +271,42 @@ impl<H: Heuristic + Send, const TUNNELS: bool, const CORRALS: bool> SokobanSolve
                         batch.push((g, node));
                     }
                 }
-                let len = batch.len();
+                let chunks = batch.len().div_ceil(CHUNK_SIZE);
                 drop(batch);
                 drop(tree);
 
-                // Phase A: every worker expands its part.
-                let mut ranges = parts(len, workers);
-                let own = ranges.next().expect("at least one worker");
-                for (helper, (range, buffer)) in
-                    links.iter().zip(ranges.zip(children[1..].iter_mut()))
-                {
-                    let job = Job {
-                        parity,
-                        range,
-                        children: std::mem::take(buffer),
-                    };
+                // Phase A: all threads expand chunks until none are left.
+                shared.next_chunk.store(0, Ordering::Relaxed);
+                shared.solved_chunk.store(usize::MAX, Ordering::Relaxed);
+                for helper in &links {
                     helper
-                        .jobs
-                        .send(job)
+                        .rounds
+                        .send(parity)
                         .expect("helper threads run until the search ends");
                 }
-                results.clear();
-                results.push(shared.run_part(first, 0, parity, own, &mut children[0]));
-                for (helper, buffer) in links.iter().zip(children[1..].iter_mut()) {
-                    let (result, returned) =
-                        helper.results.recv().expect("a helper thread panicked");
-                    results.push(result);
-                    *buffer = returned;
+                shared.work(first, 0, parity);
+                for helper in &links {
+                    helper.done.recv().expect("a helper thread panicked");
                 }
                 parity = 1 - parity;
 
-                // The first solved node in round order ends the search. Parts
-                // stop at their first one, so the parts up to it count exactly
-                // the nodes up to it, with any number of threads.
-                let solved = results.iter().position(|result| result.solved.is_some());
-                for result in &results[..solved.map_or(workers, |part| part + 1)] {
-                    counters.add(&result.counters);
+                // The first solved node in round order ends the search. A chunk
+                // stops at its first one, so the chunks up to it count exactly
+                // the nodes up to it, however the threads shared them.
+                let outputs: Vec<_> = shared.chunks[..chunks]
+                    .iter()
+                    .map(|chunk| chunk.lock().expect("no thread panicked holding it"))
+                    .collect();
+                let solved = outputs
+                    .iter()
+                    .position(|output| output.result.solved.is_some());
+                for output in &outputs[..solved.map_or(chunks, |chunk| chunk + 1)] {
+                    counters.add(&output.result.counters);
                 }
-                let tree = shared.tree.read().expect("no thread panicked holding it");
-                if let Some(part) = solved {
-                    let start = parts(len, workers)
-                        .nth(part)
-                        .expect("a part per worker")
-                        .start;
-                    let index = start + results[part].solved.expect("this part solved it");
+                if let Some(chunk) = solved {
+                    let index = chunk * CHUNK_SIZE
+                        + outputs[chunk].result.solved.expect("this chunk solved it");
+                    let tree = shared.tree.read().expect("no thread panicked holding it");
                     let node = shared.batch.read().expect("no thread panicked holding it")[index].1;
                     let mut state = init.clone();
                     tree.load(node, &mut state);
@@ -304,11 +315,10 @@ impl<H: Heuristic + Send, const TUNNELS: bool, const CORRALS: bool> SokobanSolve
                     let stats = counters.report(tree.len(), open.len());
                     return control.finish(SearchOutcome::Solved(solution), stats);
                 }
-                drop(tree);
 
                 // Phase B: store the new successors, in round order.
                 let mut tree = shared.tree.write().expect("no thread panicked holding it");
-                for child in children.iter().flatten() {
+                for child in outputs.iter().flat_map(|output| &output.children) {
                     let cheaper = |&best: &u16| child.g < best;
                     let Some(id) = tree.insert(child.parent, &child.successor, child.g, cheaper)
                     else {

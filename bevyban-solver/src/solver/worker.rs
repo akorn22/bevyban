@@ -78,6 +78,7 @@ pub(crate) struct Worker<H, const TUNNELS: bool, const CORRALS: bool> {
 }
 
 /// What a worker's part of a round did.
+#[derive(Default)]
 pub(crate) struct RoundResult {
     pub(crate) counters: Counters,
     /// The index of the first solved node in the part, which ended it early.
