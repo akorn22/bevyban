@@ -39,7 +39,7 @@ impl Node {
 
 /// Index of a `Node` in a `SearchTree`. Non-zero, so `Option<NodeId>` is as
 /// small as `NodeId` itself.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct NodeId(NonZeroU32);
 
 impl NodeId {
@@ -132,33 +132,26 @@ impl<T> SearchTree<T> {
             push,
             pushes,
             from,
-            box_from,
-            box_to,
             player,
             hash,
+            ..
         } = *successor;
         let words = self.packing.words;
         let player = cell_u16(player);
-
-        // The successor's boxes are the parent's with one box moved, so it
-        // packs in O(1) instead of going through all of its boxes.
-        let parent_slot = slot_of(parent);
-        self.candidate.clear();
-        self.candidate
-            .extend_from_slice(&self.boxes[parent_slot * words..][..words]);
-        self.packing.move_box(&mut self.candidate, box_from, box_to);
+        let mut candidate = std::mem::take(&mut self.candidate);
+        self.pack_successor(parent, successor, &mut candidate);
 
         let hash = hash.0 as u32;
-        let (players, boxes, candidate) = (&self.players, &self.boxes, &self.candidate);
+        let (players, boxes) = (&self.players, &self.boxes);
         let is_same = |entry: &Option<NodeId>| {
-            let other = slot_of(*entry);
-            players[other] == player && boxes[other * words..][..words] == **candidate
+            is_same_state(players, boxes, words, *entry, player, &candidate)
         };
 
         let id = NodeId::from_slot(self.players.len());
         match self.table.find_mut(table_hash(hash), is_same) {
             Some(entry) => {
                 if !replace(&self.extra[slot_of(*entry)]) {
+                    self.candidate = candidate;
                     return None;
                 }
                 *entry = Some(id);
@@ -179,17 +172,57 @@ impl<T> SearchTree<T> {
             parent,
         });
         self.players.push(player);
-        self.boxes.extend_from_slice(&self.candidate);
+        self.boxes.extend_from_slice(&candidate);
         self.hashes.push(hash);
         self.extra.push(extra);
+        self.candidate = candidate;
         Some(id)
     }
 
-    /// Whether `node` is still the current node of its state, `state`, i.e. no
-    /// cheaper path to the state was stored after it.
-    pub(crate) fn is_current(&self, node: Option<NodeId>, state: &State) -> bool {
+    /// The `T` stored for `successor`'s state, a push from the state of
+    /// `parent`, if the state is stored. Doesn't change the tree, so several
+    /// threads can check their successors at once; `candidate` is scratch
+    /// space for the packed state.
+    pub(crate) fn get(
+        &self,
+        parent: Option<NodeId>,
+        successor: &Successor,
+        candidate: &mut Vec<u64>,
+    ) -> Option<&T> {
+        self.pack_successor(parent, successor, candidate);
+        let player = cell_u16(successor.player);
+        let entry = self
+            .table
+            .find(table_hash(successor.hash.0 as u32), |entry| {
+                is_same_state(
+                    &self.players,
+                    &self.boxes,
+                    self.packing.words,
+                    *entry,
+                    player,
+                    candidate,
+                )
+            })?;
+        Some(&self.extra[slot_of(*entry)])
+    }
+
+    /// Packs the boxes of `successor`'s state into `out`. They are the
+    /// parent's with one box moved, so this is O(1) instead of going through
+    /// all of its boxes.
+    fn pack_successor(&self, parent: Option<NodeId>, successor: &Successor, out: &mut Vec<u64>) {
+        let words = self.packing.words;
+        out.clear();
+        out.extend_from_slice(&self.boxes[slot_of(parent) * words..][..words]);
+        self.packing
+            .move_box(out, successor.box_from, successor.box_to);
+    }
+
+    /// Whether `node` is still the current node of its state, i.e. no cheaper
+    /// path to the state was stored after it.
+    pub(crate) fn is_current(&self, node: Option<NodeId>) -> bool {
+        let hash = self.hashes[slot_of(node)];
         self.table
-            .find(table_hash(state.zobrist.0 as u32), |&entry| entry == node)
+            .find(table_hash(hash), |&entry| entry == node)
             .is_some()
     }
 
@@ -223,6 +256,20 @@ impl<T> Index<NodeId> for SearchTree<T> {
 /// see: https://en.wikipedia.org/wiki/Hash_function#Fibonacci_hashing
 fn table_hash(hash: u32) -> u64 {
     u64::from(hash).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+}
+
+/// Whether the stored state `entry` is the state with canonical `player` and
+/// packed boxes `candidate`.
+fn is_same_state(
+    players: &[u16],
+    boxes: &[u64],
+    words: usize,
+    entry: Option<NodeId>,
+    player: u16,
+    candidate: &[u64],
+) -> bool {
+    let slot = slot_of(entry);
+    players[slot] == player && boxes[slot * words..][..words] == *candidate
 }
 
 /// The slot holding the state of `node`.
@@ -421,9 +468,9 @@ mod tests {
         // A cheaper path stores the state again and makes the old node stale.
         let cheaper = tree.insert(None, &push, 2, |&best| 2 < best).unwrap();
         assert_eq!(tree.len(), 2);
-        assert!(!tree.is_current(Some(first), &pushed));
-        assert!(tree.is_current(Some(cheaper), &pushed));
-        assert!(tree.is_current(None, &root));
+        assert!(!tree.is_current(Some(first)));
+        assert!(tree.is_current(Some(cheaper)));
+        assert!(tree.is_current(None));
     }
 
     #[test]
@@ -464,7 +511,7 @@ mod tests {
 
         assert!(ids.iter().all(|(id, _)| id.is_some()));
         for (id, state) in &ids {
-            assert!(tree.is_current(*id, state));
+            assert!(tree.is_current(*id));
             assert_eq!(tree.insert(None, &same_boxes(state), (), |_| false), None);
         }
     }

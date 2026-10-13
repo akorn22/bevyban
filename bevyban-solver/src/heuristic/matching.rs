@@ -118,6 +118,32 @@ impl Heuristic for MinMatching {
         let h = estimate(total).expect("expanded states have an estimate");
         MatchingSuccessors { matching: self, h }
     }
+
+    type Snapshot = MatchingSnapshot;
+
+    fn save(&self, snapshot: &mut MatchingSnapshot) {
+        snapshot.boxes.clone_from(&self.boxes);
+        snapshot.solved_boxes.clone_from(&self.solved_boxes);
+        snapshot.parent.copy_solution(&self.parent);
+    }
+
+    fn warm_start(&mut self, snapshot: &MatchingSnapshot) {
+        self.boxes.clone_from(&snapshot.boxes);
+        for (row, &cell) in self.boxes.iter().enumerate() {
+            self.row_of_cell[cell] = row;
+        }
+        self.solved_boxes.clone_from(&snapshot.solved_boxes);
+        self.parent.copy_solution(&snapshot.parent);
+    }
+}
+
+/// A solved parent matching (see `Heuristic::save`): its rows' box cells and
+/// the Hungarian potentials and assignment.
+#[derive(Default)]
+pub(crate) struct MatchingSnapshot {
+    boxes: Vec<usize>,
+    solved_boxes: FixedBitSet,
+    parent: Hungarian,
 }
 
 impl MinMatching {
@@ -353,7 +379,7 @@ impl Hungarian {
 
 #[cfg(test)]
 mod tests {
-    use super::{Hungarian, MinMatching, NO_PATH};
+    use super::{Hungarian, MatchingSnapshot, MinMatching, NO_PATH};
     use crate::heuristic::{Heuristic, SimpleLowerBound};
     use crate::level::LevelData;
     use crate::state::State;
@@ -496,6 +522,31 @@ mod tests {
                         let expected = fresh.evaluate(state);
                         assert_eq!(Some(repaired.successors(state).h), expected);
                     }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn warm_starts_from_any_snapshot_match_fresh() {
+        for file in ["Microban_155.xsb", "XSokoban_90.xsb"] {
+            let path = format!("../bevyban-game/assets/levels/{file}");
+            for level in parse_sok(&std::fs::read_to_string(path).unwrap()).unwrap() {
+                let (expander, states) = reachable_states(&level, 100);
+                let mut saver = MinMatching::new(expander.shared_data());
+                let mut warm = MinMatching::new(expander.shared_data());
+                let mut fresh = MinMatching::new(expander.shared_data());
+                let mut snapshot = MatchingSnapshot::default();
+
+                for (i, state) in states.iter().enumerate() {
+                    // Start from a state near this one (the one before it in
+                    // breadth-first order) or far from it (the first).
+                    let from = &states[if i % 2 == 0 { i.saturating_sub(1) } else { 0 }];
+                    let _ = saver.successors(from);
+                    saver.save(&mut snapshot);
+
+                    warm.warm_start(&snapshot);
+                    assert_eq!(Some(warm.successors(state).h), fresh.evaluate(state));
                 }
             }
         }

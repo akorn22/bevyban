@@ -57,6 +57,18 @@ pub(crate) trait Heuristic {
     /// Prepares estimating the successors of `parent`, which must have an
     /// estimate. Successors can only be estimated through the returned value.
     fn successors(&mut self, parent: &State) -> Self::Successors<'_>;
+
+    /// What `successors` worked out for a parent, to start a later call from.
+    /// A heuristic that keeps nothing between calls uses `()`.
+    type Snapshot: Default + Send + Sync;
+
+    /// Saves the work of the last `successors` call into `snapshot`.
+    fn save(&self, snapshot: &mut Self::Snapshot);
+
+    /// Starts the next `successors` call from `snapshot` instead of from the
+    /// last call, e.g. because `snapshot` belongs to the next parent's own
+    /// parent and is thus closer to it.
+    fn warm_start(&mut self, snapshot: &Self::Snapshot);
 }
 
 /// Estimates the successors of the parent it was created for.
@@ -102,6 +114,12 @@ impl Heuristic for SimpleLowerBound {
             h,
         }
     }
+
+    type Snapshot = ();
+
+    fn save(&self, _: &mut ()) {}
+
+    fn warm_start(&mut self, _: &()) {}
 }
 
 /// A push only changes the moved box's term of the sum.

@@ -15,6 +15,16 @@ pub(crate) struct Counters {
 }
 
 impl Counters {
+    /// Adds the counts of `other`, e.g. a round of expansions, to these.
+    pub(crate) fn add(&mut self, other: &Counters) {
+        self.expanded += other.expanded;
+        self.generated += other.generated;
+        self.pruned_dead_square += other.pruned_dead_square;
+        self.pruned_freeze += other.pruned_freeze;
+        self.tunnel_pushes += other.tunnel_pushes;
+        self.corral_states += other.corral_states;
+    }
+
     pub(crate) fn report(&self, visited: usize, frontier: usize) -> ProgressReport {
         ProgressReport {
             expanded: self.expanded,
@@ -102,6 +112,11 @@ impl<'a> SearchControl<'a> {
         }
 
         None
+    }
+
+    /// How many more states may be expanded before the expansion limit.
+    pub(crate) fn budget(&self, counters: &Counters) -> usize {
+        self.max_expanded.saturating_sub(counters.expanded)
     }
 
     /// Reports the final stats and builds the result.

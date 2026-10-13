@@ -1,7 +1,7 @@
 use super::control::{Counters, SearchControl};
-use super::worker::Worker;
+use super::worker::{WarmStarts, Worker};
 use super::{SearchOutcome, SokobanSolver, SolverResult};
-use crate::heuristic::{Heuristic, HeuristicKind, SuccessorHeuristic};
+use crate::heuristic::{Heuristic, HeuristicKind};
 use crate::level::LevelData;
 use crate::limits::SearchLimits;
 use crate::progress::ProgressReporter;
@@ -48,11 +48,19 @@ impl<'a> AStarConfig<'a> {
     }
 }
 
+/// Nodes expanded per round, see `AStarSolver`. A constant, not tied to the
+/// number of threads, so the search does the same work with any number.
+const ROUND_SIZE: usize = 64;
+
 /// A* over push states with `g` = pushes so far and `f = g + h`. With an
 /// admissible heuristic the first solution found uses the fewest pushes, like
 /// BFS, but far fewer states are expanded. A successor can be several pushes
 /// at once (tunnel macros, see `Expander`), so `g` grows by its push count, not
 /// by one.
+///
+/// It expands in rounds: a worker expands up to `ROUND_SIZE` nodes with the
+/// lowest `f` without changing the tree, then the new successors are stored
+/// in order. Rounds are what later lets several workers expand at once.
 /// see: https://en.wikipedia.org/wiki/A*_search_algorithm
 pub(crate) struct AStarSolver<H, const TUNNELS: bool, const CORRALS: bool> {
     worker: Worker<H, TUNNELS, CORRALS>,
@@ -97,54 +105,60 @@ impl<H: Heuristic + Send, const TUNNELS: bool, const CORRALS: bool> SokobanSolve
         let mut open = BucketQueue::<Option<NodeId>>::default();
         open.push(h, 0, None);
 
-        while let Some((g, node)) = open.pop() {
-            let state = worker.load(&tree, node);
+        // The nodes of the current round, and the heuristic's work for the
+        // nodes of the last round and this one.
+        let mut batch = Vec::with_capacity(ROUND_SIZE);
+        let mut previous = WarmStarts::new();
+        let mut next = WarmStarts::new();
 
-            // A cheaper path to this state was found after this entry was queued.
-            if !tree.is_current(node, state) {
-                continue;
-            }
-
+        loop {
             if let Some(reason) = control.checkpoint(&counters, tree.len(), open.len()) {
                 let stats = counters.report(tree.len(), open.len());
                 return control.finish(SearchOutcome::Stopped(reason), stats);
             }
 
-            counters.expanded += 1;
+            // Up to `ROUND_SIZE` nodes with the lowest `f`. Expanding them in
+            // any order is the same as one after another: none of their
+            // successors can reach another of them with fewer pushes, as the
+            // estimate is consistent.
+            let round_size = ROUND_SIZE.min(control.budget(&counters));
+            let Some(f) = open.peek_f() else {
+                break;
+            };
+            batch.clear();
+            while batch.len() < round_size && open.peek_f() == Some(f) {
+                let (g, node) = open.pop().expect("peek_f found an item");
+                // A cheaper path to this state was found after it was queued.
+                if tree.is_current(node) {
+                    batch.push((g, node));
+                }
+            }
 
-            if state.is_solved(&data.level) {
+            // Phase A: expand the round, leaving the tree as it is.
+            next.clear();
+            let solved = worker.expand_round(&tree, &batch, &previous, &mut next);
+            std::mem::swap(&mut previous, &mut next);
+            counters.add(worker.counters());
+
+            if let Some(index) = solved {
+                let node = batch[index].1;
                 let solution =
-                    reconstruct_path(node, state, initial_player_pos, &tree, &data.level);
+                    reconstruct_path(node, worker.state(), initial_player_pos, &tree, &data.level);
                 let stats = counters.report(tree.len(), open.len());
                 return control.finish(SearchOutcome::Solved(solution), stats);
             }
 
-            let counts = worker.expand();
-
-            let (successors, mut heuristic) = worker.successors();
-            for successor in successors {
-                counters.generated += 1;
-
-                let g = g + u32::from(successor.pushes.get());
-                let pushes = u16::try_from(g).expect("fewer than u16::MAX pushes");
-                let cheaper = |&best: &u16| pushes < best;
-                let Some(id) = tree.insert(node, successor, pushes, cheaper) else {
+            // Phase B: store the new successors, in order.
+            for child in worker.children() {
+                let cheaper = |&best: &u16| child.g < best;
+                let Some(id) = tree.insert(child.parent, &child.successor, child.g, cheaper) else {
                     continue;
                 };
-
-                // `expand` never puts a box on a dead square, but a heuristic
-                // can still detect a deadlock, e.g. boxes that can't all be
-                // matched to distinct goals.
-                let Some(h) = heuristic.evaluate(successor) else {
-                    continue;
-                };
-
-                open.push(g + h, g, Some(id));
+                if let Some(h) = child.h {
+                    let g = u32::from(child.g);
+                    open.push(g + h, g, Some(id));
+                }
             }
-            counters.pruned_dead_square += counts.dead_square;
-            counters.pruned_freeze += counts.freeze;
-            counters.tunnel_pushes += counts.tunnel_pushes;
-            counters.corral_states += usize::from(counts.corral);
         }
 
         let stats = counters.report(tree.len(), open.len());
@@ -194,6 +208,17 @@ impl<T> BucketQueue<T> {
         self.len += 1;
     }
 
+    /// The lowest `f` of any item.
+    fn peek_f(&mut self) -> Option<u32> {
+        while self.min_f < self.buckets.len() {
+            if !self.buckets[self.min_f].is_empty() {
+                return Some(self.min_f as u32);
+            }
+            self.min_f += 1;
+        }
+        None
+    }
+
     /// The next item and its `g`.
     fn pop(&mut self) -> Option<(u32, T)> {
         while self.min_f < self.buckets.len() {
@@ -202,7 +227,7 @@ impl<T> BucketQueue<T> {
             while let Some(items) = by_g.last_mut() {
                 if let Some(item) = items.pop() {
                     let g = by_g.len() - 1;
-                    if by_g[g].is_empty() {
+                    while by_g.last().is_some_and(Vec::is_empty) {
                         by_g.pop();
                     }
                     self.len -= 1;
@@ -243,5 +268,23 @@ mod tests {
         queue.push(2, 1, 'b');
         assert_eq!(queue.pop(), Some((1, 'b')));
         assert_eq!(queue.pop(), None);
+    }
+
+    #[test]
+    fn peek_f_skips_buckets_emptied_with_gaps_in_g() {
+        // Popping the item at g = 4 leaves empty lists at g = 2 and 3 behind
+        // the one at g = 1, which must not count as items.
+        let mut queue = BucketQueue::default();
+        queue.push(5, 1, 'a');
+        queue.push(5, 4, 'b');
+        queue.push(7, 0, 'c');
+
+        assert_eq!(queue.peek_f(), Some(5));
+        assert_eq!(queue.pop(), Some((4, 'b')));
+        assert_eq!(queue.peek_f(), Some(5));
+        assert_eq!(queue.pop(), Some((1, 'a')));
+        assert_eq!(queue.peek_f(), Some(7));
+        assert_eq!(queue.pop(), Some((0, 'c')));
+        assert_eq!(queue.peek_f(), None);
     }
 }
