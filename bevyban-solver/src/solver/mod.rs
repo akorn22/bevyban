@@ -1,6 +1,7 @@
 pub mod astar;
 pub mod bfs;
 mod control;
+mod worker;
 
 use crate::heuristic::Heuristic;
 use crate::heuristic::{MinMatching, SimpleLowerBound};

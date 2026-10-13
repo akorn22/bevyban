@@ -90,10 +90,6 @@ impl<const TUNNELS: bool, const CORRALS: bool> Expander<TUNNELS, CORRALS> {
         }
     }
 
-    pub(crate) fn data(&self) -> &LevelData {
-        &self.data
-    }
-
     pub(crate) fn shared_data(&self) -> &Arc<LevelData> {
         &self.data
     }

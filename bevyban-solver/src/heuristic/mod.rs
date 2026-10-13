@@ -140,8 +140,8 @@ mod tests {
         for level in parse_sok(xsb).unwrap() {
             let (level, start) = level.to_solver_level();
             let mut expander = Expander::<TUNNELS>::new(Arc::new(LevelData::new(&level)));
-            let mut heuristic = H::new(expander.data());
-            let mut fresh = H::new(expander.data());
+            let mut heuristic = H::new(expander.shared_data());
+            let mut fresh = H::new(expander.shared_data());
 
             let init = expander.initial_state(&start);
             if fresh.evaluate(&init).is_none() {
@@ -159,7 +159,7 @@ mod tests {
                 let mut estimates = heuristic.successors(&parent);
                 for successor in &successors {
                     let mut child = parent.clone();
-                    successor.apply(&mut child, &expander.data().zobrist);
+                    successor.apply(&mut child, &expander.shared_data().zobrist);
                     let expected = fresh.evaluate(&child);
                     assert_eq!(estimates.evaluate(successor), expected);
 

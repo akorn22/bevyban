@@ -1,11 +1,11 @@
 use super::control::{Counters, SearchControl};
+use super::worker::Worker;
 use super::{SearchOutcome, SokobanSolver, SolverResult};
 use crate::heuristic::{Heuristic, HeuristicKind, SuccessorHeuristic};
 use crate::level::LevelData;
 use crate::limits::SearchLimits;
 use crate::progress::ProgressReporter;
 use crate::reach::path::reconstruct_path;
-use crate::state::expand::Expander;
 use crate::state::tree::{NodeId, SearchTree};
 use bevyban_core::{MoveState, StaticLevel};
 use std::sync::Arc;
@@ -55,18 +55,13 @@ impl<'a> AStarConfig<'a> {
 /// by one.
 /// see: https://en.wikipedia.org/wiki/A*_search_algorithm
 pub(crate) struct AStarSolver<H, const TUNNELS: bool, const CORRALS: bool> {
-    expander: Expander<TUNNELS, CORRALS>,
-    heuristic: H,
+    worker: Worker<H, TUNNELS, CORRALS>,
 }
 
 impl<H: Heuristic, const TUNNELS: bool, const CORRALS: bool> AStarSolver<H, TUNNELS, CORRALS> {
     pub(crate) fn new(level: &StaticLevel) -> Self {
-        let expander = Expander::new(Arc::new(LevelData::new(level)));
-        let heuristic = H::new(expander.data());
-
         Self {
-            expander,
-            heuristic,
+            worker: Worker::new(Arc::new(LevelData::new(level))),
         }
     }
 }
@@ -82,34 +77,31 @@ impl<H: Heuristic + Send, const TUNNELS: bool, const CORRALS: bool> SokobanSolve
     ) -> SolverResult {
         let mut control = SearchControl::new(limits, reporter);
         let initial_player_pos = initial.player;
-        let init = self.expander.initial_state(initial);
+        let worker = &mut self.worker;
+        let data = Arc::clone(worker.shared_data());
+        let init = worker.initial_state(initial);
 
         let mut counters = Counters::default();
 
         // Any box on a dead square: nothing to search.
-        let Some(h) = self.heuristic.evaluate(&init) else {
+        let Some(h) = worker.evaluate(&init) else {
             return control.finish(SearchOutcome::Unsolvable, counters.report(0, 0));
         };
         // Every state seen so far with the fewest pushes found to it, and the
         // pushes for reconstruction. A state can be generated through a worse
         // path first and improved before it is expanded.
-        let Some(mut tree) = SearchTree::new(Arc::clone(self.expander.shared_data()), &init, 0u16)
-        else {
+        let Some(mut tree) = SearchTree::new(Arc::clone(&data), &init, 0u16) else {
             return control.finish(SearchOutcome::Unsolvable, counters.report(0, 0));
         };
         // Generated but unexpanded states, `None` for the initial one
         let mut open = BucketQueue::<Option<NodeId>>::default();
         open.push(h, 0, None);
 
-        // The state being expanded, loaded from the tree, and its successors.
-        let mut state = init;
-        let mut successors = Vec::new();
-
         while let Some((g, node)) = open.pop() {
-            tree.load(node, &mut state);
+            let state = worker.load(&tree, node);
 
             // A cheaper path to this state was found after this entry was queued.
-            if !tree.is_current(node, &state) {
+            if !tree.is_current(node, state) {
                 continue;
             }
 
@@ -120,23 +112,17 @@ impl<H: Heuristic + Send, const TUNNELS: bool, const CORRALS: bool> SokobanSolve
 
             counters.expanded += 1;
 
-            if state.is_solved(self.expander.level()) {
-                let solution = reconstruct_path(
-                    node,
-                    &state,
-                    initial_player_pos,
-                    &tree,
-                    self.expander.level(),
-                );
+            if state.is_solved(&data.level) {
+                let solution =
+                    reconstruct_path(node, state, initial_player_pos, &tree, &data.level);
                 let stats = counters.report(tree.len(), open.len());
                 return control.finish(SearchOutcome::Solved(solution), stats);
             }
 
-            successors.clear();
-            let counts = self.expander.expand(&mut state, &mut successors);
+            let counts = worker.expand();
 
-            let mut heuristic = self.heuristic.successors(&state);
-            for successor in &successors {
+            let (successors, mut heuristic) = worker.successors();
+            for successor in successors {
                 counters.generated += 1;
 
                 let g = g + u32::from(successor.pushes.get());

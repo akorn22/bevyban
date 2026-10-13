@@ -447,7 +447,7 @@ mod tests {
     fn reachable_states(level: &LevelIR, limit: usize) -> (Expander, Vec<State>) {
         let (level, start) = level.to_solver_level();
         let mut expander = Expander::new(Arc::new(LevelData::new(&level)));
-        let mut fresh = MinMatching::new(expander.data());
+        let mut fresh = MinMatching::new(expander.shared_data());
 
         let init = expander.initial_state(&start);
         let mut seen = HashSet::from([init.zobrist.0]);
@@ -460,7 +460,7 @@ mod tests {
             expander.expand(&mut parent, &mut successors);
             for successor in &successors {
                 let mut child = parent.clone();
-                successor.apply(&mut child, &expander.data().zobrist);
+                successor.apply(&mut child, &expander.shared_data().zobrist);
                 if fresh.evaluate(&child).is_some() && seen.insert(child.zobrist.0) {
                     states.push(child);
                 }
@@ -478,8 +478,8 @@ mod tests {
             let path = format!("../bevyban-game/assets/levels/{file}");
             for level in parse_sok(&std::fs::read_to_string(path).unwrap()).unwrap() {
                 let (expander, mut states) = reachable_states(&level, 300);
-                let mut repaired = MinMatching::new(expander.data());
-                let mut fresh = MinMatching::new(expander.data());
+                let mut repaired = MinMatching::new(expander.shared_data());
+                let mut fresh = MinMatching::new(expander.shared_data());
 
                 // Breadth-first order moves few boxes between parents, a
                 // shuffled order many, which takes the full-solve fallback.
