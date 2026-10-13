@@ -163,3 +163,32 @@ fn microban_corrals_keep_push_counts() {
     }
     assert!(compared > 100, "only {compared} levels compared");
 }
+
+/// Threads split each round of A* into parts, but the search must not depend
+/// on how: any number of threads gives the same solution and stats.
+#[test]
+fn astar_is_the_same_with_any_number_of_threads() {
+    let levels = parse_sok(
+        &std::fs::read_to_string("../bevyban-game/assets/levels/Microban_155.xsb").unwrap(),
+    )
+    .unwrap();
+
+    for i in (0..MICROBAN.len()).chain([138]) {
+        let (level, start) = levels[i].to_solver_level();
+        let run = |threads: usize| {
+            let config = AStarConfig::new(&level)
+                .with_threads(std::num::NonZeroUsize::new(threads).unwrap());
+            let result = SolverConfig::AStar(config).create().solve(
+                &start,
+                &SearchLimits::default(),
+                &mut NoopReporter,
+            );
+            (result.outcome, result.stats.to_string())
+        };
+
+        let one = run(1);
+        for threads in [2, 3, 8] {
+            assert_eq!(run(threads), one, "level {}, {threads} threads", i + 1);
+        }
+    }
+}

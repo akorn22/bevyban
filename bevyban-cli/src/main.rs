@@ -8,6 +8,7 @@ use bevyban_solver::solver::bfs::BfsConfig;
 use bevyban_solver::validate::Outcome;
 use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::{Parser, ValueEnum};
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::range::RangeInclusive;
 use std::str::FromStr;
@@ -42,6 +43,10 @@ struct Args {
     /// limit the pushes to the corral's boxes
     #[arg(long)]
     no_corrals: bool,
+
+    /// Threads for the astar solver; all cores by default
+    #[arg(long, value_name = "N")]
+    threads: Option<NonZeroUsize>,
 
     /// Give up on a level after expanding this many states
     #[arg(long, value_name = "STATES")]
@@ -135,12 +140,16 @@ fn main() {
         time_limit: args.time_limit,
     };
 
+    let threads = args
+        .threads
+        .unwrap_or_else(|| std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN));
+
     // logfmt pairs naming the solver, e.g.
-    // `solver=astar heuristic=simple tunnels=true corrals=true`.
+    // `solver=astar heuristic=simple tunnels=true corrals=true threads=8`.
     let solver_pairs = match args.solver {
         Solver::Bfs => "solver=bfs".to_string(),
         Solver::AStar => format!(
-            "solver=astar heuristic={} tunnels={} corrals={}",
+            "solver=astar heuristic={} tunnels={} corrals={} threads={threads}",
             args.heuristic.id(),
             !args.no_tunnels,
             !args.no_corrals,
@@ -159,7 +168,8 @@ fn main() {
                 AStarConfig::new(&level)
                     .with_heuristic(args.heuristic)
                     .with_tunnels(!args.no_tunnels)
-                    .with_corrals(!args.no_corrals),
+                    .with_corrals(!args.no_corrals)
+                    .with_threads(threads),
             )
             .create(),
         };

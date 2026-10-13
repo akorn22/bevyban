@@ -75,10 +75,13 @@ pub(crate) struct Worker<H, const TUNNELS: bool, const CORRALS: bool> {
     successors: Vec<Successor>,
     /// Scratch space to look successors up in the tree.
     candidate: Vec<u64>,
-    /// The successors of the round that may be new, in expansion order.
-    children: Vec<Child>,
-    /// What the round did.
-    counters: Counters,
+}
+
+/// What a worker's part of a round did.
+pub(crate) struct RoundResult {
+    pub(crate) counters: Counters,
+    /// The index of the first solved node in the part, which ended it early.
+    pub(crate) solved: Option<usize>,
 }
 
 impl<H: Heuristic, const TUNNELS: bool, const CORRALS: bool> Worker<H, TUNNELS, CORRALS> {
@@ -97,8 +100,6 @@ impl<H: Heuristic, const TUNNELS: bool, const CORRALS: bool> Worker<H, TUNNELS, 
             state,
             successors: Vec::new(),
             candidate: Vec::new(),
-            children: Vec::new(),
-            counters: Counters::default(),
         }
     }
 
@@ -115,48 +116,52 @@ impl<H: Heuristic, const TUNNELS: bool, const CORRALS: bool> Worker<H, TUNNELS, 
         self.heuristic.evaluate(state)
     }
 
-    /// Expands `batch` in order, collecting the successors that may be new
-    /// to `tree` with their estimates. The tree isn't changed: a successor
-    /// already stored with as few pushes is skipped, the rest are left for
-    /// the caller to insert, which also catches duplicates within the round.
+    /// Expands `batch` in order, appending the successors that may be new to
+    /// `tree` to `children`, with their estimates. The tree isn't changed: a
+    /// successor already stored with as few pushes is skipped, the rest are
+    /// left for the caller to insert, which also catches duplicates within
+    /// the round.
     ///
-    /// Each node's heuristic starts from its parent's snapshot in `previous`
-    /// when it's there, and leaves its own in `next`.
+    /// Each node's heuristic starts from its parent's snapshot when one of
+    /// the `previous` tables has it, and leaves its own in `next`.
     ///
-    /// Stops at the first solved state and returns its index in `batch`; the
-    /// state is then left in `state()`.
+    /// Stops at the first solved state.
     pub(crate) fn expand_round(
         &mut self,
         tree: &SearchTree<u16>,
         batch: &[Entry],
-        previous: &WarmStarts<H::Snapshot>,
+        previous: &[&WarmStarts<H::Snapshot>],
         next: &mut WarmStarts<H::Snapshot>,
-    ) -> Option<usize> {
-        self.children.clear();
-        self.counters = Counters::default();
+        children: &mut Vec<Child>,
+    ) -> RoundResult {
+        let mut counters = Counters::default();
 
         for (index, &(g, node)) in batch.iter().enumerate() {
             tree.load(node, &mut self.state);
-            self.counters.expanded += 1;
+            counters.expanded += 1;
             if self.state.is_solved(self.expander.level()) {
-                return Some(index);
+                return RoundResult {
+                    counters,
+                    solved: Some(index),
+                };
             }
 
             self.successors.clear();
             let counts = self.expander.expand(&mut self.state, &mut self.successors);
-            self.counters.pruned_dead_square += counts.dead_square;
-            self.counters.pruned_freeze += counts.freeze;
-            self.counters.tunnel_pushes += counts.tunnel_pushes;
-            self.counters.corral_states += usize::from(counts.corral);
+            counters.pruned_dead_square += counts.dead_square;
+            counters.pruned_freeze += counts.freeze;
+            counters.tunnel_pushes += counts.tunnel_pushes;
+            counters.corral_states += usize::from(counts.corral);
 
             if let Some(id) = node
-                && let Some(snapshot) = previous.get(tree[id].parent())
+                && let parent = tree[id].parent()
+                && let Some(snapshot) = previous.iter().find_map(|table| table.get(parent))
             {
                 self.heuristic.warm_start(snapshot);
             }
             let mut estimates = self.heuristic.successors(&self.state);
             for successor in &self.successors {
-                self.counters.generated += 1;
+                counters.generated += 1;
 
                 let g = g + u32::from(successor.pushes.get());
                 let g = u16::try_from(g).expect("fewer than u16::MAX pushes");
@@ -171,7 +176,7 @@ impl<H: Heuristic, const TUNNELS: bool, const CORRALS: bool> Worker<H, TUNNELS, 
                 // can still detect a deadlock, e.g. boxes that can't all be
                 // matched to distinct goals.
                 let h = estimates.evaluate(successor);
-                self.children.push(Child {
+                children.push(Child {
                     parent: node,
                     successor: *successor,
                     g,
@@ -184,22 +189,10 @@ impl<H: Heuristic, const TUNNELS: bool, const CORRALS: bool> Worker<H, TUNNELS, 
             self.heuristic.save(next.insert(node));
         }
 
-        None
-    }
-
-    /// The state loaded last, i.e. the solved one after a round found it.
-    pub(crate) fn state(&self) -> &State {
-        &self.state
-    }
-
-    /// The successors from the last round that may be new.
-    pub(crate) fn children(&self) -> &[Child] {
-        &self.children
-    }
-
-    /// What the last round did.
-    pub(crate) fn counters(&self) -> &Counters {
-        &self.counters
+        RoundResult {
+            counters,
+            solved: None,
+        }
     }
 }
 

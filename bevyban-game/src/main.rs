@@ -34,6 +34,7 @@ use bevyban_solver::solver::astar::AStarConfig;
 use bevyban_solver::solver::bfs::BfsConfig;
 use bevyban_solver::solver::{SearchOutcome, SolverConfig};
 use std::collections::VecDeque;
+use std::num::NonZeroUsize;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -185,7 +186,9 @@ fn player_input(
         let mut solver = match settings.solver {
             SolverKind::Bfs => SolverConfig::Bfs(BfsConfig::new(&static_lvl)),
             SolverKind::AStar => SolverConfig::AStar(
-                AStarConfig::new(&static_lvl).with_heuristic(settings.heuristic),
+                AStarConfig::new(&static_lvl)
+                    .with_heuristic(settings.heuristic)
+                    .with_threads(solver_threads()),
             ),
         }
         .create();
@@ -510,4 +513,11 @@ fn use_full_font(mut fonts: ResMut<Assets<Font>>) {
     fonts
         .insert(AssetId::default(), Font::from_bytes(FONT.to_vec()))
         .expect("the default font handle can be replaced");
+}
+
+/// Threads for the solver: all cores but one, which stays free for the game
+/// and whatever else runs on the machine.
+fn solver_threads() -> NonZeroUsize {
+    let cores = std::thread::available_parallelism().map_or(1, NonZeroUsize::get);
+    NonZeroUsize::new(cores - 1).unwrap_or(NonZeroUsize::MIN)
 }
