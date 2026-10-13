@@ -124,20 +124,21 @@ impl<T> SearchTree<T> {
     pub(crate) fn insert(
         &mut self,
         parent: Option<NodeId>,
-        successor: &Successor<'_>,
+        successor: &Successor,
         extra: T,
         replace: impl FnOnce(&T) -> bool,
     ) -> Option<NodeId> {
         let Successor {
-            state,
             push,
             pushes,
             from,
             box_from,
             box_to,
+            player,
+            hash,
         } = *successor;
         let words = self.packing.words;
-        let player = cell_u16(state.canonical_player());
+        let player = cell_u16(player);
 
         // The successor's boxes are the parent's with one box moved, so it
         // packs in O(1) instead of going through all of its boxes.
@@ -146,12 +147,8 @@ impl<T> SearchTree<T> {
         self.candidate
             .extend_from_slice(&self.boxes[parent_slot * words..][..words]);
         self.packing.move_box(&mut self.candidate, box_from, box_to);
-        debug_assert!({
-            let mut packed = Vec::new();
-            self.packing.pack(state.boxes(), &mut packed) && packed == self.candidate
-        });
 
-        let hash = state.zobrist.0 as u32;
+        let hash = hash.0 as u32;
         let (players, boxes, candidate) = (&self.players, &self.boxes, &self.candidate);
         let is_same = |entry: &Option<NodeId>| {
             let other = slot_of(*entry);
@@ -356,25 +353,26 @@ mod tests {
     }
 
     /// `state` as a successor that moved a box from `box_from` to `box_to`.
-    fn successor(state: &State, box_from: Pos, box_to: Pos) -> Successor<'_> {
+    fn successor(state: &State, box_from: Pos, box_to: Pos) -> Successor {
         Successor {
-            state,
             push: Direction::Right,
             pushes: NonZeroU8::MIN,
             from: Pos(box_from.0 - 1),
             box_from,
             box_to,
+            player: state.canonical_player(),
+            hash: state.zobrist,
         }
     }
 
     /// `pushed` as a successor of `root`.
-    fn push_of<'a>(root: &State, pushed: &'a State) -> Successor<'a> {
+    fn push_of(root: &State, pushed: &State) -> Successor {
         let first = first_box(root);
         successor(pushed, first, Pos(first.0 + 1))
     }
 
     /// `state` as a successor of a state with the same boxes.
-    fn same_boxes(state: &State) -> Successor<'_> {
+    fn same_boxes(state: &State) -> Successor {
         let first = first_box(state);
         successor(state, first, first)
     }

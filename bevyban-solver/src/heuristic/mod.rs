@@ -61,8 +61,8 @@ pub(crate) trait Heuristic {
 
 /// Estimates the successors of the parent it was created for.
 pub(crate) trait SuccessorHeuristic {
-    /// Same as [`Heuristic::evaluate`] on `successor.state`.
-    fn evaluate(&mut self, successor: Successor<'_>) -> Option<u32>;
+    /// Same as [`Heuristic::evaluate`] on the successor's state.
+    fn evaluate(&mut self, successor: &Successor) -> Option<u32>;
 }
 
 /// Sums each box's distance to its nearest goal, ignoring the other boxes and
@@ -113,7 +113,7 @@ pub(crate) struct SimpleSuccessors<'a> {
 
 impl SuccessorHeuristic for SimpleSuccessors<'_> {
     #[inline]
-    fn evaluate(&mut self, successor: Successor<'_>) -> Option<u32> {
+    fn evaluate(&mut self, successor: &Successor) -> Option<u32> {
         let to = self.goal_distance[successor.box_to.0];
         (to != UNREACHABLE).then(|| self.h - self.goal_distance[successor.box_from.0] + to)
     }
@@ -154,17 +154,21 @@ mod tests {
                 let Some(mut parent) = queue.pop_front() else {
                     break;
                 };
-                let mut successors = heuristic.successors(&parent);
-                expander.expand(&mut parent, |successor| {
-                    let expected = fresh.evaluate(successor.state);
-                    assert_eq!(successors.evaluate(successor), expected);
+                let mut successors = Vec::new();
+                expander.expand(&mut parent, &mut successors);
+                let mut estimates = heuristic.successors(&parent);
+                for successor in &successors {
+                    let mut child = parent.clone();
+                    successor.apply(&mut child, &expander.data().zobrist);
+                    let expected = fresh.evaluate(&child);
+                    assert_eq!(estimates.evaluate(successor), expected);
 
                     if expected.is_none() {
                         deadlocks += 1;
-                    } else if seen.insert(successor.state.zobrist.0) {
-                        queue.push_back(successor.state.clone());
+                    } else if seen.insert(child.zobrist.0) {
+                        queue.push_back(child);
                     }
-                });
+                }
             }
         }
 

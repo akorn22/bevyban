@@ -101,8 +101,9 @@ impl<H: Heuristic + Send, const TUNNELS: bool, const CORRALS: bool> SokobanSolve
         let mut open = BucketQueue::<Option<NodeId>>::default();
         open.push(h, 0, None);
 
-        // The state being expanded, loaded from the tree.
+        // The state being expanded, loaded from the tree, and its successors.
         let mut state = init;
+        let mut successors = Vec::new();
 
         while let Some((g, node)) = open.pop() {
             tree.load(node, &mut state);
@@ -131,26 +132,29 @@ impl<H: Heuristic + Send, const TUNNELS: bool, const CORRALS: bool> SokobanSolve
                 return control.finish(SearchOutcome::Solved(solution), stats);
             }
 
+            successors.clear();
+            let counts = self.expander.expand(&mut state, &mut successors);
+
             let mut heuristic = self.heuristic.successors(&state);
-            let counts = self.expander.expand(&mut state, |successor| {
+            for successor in &successors {
                 counters.generated += 1;
 
                 let g = g + u32::from(successor.pushes.get());
                 let pushes = u16::try_from(g).expect("fewer than u16::MAX pushes");
                 let cheaper = |&best: &u16| pushes < best;
-                let Some(id) = tree.insert(node, &successor, pushes, cheaper) else {
-                    return;
+                let Some(id) = tree.insert(node, successor, pushes, cheaper) else {
+                    continue;
                 };
 
                 // `expand` never puts a box on a dead square, but a heuristic
                 // can still detect a deadlock, e.g. boxes that can't all be
                 // matched to distinct goals.
                 let Some(h) = heuristic.evaluate(successor) else {
-                    return;
+                    continue;
                 };
 
                 open.push(g + h, g, Some(id));
-            });
+            }
             counters.pruned_dead_square += counts.dead_square;
             counters.pruned_freeze += counts.freeze;
             counters.tunnel_pushes += counts.tunnel_pushes;

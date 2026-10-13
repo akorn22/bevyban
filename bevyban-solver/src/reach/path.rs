@@ -242,12 +242,13 @@ mod tests {
             state.move_box(box_from, box_to, &data.zobrist);
             state.set_canonical_player(Pos(box_to.0 - 1), &data.zobrist);
             let successor = Successor {
-                state: &state,
                 push: Direction::Right,
                 pushes: NonZeroU8::new(pushes).unwrap(),
                 from,
                 box_from,
                 box_to,
+                player: state.canonical_player(),
+                hash: state.zobrist,
             };
             parent = tree.insert(parent, &successor, (), |_| false);
             assert!(parent.is_some());

@@ -59,8 +59,9 @@ impl SokobanSolver for BfsSolver {
         let mut queue = VecDeque::<Option<NodeId>>::new();
         queue.push_back(None);
 
-        // The state being expanded, loaded from the tree.
+        // The state being expanded, loaded from the tree, and its successors.
         let mut state = init;
+        let mut successors = Vec::new();
 
         while let Some(node) = queue.pop_front() {
             tree.load(node, &mut state);
@@ -84,13 +85,15 @@ impl SokobanSolver for BfsSolver {
                 return control.finish(SearchOutcome::Solved(solution), stats);
             }
 
-            let counts = self.expander.expand(&mut state, |successor| {
+            successors.clear();
+            let counts = self.expander.expand(&mut state, &mut successors);
+            for successor in &successors {
                 counters.generated += 1;
 
-                if let Some(id) = tree.insert(node, &successor, (), |_| false) {
+                if let Some(id) = tree.insert(node, successor, (), |_| false) {
                     queue.push_back(Some(id));
                 }
-            });
+            }
             counters.pruned_dead_square += counts.dead_square;
             counters.pruned_freeze += counts.freeze;
         }

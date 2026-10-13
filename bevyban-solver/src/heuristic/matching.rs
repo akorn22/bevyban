@@ -164,7 +164,7 @@ pub(crate) struct MatchingSuccessors<'a> {
 }
 
 impl SuccessorHeuristic for MatchingSuccessors<'_> {
-    fn evaluate(&mut self, successor: Successor<'_>) -> Option<u32> {
+    fn evaluate(&mut self, successor: &Successor) -> Option<u32> {
         let MinMatching {
             goals,
             distance,
@@ -456,13 +456,15 @@ mod tests {
         while next < states.len() && states.len() < limit {
             let mut parent = states[next].clone();
             next += 1;
-            expander.expand(&mut parent, |successor| {
-                if fresh.evaluate(successor.state).is_some()
-                    && seen.insert(successor.state.zobrist.0)
-                {
-                    states.push(successor.state.clone());
+            let mut successors = Vec::new();
+            expander.expand(&mut parent, &mut successors);
+            for successor in &successors {
+                let mut child = parent.clone();
+                successor.apply(&mut child, &expander.data().zobrist);
+                if fresh.evaluate(&child).is_some() && seen.insert(child.zobrist.0) {
+                    states.push(child);
                 }
-            });
+            }
         }
 
         (expander, states)

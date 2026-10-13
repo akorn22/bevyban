@@ -4,16 +4,16 @@ use crate::level::ring;
 use crate::reach::ScratchBuffer;
 use crate::reach::corral::CorralFinder;
 use crate::state::State;
+use crate::state::zobrist::ZobristHash;
 use bevyban_core::{Direction, MoveState, Pos, StaticLevel};
 use std::num::NonZeroU8;
 use std::sync::Arc;
 
-/// A state reached by pushing one box in one direction, one or more times,
-/// with the pushes that led to it. Only valid during the callback: `expand`
-/// undoes the pushes afterwards.
-#[derive(Clone, Copy)]
-pub(crate) struct Successor<'a> {
-    pub(crate) state: &'a State,
+/// A state reached from a parent by pushing one box in one direction, one or
+/// more times: the pushes, plus what identifies the new state given the
+/// parent. Plain data, so successors can be collected and handed on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Successor {
     pub(crate) push: Direction,
     /// How often the box was pushed in direction `push`.
     pub(crate) pushes: NonZeroU8,
@@ -22,6 +22,20 @@ pub(crate) struct Successor<'a> {
     /// The pushed box's cell before the first push and after the last.
     pub(crate) box_from: Pos,
     pub(crate) box_to: Pos,
+    /// The new state's canonical player cell and Zobrist hash.
+    pub(crate) player: Pos,
+    pub(crate) hash: ZobristHash,
+}
+
+impl Successor {
+    /// Turns `parent`, the state this successor was generated from, into the
+    /// successor.
+    #[cfg(test)]
+    pub(crate) fn apply(&self, parent: &mut State, zobrist: &crate::state::zobrist::Zobrist) {
+        parent.move_box(self.box_from, self.box_to, zobrist);
+        parent.set_canonical_player(self.player, zobrist);
+        debug_assert_eq!(parent.zobrist, self.hash);
+    }
 }
 
 /// Counters of one `expand` call.
@@ -97,18 +111,18 @@ impl<const TUNNELS: bool, const CORRALS: bool> Expander<TUNNELS, CORRALS> {
         State::from_movestate(initial, &self.data.zobrist, canonical_player)
     }
 
-    /// Calls `on_successor` for every legal push from `state` that doesn't put
+    /// Appends to `successors` every legal push from `state` that doesn't put
     /// a box on a dead square, in box-index then `Direction::DIRS` order. With
     /// `TUNNELS` and `CORRALS`, pushes continue through tunnels and are
     /// limited to a PI-corral's boxes, as described on `Expander`.
     ///
-    /// Each push is applied to `state` in place and undone after the callback,
-    /// so no successor is cloned. `state` is unchanged when this returns.
+    /// Each push is applied to `state` in place to evaluate it, and undone
+    /// again, so no state is cloned. `state` is unchanged when this returns.
     #[inline]
     pub(crate) fn expand(
         &mut self,
         state: &mut State,
-        mut on_successor: impl FnMut(Successor<'_>),
+        successors: &mut Vec<Successor>,
     ) -> ExpandCounts {
         let data: &LevelData = &self.data;
         let (region, mut canonicalizer) =
@@ -188,13 +202,14 @@ impl<const TUNNELS: bool, const CORRALS: bool> Expander<TUNNELS, CORRALS> {
 
                 state.set_canonical_player(canonical, &data.zobrist);
 
-                on_successor(Successor {
-                    state,
+                successors.push(Successor {
                     push: direction,
                     pushes,
                     from: Pos(from),
                     box_from: Pos(box_pos),
                     box_to: Pos(to),
+                    player: canonical,
+                    hash: state.zobrist,
                 });
 
                 // Back to the parent for the next push.
@@ -273,8 +288,18 @@ mod tests {
         let mut state = expander.initial_state(&start);
 
         let xy = |cell: usize| (cell % level.width, cell / level.width);
+        let mut successors = Vec::new();
+        expander.expand(&mut state, &mut successors);
+
         let mut pushes = Vec::new();
-        expander.expand(&mut state, |successor| {
+        for successor in &successors {
+            let mut child = state.clone();
+            successor.apply(&mut child, &data.zobrist);
+            assert_eq!(
+                child.zobrist,
+                data.zobrist.hash(child.canonical_player(), child.boxes())
+            );
+
             // The player stands where the box was before the last push.
             let behind = successor
                 .box_to
@@ -282,8 +307,8 @@ mod tests {
                 .unwrap();
             let full = scratch
                 .canonicalizer(&data.ring)
-                .full(successor.state.boxes(), behind);
-            assert_eq!(successor.state.canonical_player(), full);
+                .full(child.boxes(), behind);
+            assert_eq!(successor.player, full);
 
             pushes.push((
                 xy(successor.box_from.0),
@@ -291,7 +316,7 @@ mod tests {
                 xy(successor.box_to.0),
                 successor.pushes.get(),
             ));
-        });
+        }
         pushes
     }
 
