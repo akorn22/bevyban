@@ -1,3 +1,4 @@
+pub(crate) mod corral;
 pub(crate) mod path;
 pub(crate) mod stamps;
 
