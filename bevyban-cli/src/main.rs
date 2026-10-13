@@ -34,6 +34,10 @@ struct Args {
     #[arg(long, value_parser = heuristic_parser(), default_value = HeuristicKind::default().id())]
     heuristic: HeuristicKind,
 
+    /// Make the astar solver push boxes through tunnels one push at a time
+    #[arg(long)]
+    no_tunnels: bool,
+
     /// Give up on a level after expanding this many states
     #[arg(long, value_name = "STATES")]
     max_expanded: Option<usize>,
@@ -126,10 +130,14 @@ fn main() {
         time_limit: args.time_limit,
     };
 
-    // logfmt pairs naming the solver, e.g. `solver=astar heuristic=simple`.
+    // logfmt pairs naming the solver, e.g. `solver=astar heuristic=simple tunnels=true`.
     let solver_pairs = match args.solver {
         Solver::Bfs => "solver=bfs".to_string(),
-        Solver::AStar => format!("solver=astar heuristic={}", args.heuristic.id()),
+        Solver::AStar => format!(
+            "solver=astar heuristic={} tunnels={}",
+            args.heuristic.id(),
+            !args.no_tunnels
+        ),
     };
 
     for level_number in levels {
@@ -140,10 +148,12 @@ fn main() {
 
         let mut solver = match args.solver {
             Solver::Bfs => SolverConfig::Bfs(BfsConfig::new(&level)).create(),
-            Solver::AStar => {
-                SolverConfig::AStar(AStarConfig::new(&level).with_heuristic(args.heuristic))
-                    .create()
-            }
+            Solver::AStar => SolverConfig::AStar(
+                AStarConfig::new(&level)
+                    .with_heuristic(args.heuristic)
+                    .with_tunnels(!args.no_tunnels),
+            )
+            .create(),
         };
 
         let result = solver.solve(&init, &limits, &mut NoopReporter);
