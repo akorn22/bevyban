@@ -512,10 +512,10 @@ fn load_target_pack(
     });
 }
 
-/// Fira Code (the Nerd Font build, OFL-1.1, see `assets/fonts`). Bevy's
-/// built-in font only covers ASCII, so names like "François" in the level
-/// packs would show as "Fran?ois".
-const FONT: &[u8] = include_bytes!("../assets/fonts/FiraCodeNerdFontMono-Medium.ttf");
+/// Fira Code 6.2 (OFL-1.1, see `assets/fonts`). Bevy's built-in font only
+/// covers ASCII, so names like "François" in the level packs would show as
+/// "Fran?ois".
+const FONT: &[u8] = include_bytes!("../assets/fonts/FiraCode-Medium.ttf");
 
 /// Puts `FONT` in place of Bevy's default font, which all text here uses.
 fn use_full_font(mut fonts: ResMut<Assets<Font>>) {
