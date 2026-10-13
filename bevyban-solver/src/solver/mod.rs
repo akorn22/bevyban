@@ -40,10 +40,12 @@ impl SolverConfig<'_> {
 }
 
 fn astar<H: Heuristic + Send + 'static>(config: &AStarConfig) -> Box<dyn SokobanSolver> {
-    if config.tunnels {
-        Box::new(AStarSolver::<H, true>::new(config.level))
-    } else {
-        Box::new(AStarSolver::<H, false>::new(config.level))
+    let level = config.level;
+    match (config.tunnels, config.corrals) {
+        (false, false) => Box::new(AStarSolver::<H, false, false>::new(level)),
+        (false, true) => Box::new(AStarSolver::<H, false, true>::new(level)),
+        (true, false) => Box::new(AStarSolver::<H, true, false>::new(level)),
+        (true, true) => Box::new(AStarSolver::<H, true, true>::new(level)),
     }
 }
 

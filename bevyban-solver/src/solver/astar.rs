@@ -13,6 +13,7 @@ pub struct AStarConfig<'a> {
     pub(super) level: &'a StaticLevel,
     pub(super) heuristic: HeuristicKind,
     pub(super) tunnels: bool,
+    pub(super) corrals: bool,
 }
 
 impl<'a> AStarConfig<'a> {
@@ -21,6 +22,7 @@ impl<'a> AStarConfig<'a> {
             level,
             heuristic: HeuristicKind::default(),
             tunnels: true,
+            corrals: true,
         }
     }
 
@@ -35,6 +37,13 @@ impl<'a> AStarConfig<'a> {
         self.tunnels = tunnels;
         self
     }
+
+    /// Whether a state with a PI-corral only gets the pushes of the corral's
+    /// boxes. On by default; it keeps the solution push-optimal.
+    pub fn with_corrals(mut self, corrals: bool) -> Self {
+        self.corrals = corrals;
+        self
+    }
 }
 
 /// A* over push states with `g` = pushes so far and `f = g + h`. With an
@@ -43,12 +52,12 @@ impl<'a> AStarConfig<'a> {
 /// at once (tunnel macros, see `Expander`), so `g` grows by its push count, not
 /// by one.
 /// see: https://en.wikipedia.org/wiki/A*_search_algorithm
-pub(crate) struct AStarSolver<H, const TUNNELS: bool> {
-    expander: Expander<TUNNELS>,
+pub(crate) struct AStarSolver<H, const TUNNELS: bool, const CORRALS: bool> {
+    expander: Expander<TUNNELS, CORRALS>,
     heuristic: H,
 }
 
-impl<H: Heuristic, const TUNNELS: bool> AStarSolver<H, TUNNELS> {
+impl<H: Heuristic, const TUNNELS: bool, const CORRALS: bool> AStarSolver<H, TUNNELS, CORRALS> {
     pub(crate) fn new(level: &StaticLevel) -> Self {
         let expander = Expander::new(level);
         let heuristic = H::new(expander.data());
@@ -60,7 +69,9 @@ impl<H: Heuristic, const TUNNELS: bool> AStarSolver<H, TUNNELS> {
     }
 }
 
-impl<H: Heuristic + Send, const TUNNELS: bool> SokobanSolver for AStarSolver<H, TUNNELS> {
+impl<H: Heuristic + Send, const TUNNELS: bool, const CORRALS: bool> SokobanSolver
+    for AStarSolver<H, TUNNELS, CORRALS>
+{
     fn solve(
         &mut self,
         initial: &MoveState,
@@ -140,6 +151,7 @@ impl<H: Heuristic + Send, const TUNNELS: bool> SokobanSolver for AStarSolver<H, 
             counters.pruned_dead_square += counts.dead_square;
             counters.pruned_freeze += counts.freeze;
             counters.tunnel_pushes += counts.tunnel_pushes;
+            counters.corral_states += usize::from(counts.corral);
         }
 
         let stats = counters.report(tree.len(), open.len());

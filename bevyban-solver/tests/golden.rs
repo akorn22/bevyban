@@ -87,8 +87,8 @@ fn xsokoban_matches_golden_stats() {
 }
 
 /// BFS is push-optimal, so A* with any (admissible) heuristic, with or without
-/// tunnel macros, must find the same number of pushes. Moves and search stats
-/// may differ.
+/// tunnel macros and PI-corral pruning, must find the same number of pushes.
+/// Moves and search stats may differ.
 fn assert_astar_push_optimal(file: &str, golden: &[Golden]) {
     let levels = parse_sok(
         &std::fs::read_to_string(format!("../bevyban-game/assets/levels/{file}")).unwrap(),
@@ -96,12 +96,13 @@ fn assert_astar_push_optimal(file: &str, golden: &[Golden]) {
     .unwrap();
 
     for heuristic in HeuristicKind::ALL {
-        for tunnels in [false, true] {
+        for (tunnels, corrals) in [(false, false), (true, false), (false, true), (true, true)] {
             for (i, &(_, bfs_pushes, ..)) in golden.iter().enumerate() {
                 let (level, start) = levels[i].to_solver_level();
                 let config = AStarConfig::new(&level)
                     .with_heuristic(heuristic)
-                    .with_tunnels(tunnels);
+                    .with_tunnels(tunnels)
+                    .with_corrals(corrals);
                 let mut solver = SolverConfig::AStar(config).create();
                 let result = solver.solve(&start, &SearchLimits::default(), &mut NoopReporter);
                 let (_, pushes) =
@@ -110,7 +111,7 @@ fn assert_astar_push_optimal(file: &str, golden: &[Golden]) {
                 assert_eq!(
                     pushes,
                     bfs_pushes,
-                    "level {i}, {}, tunnels {tunnels}",
+                    "level {i}, {}, tunnels {tunnels}, corrals {corrals}",
                     heuristic.id()
                 );
             }
@@ -127,4 +128,38 @@ fn microban_astar_is_push_optimal() {
 #[ignore]
 fn xsokoban_astar_is_push_optimal() {
     assert_astar_push_optimal("XSokoban_90.xsb", &XSOKOBAN);
+}
+
+/// PI-corral pruning must not change the push count on any level. Without
+/// corrals, A* is push-optimal (see above), so it is the reference here; levels
+/// that either run doesn't solve within the limit are skipped.
+#[test]
+#[ignore]
+fn microban_corrals_keep_push_counts() {
+    let levels = parse_sok(
+        &std::fs::read_to_string("../bevyban-game/assets/levels/Microban_155.xsb").unwrap(),
+    )
+    .unwrap();
+    let limits = SearchLimits::default().with_max_expanded(1_000_000);
+
+    let mut compared = 0;
+    for (i, level) in levels.iter().enumerate() {
+        let (level, start) = level.to_solver_level();
+        let pushes = |corrals| {
+            let config = AStarConfig::new(&level).with_corrals(corrals);
+            let result =
+                SolverConfig::AStar(config)
+                    .create()
+                    .solve(&start, &limits, &mut NoopReporter);
+            let solution = result.solution()?;
+            let (_, pushes) = validate_solution(&level, &start, solution).expect("replays");
+            Some(pushes)
+        };
+
+        if let (Some(without), Some(with)) = (pushes(false), pushes(true)) {
+            assert_eq!(with, without, "level {}", i + 1);
+            compared += 1;
+        }
+    }
+    assert!(compared > 100, "only {compared} levels compared");
 }

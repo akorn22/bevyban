@@ -19,7 +19,6 @@ use fixedbitset::FixedBitSet;
 ///
 /// see: http://sokobano.de/wiki/index.php?title=Solver#PI-Corrals
 /// see: http://sokobano.de/wiki/index.php?title=Sokoban_solver_%22scribbles%22_by_Brian_Damgaard_about_the_YASS_solver
-#[cfg_attr(not(test), expect(dead_code, reason = "wired into expand next"))]
 pub(crate) struct CorralFinder {
     /// Pocket cells of the current state; `pocket_of` is only valid for them.
     labeled: Stamps,
@@ -34,8 +33,6 @@ pub(crate) struct CorralFinder {
     /// Boxes of the corral being checked, as marks and as cells.
     is_corral_box: Stamps,
     corral_boxes: Vec<usize>,
-    /// Boxes of the smallest PI-corral found so far.
-    best: Vec<usize>,
     stack: Vec<usize>,
 }
 
@@ -47,7 +44,6 @@ enum Violation {
     Fatal,
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "wired into expand next"))]
 impl CorralFinder {
     pub(crate) fn new(size: usize) -> Self {
         Self {
@@ -59,13 +55,17 @@ impl CorralFinder {
             in_corral: Vec::new(),
             is_corral_box: Stamps::new(size),
             corral_boxes: Vec::new(),
-            best: Vec::new(),
             stack: Vec::new(),
         }
     }
 
-    /// The boxes of the PI-corral with the fewest boxes, in cell order, if
-    /// the state has a PI-corral that still has to be dealt with.
+    /// The boxes of a PI-corral that still has to be dealt with, in cell
+    /// order, if the state has one.
+    ///
+    /// Takes the first one found, growing from pockets in labelling order.
+    /// Searching on for the one with the fewest boxes expanded about as many
+    /// states but cost more time per state (measured on Microban and
+    /// XSokoban 1, 2026-10-13).
     pub(crate) fn find(
         &mut self,
         data: &LevelData,
@@ -74,20 +74,9 @@ impl CorralFinder {
     ) -> Option<&[usize]> {
         self.label_pockets(data, boxes, region);
 
-        let mut found = false;
-        for seed in 0..self.pocket_count() {
-            if self.is_pi_corral(seed, data, boxes, region)
-                && (!found || self.corral_boxes.len() < self.best.len())
-            {
-                self.best.clone_from(&self.corral_boxes);
-                found = true;
-            }
-        }
-
-        found.then(|| {
-            self.best.sort_unstable();
-            &self.best[..]
-        })
+        (0..self.pocket_count()).find(|&seed| self.grow_pi_corral(seed, data, boxes, region))?;
+        self.corral_boxes.sort_unstable();
+        Some(&self.corral_boxes)
     }
 
     fn pocket_count(&self) -> u32 {
@@ -151,7 +140,7 @@ impl CorralFinder {
     /// Grows a corral from the `seed` pocket, merging pockets while that
     /// fixes it, and leaves its boxes in `corral_boxes` if it ends up a
     /// PI-corral that still has to be dealt with.
-    fn is_pi_corral(
+    fn grow_pi_corral(
         &mut self,
         seed: u32,
         data: &LevelData,
@@ -216,7 +205,7 @@ impl CorralFinder {
     /// corral but isn't an inward push the player can make now.
     ///
     /// Until a corral box moves, the corral stays enclosed and no other box
-    /// can get in, so such a first push has the player outside the corral
+    /// can get in. Such a first push has the player outside the corral
     /// and not on a corral box, and its target is no wall, corral box or
     /// dead square. Every other cell may change: a box outside the corral
     /// may be pushed away first, so it counts as possibly free.
@@ -411,7 +400,9 @@ mod tests {
     }
 
     #[test]
-    fn corral_with_the_fewest_boxes_wins() {
+    fn first_pi_corral_found_is_used() {
+        // Pockets are labelled from the boxes in cell order, so the merged
+        // corral at the top comes before the closet at the bottom.
         let level = "\
 #########
 ##. $ .##
@@ -421,6 +412,6 @@ mod tests {
 ##.######
 #########
 ";
-        assert_eq!(find(level), Some(vec![(2, 4)]));
+        assert_eq!(find(level), Some(vec![(4, 1), (3, 2), (5, 2)]));
     }
 }

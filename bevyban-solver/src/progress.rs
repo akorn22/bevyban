@@ -19,6 +19,8 @@ pub struct ProgressReport {
     /// Pushes made by tunnel macros after their first push: states the search
     /// skipped because the box had to be pushed on anyway.
     pub tunnel_pushes: usize,
+    /// Expanded states whose pushes a PI-corral limited to the corral's boxes.
+    pub corral_states: usize,
 }
 
 pub struct NoopReporter;
@@ -36,7 +38,7 @@ impl fmt::Display for ProgressReport {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "generated={} expanded={} visited={} frontier={} pruned_dead={} pruned_freeze={} tunnel_pushes={}",
+            "generated={} expanded={} visited={} frontier={} pruned_dead={} pruned_freeze={} tunnel_pushes={} corral_states={}",
             self.generated,
             self.expanded,
             self.visited,
@@ -44,6 +46,7 @@ impl fmt::Display for ProgressReport {
             self.pruned_dead_square,
             self.pruned_freeze,
             self.tunnel_pushes,
+            self.corral_states,
         )
     }
 }

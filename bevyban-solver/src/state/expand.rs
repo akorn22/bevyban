@@ -2,6 +2,7 @@ use crate::deadlock::freeze::FreezeCheck;
 use crate::level::LevelData;
 use crate::level::ring;
 use crate::reach::ScratchBuffer;
+use crate::reach::corral::CorralFinder;
 use crate::state::State;
 use bevyban_core::{Direction, MoveState, Pos, StaticLevel};
 use std::num::NonZeroU8;
@@ -32,6 +33,8 @@ pub(crate) struct ExpandCounts {
     /// Pushes made by tunnel macros after their first push, i.e. states the
     /// search didn't have to store.
     pub(crate) tunnel_pushes: usize,
+    /// Whether a PI-corral restricted the pushes to its boxes.
+    pub(crate) corral: bool,
 }
 
 /// Generates the successors of a state, independent of the search order, so
@@ -41,27 +44,34 @@ pub(crate) struct ExpandCounts {
 /// tunnel or can't go on, as one successor with that many pushes (see
 /// `ring::is_tunnel_push`). Without it, every successor is a single push, so
 /// all successors cost the same, which BFS relies on to find the fewest
-/// pushes. A const parameter rather than a field, so the unused branch is
-/// compiled out.
-pub(crate) struct Expander<const TUNNELS: bool = false> {
+/// pushes.
+///
+/// With `CORRALS`, a state with a PI-corral only gets the pushes of the
+/// corral's boxes (see `CorralFinder`). Both keep solutions push-optimal.
+///
+/// Const parameters rather than fields, so unused branches are compiled out.
+pub(crate) struct Expander<const TUNNELS: bool = false, const CORRALS: bool = false> {
     data: LevelData,
     scratch: ScratchBuffer,
     /// Box cells of the state being expanded, so pushes can be applied to the
     /// state while iterating over them.
     box_cells: Vec<usize>,
     freeze: FreezeCheck,
+    corrals: CorralFinder,
 }
 
-impl<const TUNNELS: bool> Expander<TUNNELS> {
+impl<const TUNNELS: bool, const CORRALS: bool> Expander<TUNNELS, CORRALS> {
     pub(crate) fn new(level: &StaticLevel) -> Self {
         let data = LevelData::new(level);
         let scratch = ScratchBuffer::new(data.size());
+        let corrals = CorralFinder::new(data.size());
 
         Self {
             data,
             scratch,
             box_cells: Vec::new(),
             freeze: FreezeCheck::default(),
+            corrals,
         }
     }
 
@@ -84,7 +94,8 @@ impl<const TUNNELS: bool> Expander<TUNNELS> {
 
     /// Calls `on_successor` for every legal push from `state` that doesn't put
     /// a box on a dead square, in box-index then `Direction::DIRS` order. With
-    /// `TUNNELS`, a push into a tunnel continues as described on `Expander`.
+    /// `TUNNELS` and `CORRALS`, pushes continue through tunnels and are
+    /// limited to a PI-corral's boxes, as described on `Expander`.
     ///
     /// Each push is applied to `state` in place and undone after the callback,
     /// so no successor is cloned. `state` is unchanged when this returns.
@@ -104,7 +115,13 @@ impl<const TUNNELS: bool> Expander<TUNNELS> {
         let parent_hash = state.zobrist;
 
         self.box_cells.clear();
-        self.box_cells.extend(state.boxes().ones());
+        match CORRALS.then(|| self.corrals.find(data, state.boxes(), &region)) {
+            Some(Some(corral_boxes)) => {
+                self.box_cells.extend_from_slice(corral_boxes);
+                counts.corral = true;
+            }
+            _ => self.box_cells.extend(state.boxes().ones()),
+        }
 
         for &box_pos in &self.box_cells {
             let free = data.ring.static_free[box_pos];
@@ -241,12 +258,12 @@ mod tests {
 
     /// The successors of the level's start, also checking that each one's
     /// canonical player matches a full flood fill.
-    fn successors<const TUNNELS: bool>(xsb: &str) -> Vec<Push> {
+    fn successors<const TUNNELS: bool, const CORRALS: bool>(xsb: &str) -> Vec<Push> {
         let levels = parse_sok(xsb).unwrap();
         let (level, start) = levels[0].to_solver_level();
         let data = LevelData::new(&level);
         let mut scratch = ScratchBuffer::new(data.size());
-        let mut expander = Expander::<TUNNELS>::new(&level);
+        let mut expander = Expander::<TUNNELS, CORRALS>::new(&level);
         let mut state = expander.initial_state(&start);
 
         let xy = |cell: usize| (cell % level.width, cell / level.width);
@@ -283,11 +300,11 @@ mod tests {
 ##########
 ";
         assert_eq!(
-            successors::<true>(level),
+            successors::<true, false>(level),
             [((2, 2), Direction::Right, (5, 2), 3)]
         );
         assert_eq!(
-            successors::<false>(level),
+            successors::<false, false>(level),
             [((2, 2), Direction::Right, (3, 2), 1)]
         );
     }
@@ -306,7 +323,7 @@ mod tests {
 #######
 ";
         assert_eq!(
-            successors::<true>(level),
+            successors::<true, false>(level),
             [((3, 4), Direction::Up, (3, 2), 2)]
         );
     }
@@ -319,7 +336,7 @@ mod tests {
 #######
 ";
         assert_eq!(
-            successors::<true>(level),
+            successors::<true, false>(level),
             [((2, 1), Direction::Right, (3, 1), 1)]
         );
     }
@@ -335,7 +352,7 @@ mod tests {
 #########
 ";
         assert_eq!(
-            successors::<true>(level),
+            successors::<true, false>(level),
             [((2, 2), Direction::Right, (4, 2), 2)]
         );
     }
@@ -349,7 +366,7 @@ mod tests {
 ########
 ";
         assert_eq!(
-            successors::<true>(level),
+            successors::<true, false>(level),
             [((2, 1), Direction::Right, (4, 1), 2)]
         );
     }
@@ -365,7 +382,7 @@ mod tests {
 ########
 ";
         assert_eq!(
-            successors::<true>(level),
+            successors::<true, false>(level),
             [((3, 2), Direction::Right, (4, 2), 1)]
         );
     }
@@ -380,7 +397,7 @@ mod tests {
 ########
 ";
         assert_eq!(
-            successors::<true>(level),
+            successors::<true, false>(level),
             [((3, 2), Direction::Right, (5, 2), 2)]
         );
     }
@@ -401,17 +418,42 @@ mod tests {
         let up = "###\n#.#\n# #\n# #\n#$#\n#@#\n###\n";
 
         assert_eq!(
-            successors::<true>(right),
+            successors::<true, false>(right),
             [((2, 1), Direction::Right, (7, 1), 5)]
         );
         assert_eq!(
-            successors::<true>(left),
+            successors::<true, false>(left),
             [((6, 1), Direction::Left, (1, 1), 5)]
         );
         assert_eq!(
-            successors::<true>(down),
+            successors::<true, false>(down),
             [((1, 2), Direction::Down, (1, 5), 3)]
         );
-        assert_eq!(successors::<true>(up), [((1, 4), Direction::Up, (1, 1), 3)]);
+        assert_eq!(
+            successors::<true, false>(up),
+            [((1, 4), Direction::Up, (1, 1), 3)]
+        );
+    }
+
+    #[test]
+    fn pi_corral_limits_pushes_to_its_boxes() {
+        // Only the box closing the closet may be pushed, although the box in
+        // the room could be pushed too.
+        let level = "\
+#######
+#   ###
+# $ $.#
+#   ###
+#.    #
+#@    #
+#######
+";
+        assert_eq!(
+            successors::<false, true>(level),
+            [((4, 2), Direction::Right, (5, 2), 1)]
+        );
+        // Without corrals: the closet push, and the room box down, left and
+        // right (up is a dead square).
+        assert_eq!(successors::<false, false>(level).len(), 4);
     }
 }

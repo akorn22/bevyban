@@ -26,6 +26,7 @@ impl ProgressReporter for ChannelReporter {
             pruned_dead_square: stats.pruned_dead_square,
             pruned_freeze: stats.pruned_freeze,
             tunnel_pushes: stats.tunnel_pushes,
+            corral_states: stats.corral_states,
         });
         if self.cancel.load(Ordering::Relaxed) {
             ControlFlow::Break(())
