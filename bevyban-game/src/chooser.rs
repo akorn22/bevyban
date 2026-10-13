@@ -7,11 +7,16 @@
 
 use crate::components::HudBar;
 use crate::loader::LevelPack;
+use crate::look::{
+    BOX_COLOR, BOX_FILL_INSET, BOX_FRONT_COLOR, BOX_INSET, BOX_RIM_COLOR, Edge, FILLED_GOAL_COLOR,
+    FILLED_GOAL_TINT_COLOR, FLOOR_COLOR, FLOOR_INSET, GOAL_COLOR, GOAL_INSET, GOAL_TINT_COLOR,
+    PLAYER_OUTLINE_COLOR, PLAYER_SIDE_COLOR, PLAYER_TOP_COLOR, PixelRect, StripHeight,
+    WALL_EDGE_COLOR, WALL_FRONT_COLOR, WALL_INSET, WALL_TOP_COLOR, bracket_arms, player_outline,
+    square, strip,
+};
 use crate::mode::{Choosing, List, Mode};
 use crate::resources::{CurrentLevelPack, LevelPacks, TargetLevel, TargetLevelPack};
-use crate::spawner::{
-    BOX_COLOR, FLOOR_COLOR, GOAL_COLOR, PLAYER_COLOR, WALL_COLOR, spawn_key_hint,
-};
+use crate::spawner::spawn_key_hint;
 use crate::ui::{
     FONT_SIZE, HINT_COLOR, SEPARATOR, SMALL_FONT_SIZE, author_without_title, chooser_key_hints,
 };
@@ -590,10 +595,10 @@ pub fn update_preview(
             ..default()
         })
         .with_children(|board| {
-            for (index, &cell) in level.tiles.iter().enumerate() {
+            for index in 0..level.tiles.len() {
                 let (x, y) = (index % level.width, index / level.width);
                 let at = Vec2::new(x as f32, y as f32) * tile;
-                spawn_preview_tile(board, cell, at, tile, to_ui);
+                spawn_preview_tile(board, level, index, at, tile, to_ui);
             }
         });
     });
@@ -605,45 +610,93 @@ pub fn update_preview(
 /// converts them to UI units.
 fn spawn_preview_tile(
     board: &mut ChildSpawnerCommands,
-    cell: Tile,
+    level: &LevelIR,
+    index: usize,
     at: Vec2,
     tile: f32,
     to_ui: f32,
 ) {
-    let (base, goal, occupant) = match cell {
-        Tile::Outside => return,
-        Tile::Wall => (WALL_COLOR, false, Occupant::None),
-        Tile::Floor(occupant) => (FLOOR_COLOR, false, occupant),
-        Tile::Goal(occupant) => (FLOOR_COLOR, true, occupant),
+    let cell = level.tiles[index];
+    // The board's shapes in whole pixels (see `look`), as UI nodes.
+    let node = |rect: PixelRect| Node {
+        position_type: PositionType::Absolute,
+        left: px((at.x + rect.x) * to_ui),
+        top: px((at.y + rect.y) * to_ui),
+        width: px(rect.width * to_ui),
+        height: px(rect.height * to_ui),
+        ..default()
     };
-    // Insets as in the game, relative to its 48 pixel tiles, rounded to
-    // whole pixels; the gap between tiles is at least one.
-    let square = |color: Color, inset_of_48: f32| {
-        let inset = (tile * inset_of_48 / 48.0).round().max(1.0);
-        let side = tile - 2.0 * inset;
-        (
-            Node {
-                position_type: PositionType::Absolute,
-                left: px((at.x + inset) * to_ui),
-                top: px((at.y + inset) * to_ui),
-                width: px(side * to_ui),
-                height: px(side * to_ui),
-                ..default()
-            },
-            BackgroundColor(color),
-        )
+    let paint = |board: &mut ChildSpawnerCommands, rect: PixelRect, color: Color| {
+        board.spawn((node(rect), BackgroundColor(color)));
     };
 
-    board.spawn(square(base, 1.0));
+    let (goal, occupant) = match cell {
+        Tile::Outside => return,
+        Tile::Wall => {
+            let is_wall = |i: Option<usize>| {
+                i.and_then(|i| level.tiles.get(i))
+                    .is_some_and(|t| matches!(t, Tile::Wall))
+            };
+            paint(board, square(tile, WALL_INSET), WALL_TOP_COLOR);
+            if !is_wall(index.checked_sub(level.width)) {
+                let edge = strip(tile, WALL_INSET, Edge::Top, StripHeight::WallEdge);
+                paint(board, edge, WALL_EDGE_COLOR);
+            }
+            if !is_wall(Some(index + level.width)) {
+                let front = strip(tile, WALL_INSET, Edge::Bottom, StripHeight::WallFront);
+                paint(board, front, WALL_FRONT_COLOR);
+            }
+            return;
+        }
+        Tile::Floor(occupant) => (false, occupant),
+        Tile::Goal(occupant) => (true, occupant),
+    };
+
+    paint(board, square(tile, FLOOR_INSET), FLOOR_COLOR);
     if goal {
-        board.spawn(square(GOAL_COLOR, 3.0));
+        let filled = matches!(occupant, Occupant::Box);
+        let (color, tint) = if filled {
+            (FILLED_GOAL_COLOR, FILLED_GOAL_TINT_COLOR)
+        } else {
+            (GOAL_COLOR, GOAL_TINT_COLOR)
+        };
+        paint(board, square(tile, GOAL_INSET), tint);
+        for arm in bracket_arms(tile) {
+            paint(board, arm, color);
+        }
     }
     match occupant {
         Occupant::Box => {
-            board.spawn(square(BOX_COLOR, 6.0));
+            paint(board, square(tile, BOX_INSET), BOX_RIM_COLOR);
+            paint(board, square(tile, BOX_FILL_INSET), BOX_COLOR);
+            let front = strip(tile, BOX_FILL_INSET, Edge::Bottom, StripHeight::CrateFront);
+            paint(board, front, BOX_FRONT_COLOR);
         }
         Occupant::Player => {
-            board.spawn(square(PLAYER_COLOR, 6.0));
+            // The block: side face below, top face raised above it, in
+            // rounded nodes with the outline as a border.
+            let half = (0.28 * tile).round();
+            let height = (0.14 * tile).round();
+            let outline = player_outline(tile);
+            let left = (tile / 2.0 - half).floor();
+            let top = (tile / 2.0 - half - height / 2.0).floor();
+            for (dy, color) in [(height, PLAYER_SIDE_COLOR), (0.0, PLAYER_TOP_COLOR)] {
+                let rect = PixelRect {
+                    x: left,
+                    y: top + dy,
+                    width: 2.0 * half,
+                    height: 2.0 * half,
+                };
+                board.spawn((
+                    Node {
+                        border: UiRect::all(px(outline * to_ui)),
+                        border_radius: BorderRadius::all(px(0.12 * tile * to_ui)),
+                        ..node(rect)
+                    },
+                    BackgroundColor(color),
+                    BorderColor::all(PLAYER_OUTLINE_COLOR),
+                ));
+            }
         }
         Occupant::None => {}
     }

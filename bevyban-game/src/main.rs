@@ -2,6 +2,7 @@ pub mod chooser;
 pub mod components;
 pub mod input;
 pub mod loader;
+pub mod look;
 pub mod mode;
 pub mod resources;
 pub mod solver;
@@ -15,6 +16,7 @@ use crate::chooser::{
 use crate::components::{BoxTile, Player, ProgressText};
 use crate::input::typed;
 use crate::loader::{LevelPack, SokobanLevelLoader, discover_level_packs_in_dir};
+use crate::look::{color_goals, face_player, fit_player_shape, fit_shapes, setup_player_shape};
 use crate::mode::{Choosing, List, Mode, Replay};
 use crate::resources::{
     CurrentLevelPack, DynamicLevel, LevelPacks, MoveEntityState, ProgressStats, ReplaySpeed,
@@ -24,8 +26,8 @@ use crate::resources::{
 use crate::solver::ChannelReporter;
 use crate::spawner::{TILE_SIZE, spawn_camera, spawn_hud, spawn_level};
 use crate::ui::{
-    fit_camera, fit_tile_sprites, scale_ui, update_hud, update_key_hints, update_level_info,
-    update_replay_text, update_solver_progress, update_solver_text,
+    fit_camera, scale_ui, update_hud, update_key_hints, update_level_info, update_replay_text,
+    update_solver_progress, update_solver_text,
 };
 use bevy::ecs::schedule::FixedBitSet;
 use bevy::input::keyboard::Key;
@@ -69,7 +71,13 @@ fn main() {
         .init_resource::<Selection>()
         .add_systems(
             Startup,
-            (use_full_font, spawn_hud, spawn_camera, discover_level_packs),
+            (
+                use_full_font,
+                spawn_hud,
+                spawn_camera,
+                setup_player_shape,
+                discover_level_packs,
+            ),
         )
         .add_systems(OnExit(Mode::Solving), end_solving)
         .add_systems(OnExit(Mode::Replaying), end_replaying)
@@ -104,7 +112,8 @@ fn main() {
                 update_solver_text,
                 scale_ui.before(fit_camera),
                 fit_camera,
-                fit_tile_sprites.after(fit_camera),
+                (fit_shapes, fit_player_shape).after(fit_camera),
+                (color_goals, face_player),
                 // Chained so a new pack is current before its level spawns,
                 // and after the inputs that pick packs and levels.
                 (load_target_pack, spawn_level)

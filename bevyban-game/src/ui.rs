@@ -1,6 +1,4 @@
-use crate::components::{
-    HudBar, HudText, Inset, KeyHints, LevelInfoText, ProgressText, SolverText,
-};
+use crate::components::{HudBar, HudText, KeyHints, LevelInfoText, ProgressText, SolverText};
 use crate::loader::LevelPack;
 use crate::mode::Mode;
 use crate::mode::{List, Replay};
@@ -177,34 +175,6 @@ pub fn fit_camera(
         transform.translation.y = y;
     }
     tile_pixels.set_if_neq(TilePixels(tile));
-}
-
-/// Sizes the board's sprites for the tile size in `TilePixels`, with each
-/// `Inset` rounded to whole pixels (at least one, so neighbouring tiles stay
-/// apart), so every gap on the board is equally wide.
-pub fn fit_tile_sprites(
-    tile_pixels: Res<TilePixels>,
-    mut sprites: Query<(Ref<Inset>, &mut Sprite)>,
-) {
-    let tile = tile_pixels.0;
-    if tile <= 0.0 {
-        return;
-    }
-    for (inset, mut sprite) in &mut sprites {
-        if !tile_pixels.is_changed() && !inset.is_added() {
-            continue;
-        }
-        // At most what leaves one pixel of sprite, for tiny tiles.
-        let pixels = (tile * inset.0 / TILE_SIZE)
-            .round()
-            .max(1.0)
-            .min(((tile - 1.0) / 2.0).floor().max(0.0));
-        let side = (tile - 2.0 * pixels) * TILE_SIZE / tile;
-        let size = Some(Vec2::splat(side));
-        if sprite.custom_size != size {
-            sprite.custom_size = size;
-        }
-    }
 }
 
 pub fn update_hud(

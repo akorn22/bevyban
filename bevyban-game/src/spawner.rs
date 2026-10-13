@@ -1,8 +1,13 @@
 use crate::components::{
-    BoxTile, Goal, GridPos, HudBar, HudText, Inset, KeyHints, LevelInfoText, LevelRoot, Player,
+    BoxTile, Goal, GridPos, HudBar, HudText, KeyHints, LevelInfoText, LevelRoot, Player,
     ProgressText, SolverText,
 };
 use crate::loader::LevelPack;
+use crate::look::{
+    BOX_COLOR, BOX_FILL_INSET, BOX_FRONT_COLOR, BOX_INSET, BOX_RIM_COLOR, Edge, FLOOR_COLOR,
+    FLOOR_INSET, GOAL_COLOR, GOAL_INSET, GOAL_TINT_COLOR, GoalAt, PlayerShape, Shape, StripHeight,
+    WALL_EDGE_COLOR, WALL_FRONT_COLOR, WALL_INSET, WALL_TOP_COLOR, spawn_player_parts,
+};
 use crate::resources::{CurrentLevelPack, MoveEntityState, TargetLevel};
 use crate::resources::{DynamicLevel, StaticLevel};
 use crate::ui::{
@@ -24,21 +29,12 @@ pub const Z_BOX: f32 = 1.0;
 pub const Z_PLAYER: f32 = 2.0;
 pub const Z_WALL: f32 = 3.0;
 
-pub const FLOOR_COLOR: Color = Color::srgb(0.85, 0.85, 0.85);
-
-pub const WALL_COLOR: Color = Color::srgb(0.2, 0.2, 0.2);
-
-pub const PLAYER_COLOR: Color = Color::srgb(0.3, 0.9, 0.3);
-
-pub const BOX_COLOR: Color = Color::srgb(0.8, 0.5, 0.2);
-
-pub const GOAL_COLOR: Color = Color::srgb(0.9, 0.2, 0.2);
-
 pub fn spawn_level(
     mut commands: Commands,
     mut target_level: ResMut<TargetLevel>,
     packs: Res<Assets<LevelPack>>,
     pack: If<Res<CurrentLevelPack>>,
+    player_shape: Res<PlayerShape>,
     level_entities: Query<Entity, With<LevelRoot>>,
     mut progress_text: Query<&mut Text, With<ProgressText>>,
 ) {
@@ -58,7 +54,7 @@ pub fn spawn_level(
         for entity in &level_entities {
             commands.entity(entity).despawn_children().despawn();
         }
-        spawn_from_ir(&mut commands, level);
+        spawn_from_ir(&mut commands, level, &player_shape);
         // The last search result belonged to the previous level.
         if let Ok(mut text) = progress_text.single_mut() {
             text.0.clear();
@@ -72,7 +68,7 @@ pub fn spawn_level(
     target_level.spawned = true;
 }
 
-pub fn spawn_from_ir(commands: &mut Commands, ir: &LevelIR) {
+pub fn spawn_from_ir(commands: &mut Commands, ir: &LevelIR, player_shape: &PlayerShape) {
     let mut static_lvl = StaticLevel::new(ir.width, ir.height);
     let mut dynamic_lvl = DynamicLevel::default();
     let mut boxes = HashMap::new();
@@ -82,15 +78,16 @@ pub fn spawn_from_ir(commands: &mut Commands, ir: &LevelIR) {
         .spawn((LevelRoot, Transform::default(), Visible))
         .id();
 
-    let idx = |x: usize, y: usize| y * ir.width + x;
+    let idx_at = |x: usize, y: usize| y * ir.width + x;
 
     commands.entity(level_root).with_children(|parent| {
         for y in 0..ir.height {
             for x in 0..ir.width {
                 let pos = GridPos(IVec2::new(x as i32, y as i32));
-                let idx = idx(x, y);
+                let idx = idx_at(x, y);
 
-                if !matches!(ir.tiles[idx], Tile::Outside) {
+                // Walls cover their whole cell, so only open cells get floor.
+                if matches!(ir.tiles[idx], Tile::Floor(_) | Tile::Goal(_)) {
                     spawn_floor(parent, pos, ir.width, ir.height);
                 }
 
@@ -101,7 +98,10 @@ pub fn spawn_from_ir(commands: &mut Commands, ir: &LevelIR) {
 
                     Tile::Wall => {
                         static_lvl.walls.insert(idx);
-                        spawn_wall(parent, pos, ir.width, ir.height);
+                        let wall_at = |y: usize| matches!(ir.tiles[idx_at(x, y)], Tile::Wall);
+                        let above = y > 0 && wall_at(y - 1);
+                        let below = y + 1 < ir.height && wall_at(y + 1);
+                        spawn_wall(parent, pos, ir.width, ir.height, above, below);
                     }
 
                     Tile::Goal(e) => {
@@ -111,13 +111,13 @@ pub fn spawn_from_ir(commands: &mut Commands, ir: &LevelIR) {
                                 boxes.insert(Pos(idx), e);
                             }
                             Occupant::Player => {
-                                spawn_player(parent, pos, ir.width, ir.height);
+                                spawn_player(parent, pos, ir.width, ir.height, player_shape);
                                 player = Pos(idx);
                             }
                             Occupant::None => {}
                         }
                         static_lvl.goals.insert(idx);
-                        spawn_goal(parent, pos, ir.width, ir.height);
+                        spawn_goal(parent, pos, Pos(idx), ir.width, ir.height);
                     }
 
                     Tile::Floor(e) => match e {
@@ -126,7 +126,7 @@ pub fn spawn_from_ir(commands: &mut Commands, ir: &LevelIR) {
                             boxes.insert(Pos(idx), e);
                         }
                         Occupant::Player => {
-                            spawn_player(parent, pos, ir.width, ir.height);
+                            spawn_player(parent, pos, ir.width, ir.height, player_shape);
                             player = Pos(idx);
                         }
                         Occupant::None => {}
@@ -282,53 +282,97 @@ fn spawn_floor(
     height: usize,
 ) {
     commands.spawn((
-        Sprite::from_color(FLOOR_COLOR, Vec2::splat(TILE_SIZE - 2.0)),
-        Inset(1.0),
+        Sprite::from_color(FLOOR_COLOR, Vec2::splat(TILE_SIZE)),
+        Shape::Square(FLOOR_INSET),
         Transform::from_translation(pos.to_world(width, height, Z_FLOOR)),
     ));
 }
 
+/// A raised wall: its top fills the cell, so neighbouring walls join into
+/// blocks. Where no wall continues above, its upper edge is lit; where none
+/// continues below, its dark front face shows.
 fn spawn_wall(
     commands: &mut RelatedSpawnerCommands<ChildOf>,
     pos: GridPos,
     width: usize,
     height: usize,
+    wall_above: bool,
+    wall_below: bool,
 ) {
-    commands.spawn((
-        Sprite::from_color(WALL_COLOR, Vec2::splat(TILE_SIZE - 2.0)),
-        Inset(1.0),
+    let strip = |color: Color, edge: Edge, height: StripHeight| {
+        (
+            Sprite::from_color(color, Vec2::splat(TILE_SIZE)),
+            Shape::Strip {
+                inset: WALL_INSET,
+                edge,
+                height,
+            },
+            Transform::from_xyz(0.0, 0.0, 0.01),
+        )
+    };
+    let mut wall = commands.spawn((
+        Sprite::from_color(WALL_TOP_COLOR, Vec2::splat(TILE_SIZE)),
+        Shape::Square(WALL_INSET),
         Transform::from_translation(pos.to_world(width, height, Z_WALL)),
     ));
+    if !wall_above {
+        wall.with_child(strip(WALL_EDGE_COLOR, Edge::Top, StripHeight::WallEdge));
+    }
+    if !wall_below {
+        wall.with_child(strip(
+            WALL_FRONT_COLOR,
+            Edge::Bottom,
+            StripHeight::WallFront,
+        ));
+    }
 }
 
+/// The player block, see `spawn_player_parts`.
 fn spawn_player(
     commands: &mut RelatedSpawnerCommands<ChildOf>,
     pos: GridPos,
     width: usize,
     height: usize,
+    shape: &PlayerShape,
 ) {
-    commands.spawn((
-        Player,
-        Sprite::from_color(PLAYER_COLOR, Vec2::splat(TILE_SIZE - 12.0)),
-        Inset(6.0),
-        Transform::from_translation(pos.to_world(width, height, Z_PLAYER)),
-    ));
+    commands
+        .spawn((
+            Player,
+            Transform::from_translation(pos.to_world(width, height, Z_PLAYER)),
+            Visibility::default(),
+        ))
+        .with_children(|player| spawn_player_parts(player, shape));
 }
 
+/// A painted spot: a tinted square with corner brackets, which `color_goals`
+/// turns green while a box stands on it.
 fn spawn_goal(
     commands: &mut RelatedSpawnerCommands<ChildOf>,
     pos: GridPos,
+    at: Pos,
     width: usize,
     height: usize,
 ) {
-    commands.spawn((
-        Goal,
-        Sprite::from_color(GOAL_COLOR, Vec2::splat(TILE_SIZE - 6.0)),
-        Inset(3.0),
-        Transform::from_translation(pos.to_world(width, height, Z_GOAL)),
-    ));
+    commands
+        .spawn((
+            Goal,
+            GoalAt(at),
+            Sprite::from_color(GOAL_TINT_COLOR, Vec2::splat(TILE_SIZE)),
+            Shape::Square(GOAL_INSET),
+            Transform::from_translation(pos.to_world(width, height, Z_GOAL)),
+        ))
+        .with_children(|goal| {
+            for arm in 0..8 {
+                goal.spawn((
+                    Sprite::from_color(GOAL_COLOR, Vec2::ONE),
+                    Shape::BracketArm(arm),
+                    Transform::from_xyz(0.0, 0.0, 0.01),
+                ));
+            }
+        });
 }
 
+/// A crate: the rim, the fill inside it, and a darker front edge.
 fn spawn_box(
     commands: &mut RelatedSpawnerCommands<ChildOf>,
     pos: GridPos,
@@ -338,10 +382,26 @@ fn spawn_box(
     commands
         .spawn((
             BoxTile,
-            Sprite::from_color(BOX_COLOR, Vec2::splat(TILE_SIZE - 12.0)),
-            Inset(6.0),
+            Sprite::from_color(BOX_RIM_COLOR, Vec2::splat(TILE_SIZE)),
+            Shape::Square(BOX_INSET),
             Transform::from_translation(pos.to_world(width, height, Z_BOX)),
         ))
+        .with_children(|crate_| {
+            crate_.spawn((
+                Sprite::from_color(BOX_COLOR, Vec2::splat(TILE_SIZE)),
+                Shape::Square(BOX_FILL_INSET),
+                Transform::from_xyz(0.0, 0.0, 0.01),
+            ));
+            crate_.spawn((
+                Sprite::from_color(BOX_FRONT_COLOR, Vec2::splat(TILE_SIZE)),
+                Shape::Strip {
+                    inset: BOX_FILL_INSET,
+                    edge: Edge::Bottom,
+                    height: StripHeight::CrateFront,
+                },
+                Transform::from_xyz(0.0, 0.0, 0.02),
+            ));
+        })
         .id()
 }
 
