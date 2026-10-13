@@ -360,6 +360,7 @@ mod tests {
     use crate::state::expand::Expander;
     use bevyban_core::{LevelIR, parse_sok};
     use std::collections::HashSet;
+    use std::sync::Arc;
 
     /// Tries every assignment of rows to distinct columns.
     fn brute_force(rows: usize, cols: usize, cost: &[i64]) -> i64 {
@@ -445,7 +446,7 @@ mod tests {
     /// Up to `limit` solvable states of the level, in breadth-first order.
     fn reachable_states(level: &LevelIR, limit: usize) -> (Expander, Vec<State>) {
         let (level, start) = level.to_solver_level();
-        let mut expander = Expander::new(&level);
+        let mut expander = Expander::new(Arc::new(LevelData::new(&level)));
         let mut fresh = MinMatching::new(expander.data());
 
         let init = expander.initial_state(&start);

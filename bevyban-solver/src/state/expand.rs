@@ -6,6 +6,7 @@ use crate::reach::corral::CorralFinder;
 use crate::state::State;
 use bevyban_core::{Direction, MoveState, Pos, StaticLevel};
 use std::num::NonZeroU8;
+use std::sync::Arc;
 
 /// A state reached by pushing one box in one direction, one or more times,
 /// with the pushes that led to it. Only valid during the callback: `expand`
@@ -51,7 +52,8 @@ pub(crate) struct ExpandCounts {
 ///
 /// Const parameters rather than fields, so unused branches are compiled out.
 pub(crate) struct Expander<const TUNNELS: bool = false, const CORRALS: bool = false> {
-    data: LevelData,
+    /// Shared with the search tree, and later with other threads.
+    data: Arc<LevelData>,
     scratch: ScratchBuffer,
     /// Box cells of the state being expanded, so pushes can be applied to the
     /// state while iterating over them.
@@ -61,8 +63,7 @@ pub(crate) struct Expander<const TUNNELS: bool = false, const CORRALS: bool = fa
 }
 
 impl<const TUNNELS: bool, const CORRALS: bool> Expander<TUNNELS, CORRALS> {
-    pub(crate) fn new(level: &StaticLevel) -> Self {
-        let data = LevelData::new(level);
+    pub(crate) fn new(data: Arc<LevelData>) -> Self {
         let scratch = ScratchBuffer::new(data.size());
         let corrals = CorralFinder::new(data.size());
 
@@ -76,6 +77,10 @@ impl<const TUNNELS: bool, const CORRALS: bool> Expander<TUNNELS, CORRALS> {
     }
 
     pub(crate) fn data(&self) -> &LevelData {
+        &self.data
+    }
+
+    pub(crate) fn shared_data(&self) -> &Arc<LevelData> {
         &self.data
     }
 
@@ -105,7 +110,7 @@ impl<const TUNNELS: bool, const CORRALS: bool> Expander<TUNNELS, CORRALS> {
         state: &mut State,
         mut on_successor: impl FnMut(Successor<'_>),
     ) -> ExpandCounts {
-        let data = &self.data;
+        let data: &LevelData = &self.data;
         let (region, mut canonicalizer) =
             self.scratch
                 .player_region(&data.ring, state.boxes(), state.canonical_player());
@@ -252,6 +257,7 @@ mod tests {
     use crate::level::LevelData;
     use crate::reach::ScratchBuffer;
     use bevyban_core::{Direction, parse_sok};
+    use std::sync::Arc;
 
     /// A successor as (box before, push, box after, pushes), cells as (x, y).
     type Push = ((usize, usize), Direction, (usize, usize), u8);
@@ -261,9 +267,9 @@ mod tests {
     fn successors<const TUNNELS: bool, const CORRALS: bool>(xsb: &str) -> Vec<Push> {
         let levels = parse_sok(xsb).unwrap();
         let (level, start) = levels[0].to_solver_level();
-        let data = LevelData::new(&level);
+        let data = Arc::new(LevelData::new(&level));
         let mut scratch = ScratchBuffer::new(data.size());
-        let mut expander = Expander::<TUNNELS, CORRALS>::new(&level);
+        let mut expander = Expander::<TUNNELS, CORRALS>::new(Arc::clone(&data));
         let mut state = expander.initial_state(&start);
 
         let xy = |cell: usize| (cell % level.width, cell / level.width);

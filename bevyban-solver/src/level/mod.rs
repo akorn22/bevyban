@@ -38,3 +38,14 @@ impl LevelData {
         self.level.width * self.level.height
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::LevelData;
+
+    #[test]
+    fn level_data_can_be_shared_between_threads() {
+        fn shared<T: Send + Sync>() {}
+        shared::<LevelData>();
+    }
+}

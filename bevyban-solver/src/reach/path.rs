@@ -212,6 +212,7 @@ mod tests {
     use crate::validate::validate_solution;
     use bevyban_core::{Direction, Pos, parse_sok};
     use std::num::NonZeroU8;
+    use std::sync::Arc;
 
     #[test]
     fn nodes_with_several_pushes_reconstruct_a_valid_solution() {
@@ -228,9 +229,9 @@ mod tests {
         )
         .unwrap();
         let (level, start) = levels[0].to_solver_level();
-        let data = LevelData::new(&level);
+        let data = Arc::new(LevelData::new(&level));
         let mut state = State::from_movestate(&start, &data.zobrist, start.player);
-        let mut tree = SearchTree::new(&data, &state, ()).unwrap();
+        let mut tree = SearchTree::new(Arc::clone(&data), &state, ()).unwrap();
 
         let cell = |x: usize, y: usize| Pos(y * level.width + x);
         let mut parent = None;

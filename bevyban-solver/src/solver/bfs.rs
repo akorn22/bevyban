@@ -1,5 +1,6 @@
 use super::control::{Counters, SearchControl};
 use super::{SearchOutcome, SokobanSolver, SolverResult};
+use crate::level::LevelData;
 use crate::limits::SearchLimits;
 use crate::progress::ProgressReporter;
 use crate::reach::path::reconstruct_path;
@@ -7,6 +8,7 @@ use crate::state::expand::Expander;
 use crate::state::tree::{NodeId, SearchTree};
 use bevyban_core::{MoveState, StaticLevel};
 use std::collections::VecDeque;
+use std::sync::Arc;
 
 #[derive(Debug)]
 pub struct BfsConfig<'a> {
@@ -29,7 +31,7 @@ pub struct BfsSolver {
 impl BfsSolver {
     pub fn new(config: &BfsConfig) -> Self {
         Self {
-            expander: Expander::new(config.level),
+            expander: Expander::new(Arc::new(LevelData::new(config.level))),
         }
     }
 }
@@ -48,7 +50,8 @@ impl SokobanSolver for BfsSolver {
         let mut counters = Counters::default();
 
         // Every state seen so far, with the pushes for reconstruction
-        let Some(mut tree) = SearchTree::new(self.expander.data(), &init, ()) else {
+        let Some(mut tree) = SearchTree::new(Arc::clone(self.expander.shared_data()), &init, ())
+        else {
             // A box on a dead square: nothing to search.
             return control.finish(SearchOutcome::Unsolvable, counters.report(0, 0));
         };

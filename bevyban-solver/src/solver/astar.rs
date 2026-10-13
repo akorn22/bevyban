@@ -1,12 +1,14 @@
 use super::control::{Counters, SearchControl};
 use super::{SearchOutcome, SokobanSolver, SolverResult};
 use crate::heuristic::{Heuristic, HeuristicKind, SuccessorHeuristic};
+use crate::level::LevelData;
 use crate::limits::SearchLimits;
 use crate::progress::ProgressReporter;
 use crate::reach::path::reconstruct_path;
 use crate::state::expand::Expander;
 use crate::state::tree::{NodeId, SearchTree};
 use bevyban_core::{MoveState, StaticLevel};
+use std::sync::Arc;
 
 #[derive(Debug)]
 pub struct AStarConfig<'a> {
@@ -59,7 +61,7 @@ pub(crate) struct AStarSolver<H, const TUNNELS: bool, const CORRALS: bool> {
 
 impl<H: Heuristic, const TUNNELS: bool, const CORRALS: bool> AStarSolver<H, TUNNELS, CORRALS> {
     pub(crate) fn new(level: &StaticLevel) -> Self {
-        let expander = Expander::new(level);
+        let expander = Expander::new(Arc::new(LevelData::new(level)));
         let heuristic = H::new(expander.data());
 
         Self {
@@ -91,7 +93,8 @@ impl<H: Heuristic + Send, const TUNNELS: bool, const CORRALS: bool> SokobanSolve
         // Every state seen so far with the fewest pushes found to it, and the
         // pushes for reconstruction. A state can be generated through a worse
         // path first and improved before it is expanded.
-        let Some(mut tree) = SearchTree::new(self.expander.data(), &init, 0u16) else {
+        let Some(mut tree) = SearchTree::new(Arc::clone(self.expander.shared_data()), &init, 0u16)
+        else {
             return control.finish(SearchOutcome::Unsolvable, counters.report(0, 0));
         };
         // Generated but unexpanded states, `None` for the initial one

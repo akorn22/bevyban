@@ -122,9 +122,11 @@ impl SuccessorHeuristic for SimpleSuccessors<'_> {
 #[cfg(test)]
 mod tests {
     use super::{Heuristic, MinMatching, SimpleLowerBound, SuccessorHeuristic};
+    use crate::level::LevelData;
     use crate::state::expand::Expander;
     use bevyban_core::parse_sok;
     use std::collections::{HashSet, VecDeque};
+    use std::sync::Arc;
 
     /// Expands up to `limit` states of every level breadth-first and checks
     /// each successor's estimate against a fresh `evaluate`. Returns how many
@@ -137,7 +139,7 @@ mod tests {
 
         for level in parse_sok(xsb).unwrap() {
             let (level, start) = level.to_solver_level();
-            let mut expander = Expander::<TUNNELS>::new(&level);
+            let mut expander = Expander::<TUNNELS>::new(Arc::new(LevelData::new(&level)));
             let mut heuristic = H::new(expander.data());
             let mut fresh = H::new(expander.data());
 

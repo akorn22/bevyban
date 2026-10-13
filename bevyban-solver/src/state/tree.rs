@@ -1,12 +1,12 @@
 use crate::level::LevelData;
 use crate::state::State;
 use crate::state::expand::Successor;
-use crate::state::zobrist::Zobrist;
 use bevyban_core::{Direction, Pos};
 use fixedbitset::FixedBitSet;
 use hashbrown::HashTable;
 use std::num::{NonZeroU8, NonZeroU32};
 use std::ops::Index;
+use std::sync::Arc;
 
 /// The pushes that reached a state in the search tree, of one box in `pushes` pushes in the same direction.
 /// Used to reconstruct the solution.
@@ -64,8 +64,8 @@ impl NodeId {
 /// themselves, so two different states with the same hash are never merged.
 pub(crate) struct SearchTree<T> {
     packing: BoxPacking,
-    /// Restores the hash of a state loaded from the tree.
-    zobrist: Zobrist,
+    /// For the Zobrist keys, which restore the hash of a loaded state.
+    data: Arc<LevelData>,
     /// The push that led to each node; the root has none.
     nodes: Vec<Node>,
     /// Canonical player of each slot's state, as a cell index.
@@ -86,10 +86,10 @@ pub(crate) struct SearchTree<T> {
 impl<T> SearchTree<T> {
     /// `None` if `root` has a box on a dead square: then the level can't be
     /// solved, and the box has no bit in the packed form.
-    pub(crate) fn new(data: &LevelData, root: &State, extra: T) -> Option<Self> {
+    pub(crate) fn new(data: Arc<LevelData>, root: &State, extra: T) -> Option<Self> {
         let mut tree = Self {
             packing: BoxPacking::new(&data.goal_reachable),
-            zobrist: data.zobrist.clone(),
+            data,
             nodes: Vec::new(),
             players: vec![cell_u16(root.canonical_player())],
             boxes: Vec::new(),
@@ -203,7 +203,7 @@ impl<T> SearchTree<T> {
         let words = self.packing.words;
         let boxes = &self.boxes[slot * words..][..words];
         let player = Pos(usize::from(self.players[slot]));
-        state.assign(player, self.packing.unpack(boxes), &self.zobrist);
+        state.assign(player, self.packing.unpack(boxes), &self.data.zobrist);
     }
 }
 
@@ -319,11 +319,12 @@ mod tests {
     use crate::state::expand::Successor;
     use bevyban_core::{Direction, Pos, parse_sok};
     use std::num::NonZeroU8;
+    use std::sync::Arc;
 
-    fn setup(xsb: &str) -> (LevelData, State) {
+    fn setup(xsb: &str) -> (Arc<LevelData>, State) {
         let levels = parse_sok(xsb).unwrap();
         let (level, start) = levels[0].to_solver_level();
-        let data = LevelData::new(&level);
+        let data = Arc::new(LevelData::new(&level));
         let root = State::from_movestate(&start, &data.zobrist, start.player);
         (data, root)
     }
@@ -387,7 +388,7 @@ mod tests {
     #[test]
     fn states_round_trip() {
         let (data, root) = setup(ROOM);
-        let mut tree = SearchTree::new(&data, &root, ()).unwrap();
+        let mut tree = SearchTree::new(Arc::clone(&data), &root, ()).unwrap();
         assert_eq!(tree.packing.words, 2);
 
         let pushed = pushed(&data, &root);
@@ -408,7 +409,7 @@ mod tests {
     #[test]
     fn duplicates_are_rejected_unless_replaced() {
         let (data, root) = setup(ROOM);
-        let mut tree = SearchTree::new(&data, &root, 5u16).unwrap();
+        let mut tree = SearchTree::new(Arc::clone(&data), &root, 5u16).unwrap();
         let pushed = pushed(&data, &root);
         let push = push_of(&root, &pushed);
 
@@ -430,7 +431,7 @@ mod tests {
     #[test]
     fn equal_hashes_are_not_merged() {
         let (data, root) = setup(ROOM);
-        let mut tree = SearchTree::new(&data, &root, ()).unwrap();
+        let mut tree = SearchTree::new(Arc::clone(&data), &root, ()).unwrap();
 
         // A different state that claims the root's hash.
         let mut collision = pushed(&data, &root);
@@ -445,7 +446,7 @@ mod tests {
     fn root_on_dead_square_is_rejected() {
         // The box is in a corner without a goal.
         let (data, root) = setup("#####\n#$ .#\n#@  #\n#####\n");
-        assert!(SearchTree::new(&data, &root, ()).is_none());
+        assert!(SearchTree::new(Arc::clone(&data), &root, ()).is_none());
     }
 
     #[test]
@@ -453,7 +454,7 @@ mod tests {
         // Enough states to make the table resize, which rebuilds the table
         // from the stored hashes.
         let (data, root) = setup(ROOM);
-        let mut tree = SearchTree::new(&data, &root, ()).unwrap();
+        let mut tree = SearchTree::new(Arc::clone(&data), &root, ()).unwrap();
         let mut ids = Vec::new();
         for player in 0..100 {
             let mut state = root.clone();
@@ -473,7 +474,7 @@ mod tests {
     #[test]
     fn ids_index_their_node() {
         let (data, root) = setup(ROOM);
-        let mut tree = SearchTree::new(&data, &root, ()).unwrap();
+        let mut tree = SearchTree::new(Arc::clone(&data), &root, ()).unwrap();
         let pushed = pushed(&data, &root);
         let mut pushed_twice = pushed.clone();
         pushed_twice.set_canonical_player(Pos(16), &data.zobrist);
