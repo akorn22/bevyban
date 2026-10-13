@@ -86,8 +86,9 @@ fn xsokoban_matches_golden_stats() {
     }
 }
 
-/// BFS is push-optimal, so A* with any (admissible) heuristic must find the
-/// same number of pushes. Moves and search stats may differ.
+/// BFS is push-optimal, so A* with any (admissible) heuristic, with or without
+/// tunnel macros, must find the same number of pushes. Moves and search stats
+/// may differ.
 fn assert_astar_push_optimal(file: &str, golden: &[Golden]) {
     let levels = parse_sok(
         &std::fs::read_to_string(format!("../bevyban-game/assets/levels/{file}")).unwrap(),
@@ -95,14 +96,24 @@ fn assert_astar_push_optimal(file: &str, golden: &[Golden]) {
     .unwrap();
 
     for heuristic in HeuristicKind::ALL {
-        for (i, &(_, bfs_pushes, ..)) in golden.iter().enumerate() {
-            let (level, start) = levels[i].to_solver_level();
-            let config = AStarConfig::new(&level).with_heuristic(heuristic);
-            let mut solver = SolverConfig::AStar(config).create();
-            let result = solver.solve(&start, &SearchLimits::default(), &mut NoopReporter);
-            let (_, pushes) = validate_solution(&level, &start, result.solution().expect("solved"))
-                .expect("solution replays");
-            assert_eq!(pushes, bfs_pushes, "level {i}, {}", heuristic.id());
+        for tunnels in [false, true] {
+            for (i, &(_, bfs_pushes, ..)) in golden.iter().enumerate() {
+                let (level, start) = levels[i].to_solver_level();
+                let config = AStarConfig::new(&level)
+                    .with_heuristic(heuristic)
+                    .with_tunnels(tunnels);
+                let mut solver = SolverConfig::AStar(config).create();
+                let result = solver.solve(&start, &SearchLimits::default(), &mut NoopReporter);
+                let (_, pushes) =
+                    validate_solution(&level, &start, result.solution().expect("solved"))
+                        .expect("solution replays");
+                assert_eq!(
+                    pushes,
+                    bfs_pushes,
+                    "level {i}, {}, tunnels {tunnels}",
+                    heuristic.id()
+                );
+            }
         }
     }
 }

@@ -4,7 +4,7 @@ use crate::heuristic::{Heuristic, HeuristicKind, SuccessorHeuristic};
 use crate::limits::SearchLimits;
 use crate::progress::ProgressReporter;
 use crate::reach::path::reconstruct_path;
-use crate::state::expand::Expander;
+use crate::state::expand::{Expander, PushMacros};
 use crate::state::tree::{NodeId, SearchTree};
 use bevyban_core::{MoveState, StaticLevel};
 
@@ -12,6 +12,7 @@ use bevyban_core::{MoveState, StaticLevel};
 pub struct AStarConfig<'a> {
     pub(super) level: &'a StaticLevel,
     pub(super) heuristic: HeuristicKind,
+    pub(super) tunnels: bool,
 }
 
 impl<'a> AStarConfig<'a> {
@@ -19,6 +20,7 @@ impl<'a> AStarConfig<'a> {
         Self {
             level,
             heuristic: HeuristicKind::default(),
+            tunnels: true,
         }
     }
 
@@ -26,18 +28,26 @@ impl<'a> AStarConfig<'a> {
         self.heuristic = heuristic;
         self
     }
+
+    /// Whether boxes pushed into a tunnel are pushed through it in one step.
+    /// On by default; it keeps the solution push-optimal.
+    pub fn with_tunnels(mut self, tunnels: bool) -> Self {
+        self.tunnels = tunnels;
+        self
+    }
 }
 
 /// A* over push states with `g` = pushes so far and `f = g + h`. With an
 /// admissible heuristic the first solution found uses the fewest pushes, like
-/// BFS, but far fewer states are expanded.
+/// BFS, but far fewer states are expanded. A successor can be several pushes
+/// at once (see `PushMacros`), so `g` grows by its push count, not by one.
 /// see: https://en.wikipedia.org/wiki/A*_search_algorithm
-pub(crate) struct AStarSolver<H> {
-    expander: Expander,
+pub(crate) struct AStarSolver<H, M> {
+    expander: Expander<M>,
     heuristic: H,
 }
 
-impl<H: Heuristic> AStarSolver<H> {
+impl<H: Heuristic, M: PushMacros> AStarSolver<H, M> {
     pub(crate) fn new(level: &StaticLevel) -> Self {
         let expander = Expander::new(level);
         let heuristic = H::new(expander.data());
@@ -49,7 +59,7 @@ impl<H: Heuristic> AStarSolver<H> {
     }
 }
 
-impl<H: Heuristic + Send> SokobanSolver for AStarSolver<H> {
+impl<H: Heuristic + Send, M: PushMacros + Send> SokobanSolver for AStarSolver<H, M> {
     fn solve(
         &mut self,
         initial: &MoveState,
@@ -107,7 +117,7 @@ impl<H: Heuristic + Send> SokobanSolver for AStarSolver<H> {
             }
 
             let mut heuristic = self.heuristic.successors(&state);
-            let pruned = self.expander.expand(&mut state, |successor| {
+            let counts = self.expander.expand(&mut state, |successor| {
                 counters.generated += 1;
 
                 let g = g + u32::from(successor.pushes.get());
@@ -126,8 +136,9 @@ impl<H: Heuristic + Send> SokobanSolver for AStarSolver<H> {
 
                 open.push(g + h, g, Some(id));
             });
-            counters.pruned_dead_square += pruned.dead_square;
-            counters.pruned_freeze += pruned.freeze;
+            counters.pruned_dead_square += counts.dead_square;
+            counters.pruned_freeze += counts.freeze;
+            counters.tunnel_pushes += counts.tunnel_pushes;
         }
 
         let stats = counters.report(tree.len(), open.len());

@@ -16,6 +16,9 @@ pub struct ProgressReport {
     pub pruned_dead_square: usize,
     /// Pushes rejected because they left boxes frozen off a goal.
     pub pruned_freeze: usize,
+    /// Pushes made by tunnel macros after their first push: states the search
+    /// skipped because the box had to be pushed on anyway.
+    pub tunnel_pushes: usize,
 }
 
 pub struct NoopReporter;
@@ -33,13 +36,14 @@ impl fmt::Display for ProgressReport {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "generated={} expanded={} visited={} frontier={} pruned_dead={} pruned_freeze={}",
+            "generated={} expanded={} visited={} frontier={} pruned_dead={} pruned_freeze={} tunnel_pushes={}",
             self.generated,
             self.expanded,
             self.visited,
             self.frontier,
             self.pruned_dead_square,
             self.pruned_freeze,
+            self.tunnel_pushes,
         )
     }
 }

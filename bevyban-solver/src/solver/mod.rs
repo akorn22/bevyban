@@ -2,9 +2,11 @@ pub mod astar;
 pub mod bfs;
 mod control;
 
+use crate::heuristic::Heuristic;
 use crate::heuristic::{MinMatching, SimpleLowerBound};
 use crate::limits::{SearchLimits, StopReason};
 use crate::progress::{ProgressReport, ProgressReporter};
+use crate::state::expand::{NoMacros, TunnelMacros};
 use astar::{AStarConfig, AStarSolver};
 use bevyban_core::{Direction, MoveState};
 use bfs::{BfsConfig, BfsSolver};
@@ -31,14 +33,18 @@ impl SolverConfig<'_> {
         match self {
             Self::Bfs(config) => Box::new(BfsSolver::new(config)),
             Self::AStar(config) => match config.heuristic {
-                HeuristicKind::SimpleLowerBound => {
-                    Box::new(AStarSolver::<SimpleLowerBound>::new(config.level))
-                }
-                HeuristicKind::MinMatching => {
-                    Box::new(AStarSolver::<MinMatching>::new(config.level))
-                }
+                HeuristicKind::SimpleLowerBound => astar::<SimpleLowerBound>(config),
+                HeuristicKind::MinMatching => astar::<MinMatching>(config),
             },
         }
+    }
+}
+
+fn astar<H: Heuristic + Send + 'static>(config: &AStarConfig) -> Box<dyn SokobanSolver> {
+    if config.tunnels {
+        Box::new(AStarSolver::<H, TunnelMacros>::new(config.level))
+    } else {
+        Box::new(AStarSolver::<H, NoMacros>::new(config.level))
     }
 }
 

@@ -81,15 +81,15 @@ impl SokobanSolver for BfsSolver {
                 return control.finish(SearchOutcome::Solved(solution), stats);
             }
 
-            let pruned = self.expander.expand(&mut state, |successor| {
+            let counts = self.expander.expand(&mut state, |successor| {
                 counters.generated += 1;
 
                 if let Some(id) = tree.insert(node, &successor, (), |_| false) {
                     queue.push_back(Some(id));
                 }
             });
-            counters.pruned_dead_square += pruned.dead_square;
-            counters.pruned_freeze += pruned.freeze;
+            counters.pruned_dead_square += counts.dead_square;
+            counters.pruned_freeze += counts.freeze;
         }
 
         let stats = counters.report(tree.len(), queue.len());

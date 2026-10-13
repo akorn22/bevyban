@@ -4,6 +4,7 @@ use crate::level::ring;
 use crate::reach::ScratchBuffer;
 use crate::state::State;
 use bevyban_core::{Direction, MoveState, Pos, StaticLevel};
+use std::marker::PhantomData;
 use std::num::NonZeroU8;
 
 /// A state reached by pushing one box in one direction, one or more times,
@@ -22,25 +23,53 @@ pub(crate) struct Successor<'a> {
     pub(crate) box_to: Pos,
 }
 
-/// Counters for pushes that `expand` rejected instead of yielding.
+/// Counters of one `expand` call.
 #[derive(Default)]
-pub(crate) struct Pruned {
+pub(crate) struct ExpandCounts {
+    /// Pushes rejected because the box would end up on a dead square.
     pub(crate) dead_square: usize,
+    /// Pushes rejected because they left boxes frozen off a goal.
     pub(crate) freeze: usize,
+    /// Pushes made by tunnel macros after their first push, i.e. states the
+    /// search didn't have to store.
+    pub(crate) tunnel_pushes: usize,
+}
+
+/// Whether `expand` yields several pushes of one box as a single successor.
+pub(crate) trait PushMacros {
+    /// Push a box on through a tunnel, see `ring::is_tunnel_push`.
+    const TUNNELS: bool;
+}
+
+/// Every successor is a single push, so all successors cost the same. BFS
+/// relies on that to find the fewest pushes.
+pub(crate) struct NoMacros;
+
+impl PushMacros for NoMacros {
+    const TUNNELS: bool = false;
+}
+
+/// A box pushed into a tunnel is pushed on until it leaves the tunnel or
+/// can't go on, as one successor with that many pushes.
+pub(crate) struct TunnelMacros;
+
+impl PushMacros for TunnelMacros {
+    const TUNNELS: bool = true;
 }
 
 /// Generates the successors of a state, independent of the search order, so
 /// BFS and A* only differ in their frontier.
-pub(crate) struct Expander {
+pub(crate) struct Expander<M = NoMacros> {
     data: LevelData,
     scratch: ScratchBuffer,
     /// Box cells of the state being expanded, so pushes can be applied to the
     /// state while iterating over them.
     box_cells: Vec<usize>,
     freeze: FreezeCheck,
+    macros: PhantomData<M>,
 }
 
-impl Expander {
+impl<M: PushMacros> Expander<M> {
     pub(crate) fn new(level: &StaticLevel) -> Self {
         let data = LevelData::new(level);
         let scratch = ScratchBuffer::new(data.size());
@@ -50,6 +79,7 @@ impl Expander {
             scratch,
             box_cells: Vec::new(),
             freeze: FreezeCheck::default(),
+            macros: PhantomData,
         }
     }
 
@@ -71,7 +101,8 @@ impl Expander {
     }
 
     /// Calls `on_successor` for every legal push from `state` that doesn't put
-    /// a box on a dead square, in box-index then `Direction::DIRS` order.
+    /// a box on a dead square, in box-index then `Direction::DIRS` order. With
+    /// `TunnelMacros`, a push into a tunnel continues as described there.
     ///
     /// Each push is applied to `state` in place and undone after the callback,
     /// so no successor is cloned. `state` is unchanged when this returns.
@@ -80,13 +111,13 @@ impl Expander {
         &mut self,
         state: &mut State,
         mut on_successor: impl FnMut(Successor<'_>),
-    ) -> Pruned {
+    ) -> ExpandCounts {
         let data = &self.data;
         let (region, mut canonicalizer) =
             self.scratch
                 .player_region(&data.ring, state.boxes(), state.canonical_player());
 
-        let mut pruned = Pruned::default();
+        let mut counts = ExpandCounts::default();
         let parent_player = state.canonical_player();
         let parent_hash = state.zobrist;
 
@@ -119,7 +150,7 @@ impl Expander {
                 }
 
                 if !data.goal_reachable.contains(to) {
-                    pruned.dead_square += 1;
+                    counts.dead_square += 1;
                     continue;
                 }
 
@@ -128,9 +159,16 @@ impl Expander {
                 // Checked before the player region, the most expensive part.
                 if self.freeze.check_for_deadlock(data, state.boxes(), to) {
                     state.move_box(Pos(to), Pos(box_pos), &data.zobrist);
-                    pruned.freeze += 1;
+                    counts.freeze += 1;
                     continue;
                 }
+
+                let (to, pushes) = if M::TUNNELS {
+                    push_through_tunnel(data, &mut self.freeze, state, direction, box_pos, to)
+                } else {
+                    (to, NonZeroU8::MIN)
+                };
+                counts.tunnel_pushes += usize::from(pushes.get() - 1);
 
                 // The new player region can only be built incrementally from
                 // the parent region when the box didn't split it.
@@ -149,7 +187,7 @@ impl Expander {
                 on_successor(Successor {
                     state,
                     push: direction,
-                    pushes: NonZeroU8::MIN,
+                    pushes,
                     from: Pos(from),
                     box_from: Pos(box_pos),
                     box_to: Pos(to),
@@ -162,6 +200,239 @@ impl Expander {
             }
         }
 
-        pruned
+        counts
+    }
+}
+
+/// Pushes the box on `to`, just pushed there from `box_from` in
+/// `direction`, on while the push matches the tunnel pattern. Returns the
+/// box's final cell and the pushes in total, the first one included.
+///
+/// Stopping is always safe, since the state is then yielded like any
+/// other. Going on needs the pattern, the box off a goal, and a push that
+/// `expand` would allow: into a free, live cell without a freeze.
+#[inline]
+fn push_through_tunnel(
+    data: &LevelData,
+    freeze: &mut FreezeCheck,
+    state: &mut State,
+    direction: Direction,
+    box_from: usize,
+    to: usize,
+) -> (usize, NonZeroU8) {
+    let ahead = ring::slot(direction);
+    let (mut player, mut to) = (box_from, to);
+    let mut pushes = NonZeroU8::MIN;
+
+    while pushes.get() < u8::MAX
+        && ring::is_tunnel_push(data.ring.static_free[player], direction)
+        && !data.level.goals.contains(to)
+        && data.ring.static_free[to] & (1 << ahead) != 0
+    {
+        let next = data.ring.idx[to][ahead] as usize;
+        if state.boxes().contains(next) || !data.goal_reachable.contains(next) {
+            break;
+        }
+
+        state.move_box(Pos(to), Pos(next), &data.zobrist);
+        if freeze.check_for_deadlock(data, state.boxes(), next) {
+            state.move_box(Pos(next), Pos(to), &data.zobrist);
+            break;
+        }
+
+        (player, to) = (to, next);
+        pushes = pushes.saturating_add(1);
+    }
+
+    (to, pushes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Expander, NoMacros, PushMacros, TunnelMacros};
+    use crate::level::LevelData;
+    use crate::reach::ScratchBuffer;
+    use bevyban_core::{Direction, parse_sok};
+
+    /// A successor as (box before, push, box after, pushes), cells as (x, y).
+    type Push = ((usize, usize), Direction, (usize, usize), u8);
+
+    /// The successors of the level's start, also checking that each one's
+    /// canonical player matches a full flood fill.
+    fn successors<M: PushMacros>(xsb: &str) -> Vec<Push> {
+        let levels = parse_sok(xsb).unwrap();
+        let (level, start) = levels[0].to_solver_level();
+        let data = LevelData::new(&level);
+        let mut scratch = ScratchBuffer::new(data.size());
+        let mut expander = Expander::<M>::new(&level);
+        let mut state = expander.initial_state(&start);
+
+        let xy = |cell: usize| (cell % level.width, cell / level.width);
+        let mut pushes = Vec::new();
+        expander.expand(&mut state, |successor| {
+            // The player stands where the box was before the last push.
+            let behind = successor
+                .box_to
+                .add_dir(successor.push.opposite(), level.width, level.height)
+                .unwrap();
+            let full = scratch
+                .canonicalizer(&data.ring)
+                .full(successor.state.boxes(), behind);
+            assert_eq!(successor.state.canonical_player(), full);
+
+            pushes.push((
+                xy(successor.box_from.0),
+                successor.push,
+                xy(successor.box_to.0),
+                successor.pushes.get(),
+            ));
+        });
+        pushes
+    }
+
+    #[test]
+    fn pushes_through_a_tunnel_until_it_opens() {
+        // Stops once both cells beside the box are free.
+        let level = "\
+##########
+#####    #
+#@$      #
+#####  . #
+##########
+";
+        assert_eq!(
+            successors::<TunnelMacros>(level),
+            [((2, 2), Direction::Right, (5, 2), 3)]
+        );
+        assert_eq!(
+            successors::<NoMacros>(level),
+            [((2, 2), Direction::Right, (3, 2), 1)]
+        );
+    }
+
+    #[test]
+    fn pushes_on_while_one_side_of_the_box_is_open() {
+        // The box passes (3, 3), which is open to the right, and stops once
+        // the player stands there.
+        let level = "\
+#######
+#.    #
+### ###
+###   #
+###$###
+###@###
+#######
+";
+        assert_eq!(
+            successors::<TunnelMacros>(level),
+            [((3, 4), Direction::Up, (3, 2), 2)]
+        );
+    }
+
+    #[test]
+    fn stops_on_a_goal() {
+        let level = "\
+#######
+#@$.  #
+#######
+";
+        assert_eq!(
+            successors::<TunnelMacros>(level),
+            [((2, 1), Direction::Right, (3, 1), 1)]
+        );
+    }
+
+    #[test]
+    fn stops_before_a_box() {
+        // The box ahead can still be pushed up or down, so this is no freeze.
+        let level = "\
+#########
+#####   #
+#@$  $  #
+#####.. #
+#########
+";
+        assert_eq!(
+            successors::<TunnelMacros>(level),
+            [((2, 2), Direction::Right, (4, 2), 2)]
+        );
+    }
+
+    #[test]
+    fn stops_before_a_freeze() {
+        // At (5, 1), the box would be frozen next to the one on the goal.
+        let level = "\
+########
+#+$   *#
+########
+";
+        assert_eq!(
+            successors::<TunnelMacros>(level),
+            [((2, 1), Direction::Right, (4, 1), 2)]
+        );
+    }
+
+    #[test]
+    fn stops_before_a_dead_corner_of_a_bend() {
+        // The tunnel bends up at (5, 2), a corner the box can't leave.
+        let level = "\
+########
+#  ## ##
+#.@$  ##
+#  #####
+########
+";
+        assert_eq!(
+            successors::<TunnelMacros>(level),
+            [((3, 2), Direction::Right, (4, 2), 1)]
+        );
+    }
+
+    #[test]
+    fn pushes_into_a_bend_whose_corner_is_a_goal() {
+        let level = "\
+########
+#  ## ##
+# @$ .##
+#  #####
+########
+";
+        assert_eq!(
+            successors::<TunnelMacros>(level),
+            [((3, 2), Direction::Right, (5, 2), 2)]
+        );
+    }
+
+    #[test]
+    fn pushes_through_a_tunnel_in_every_direction() {
+        let right = "\
+#########
+#@$    .#
+#########
+";
+        let left = "\
+#########
+#.    $@#
+#########
+";
+        let down = "###\n#@#\n#$#\n# #\n# #\n#.#\n###\n";
+        let up = "###\n#.#\n# #\n# #\n#$#\n#@#\n###\n";
+
+        assert_eq!(
+            successors::<TunnelMacros>(right),
+            [((2, 1), Direction::Right, (7, 1), 5)]
+        );
+        assert_eq!(
+            successors::<TunnelMacros>(left),
+            [((6, 1), Direction::Left, (1, 1), 5)]
+        );
+        assert_eq!(
+            successors::<TunnelMacros>(down),
+            [((1, 2), Direction::Down, (1, 5), 3)]
+        );
+        assert_eq!(
+            successors::<TunnelMacros>(up),
+            [((1, 4), Direction::Up, (1, 1), 3)]
+        );
     }
 }

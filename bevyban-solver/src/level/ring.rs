@@ -22,6 +22,21 @@ pub(crate) const fn slot(dir: Direction) -> usize {
     dir.index() * 2
 }
 
+/// Whether a box just pushed in `dir` can be pushed on right away, given the
+/// `static_free` ring of the cell the player now stands on: both cells beside
+/// the player are walls, and so is at least one cell beside the box (the
+/// player's diagonals ahead). The push then changed nothing for the other
+/// boxes, so this box has to be pushed on anyway, unless it's on a goal.
+/// see: http://sokobano.de/wiki/index.php?title=Solver#Tunnels
+#[inline(always)]
+pub(crate) fn is_tunnel_push(free: u8, dir: Direction) -> bool {
+    let ahead = slot(dir);
+    let is_free = |offset: usize| free & (1 << ((ahead + offset) % 8)) != 0;
+    let player_side_free = is_free(2) || is_free(6);
+    let box_sides_free = is_free(1) && is_free(7);
+    !player_side_free && !box_sides_free
+}
+
 /// Per-cell neighbour tables, so flood fills don't recompute coordinates.
 pub(crate) struct Ring {
     /// Neighbour indices; only meaningful where the matching `static_free` bit is set.
