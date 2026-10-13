@@ -64,7 +64,7 @@ impl NodeId {
 /// themselves, so two different states with the same hash are never merged.
 pub(crate) struct SearchTree<T> {
     packing: BoxPacking,
-    /// Recomputes the hashes of stored states when the table grows.
+    /// Restores the hash of a state loaded from the tree.
     zobrist: Zobrist,
     /// The push that led to each node; the root has none.
     nodes: Vec<Node>,
@@ -72,6 +72,9 @@ pub(crate) struct SearchTree<T> {
     players: Vec<u16>,
     /// Packed boxes of each slot's state, `packing.words` per slot.
     boxes: Vec<u64>,
+    /// Low half of each slot's Zobrist hash (see `table_hash`), so growing the
+    /// table doesn't have to recompute hashes from the packed boxes.
+    hashes: Vec<u32>,
     extra: Vec<T>,
     /// Packed boxes of the state being inserted.
     candidate: Vec<u64>,
@@ -85,11 +88,12 @@ impl<T> SearchTree<T> {
     /// solved, and the box has no bit in the packed form.
     pub(crate) fn new(data: &LevelData, root: &State, extra: T) -> Option<Self> {
         let mut tree = Self {
-            packing: BoxPacking::new(&data.goal_reachable, &data.zobrist),
+            packing: BoxPacking::new(&data.goal_reachable),
             zobrist: data.zobrist.clone(),
             nodes: Vec::new(),
             players: vec![cell_u16(root.canonical_player())],
             boxes: Vec::new(),
+            hashes: vec![root.zobrist.0 as u32],
             extra: vec![extra],
             candidate: Vec::new(),
             table: HashTable::new(),
@@ -97,9 +101,10 @@ impl<T> SearchTree<T> {
         if !tree.packing.pack(root.boxes(), &mut tree.boxes) {
             return None;
         }
-        tree.table.insert_unique(root.zobrist.0, None, |_| {
-            unreachable!("the table is empty, so there is nothing to rehash")
-        });
+        tree.table
+            .insert_unique(table_hash(root.zobrist.0 as u32), None, |_| {
+                unreachable!("the table is empty, so there is nothing to rehash")
+            });
 
         Some(tree)
     }
@@ -146,7 +151,7 @@ impl<T> SearchTree<T> {
             self.packing.pack(state.boxes(), &mut packed) && packed == self.candidate
         });
 
-        let hash = state.zobrist.0;
+        let hash = state.zobrist.0 as u32;
         let (players, boxes, candidate) = (&self.players, &self.boxes, &self.candidate);
         let is_same = |entry: &Option<NodeId>| {
             let other = slot_of(*entry);
@@ -154,7 +159,7 @@ impl<T> SearchTree<T> {
         };
 
         let id = NodeId::from_slot(self.players.len());
-        match self.table.find_mut(hash, is_same) {
+        match self.table.find_mut(table_hash(hash), is_same) {
             Some(entry) => {
                 if !replace(&self.extra[slot_of(*entry)]) {
                     return None;
@@ -162,13 +167,11 @@ impl<T> SearchTree<T> {
                 *entry = Some(id);
             }
             None => {
-                let (packing, zobrist) = (&self.packing, &self.zobrist);
-                let (players, boxes) = (&self.players, &self.boxes);
-                self.table.insert_unique(hash, Some(id), |&entry| {
-                    let slot = slot_of(entry);
-                    let player = usize::from(players[slot]);
-                    zobrist.player[player] ^ packing.hash(&boxes[slot * words..][..words])
-                });
+                let hashes = &self.hashes;
+                self.table
+                    .insert_unique(table_hash(hash), Some(id), |&entry| {
+                        table_hash(hashes[slot_of(entry)])
+                    });
             }
         }
 
@@ -180,6 +183,7 @@ impl<T> SearchTree<T> {
         });
         self.players.push(player);
         self.boxes.extend_from_slice(&self.candidate);
+        self.hashes.push(hash);
         self.extra.push(extra);
         Some(id)
     }
@@ -188,7 +192,7 @@ impl<T> SearchTree<T> {
     /// cheaper path to the state was stored after it.
     pub(crate) fn is_current(&self, node: Option<NodeId>, state: &State) -> bool {
         self.table
-            .find(state.zobrist.0, |&entry| entry == node)
+            .find(table_hash(state.zobrist.0 as u32), |&entry| entry == node)
             .is_some()
     }
 
@@ -211,6 +215,19 @@ impl<T> Index<NodeId> for SearchTree<T> {
     }
 }
 
+/// The table's hash for a state, from the low half of its Zobrist hash, which
+/// is all `SearchTree` stores per state. Duplicates are still found exactly,
+/// as the table compares the states themselves; a shorter hash only means a
+/// few more comparisons.
+///
+/// Multiplying by an odd constant spreads the 32 bits over 64: the low bits
+/// that pick the bucket stay uniform, and the top bits that hashbrown uses as
+/// a tag depend on all 32 bits.
+/// see: https://en.wikipedia.org/wiki/Hash_function#Fibonacci_hashing
+fn table_hash(hash: u32) -> u64 {
+    u64::from(hash).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+}
+
 /// The slot holding the state of `node`.
 fn slot_of(node: Option<NodeId>) -> usize {
     node.map_or(0, |id| id.0.get() as usize)
@@ -228,8 +245,6 @@ struct BoxPacking {
     bit: Vec<u16>,
     /// `cell[bit]`: the inverse of `bit`.
     cell: Vec<u16>,
-    /// `key[bit]`: the Zobrist key of a box on that bit's cell.
-    key: Vec<u64>,
     /// Words per packed box set.
     words: usize,
 }
@@ -237,23 +252,16 @@ struct BoxPacking {
 const NOT_LIVE: u16 = u16::MAX;
 
 impl BoxPacking {
-    fn new(live: &FixedBitSet, zobrist: &Zobrist) -> Self {
+    fn new(live: &FixedBitSet) -> Self {
         let mut bit = vec![NOT_LIVE; live.len()];
         let mut cell = Vec::new();
-        let mut key = Vec::new();
         for live_cell in live.ones() {
             bit[live_cell] = u16::try_from(cell.len()).expect("fewer live cells than u16::MAX");
             cell.push(u16::try_from(live_cell).expect("levels have at most u16::MAX cells"));
-            key.push(zobrist.boxes[live_cell]);
         }
         let words = cell.len().div_ceil(64);
 
-        Self {
-            bit,
-            cell,
-            key,
-            words,
-        }
+        Self { bit, cell, words }
     }
 
     /// Moves a box from `from` to `to` in a packed box set. Both cells must be
@@ -262,11 +270,6 @@ impl BoxPacking {
         let (from, to) = (usize::from(self.bit[from.0]), usize::from(self.bit[to.0]));
         packed[from / 64] &= !(1 << (from % 64));
         packed[to / 64] |= 1 << (to % 64);
-    }
-
-    /// The Zobrist hash of the boxes of a packed box set, without the player.
-    fn hash(&self, packed: &[u64]) -> u64 {
-        self.bits(packed).fold(0, |hash, bit| hash ^ self.key[bit])
     }
 
     /// Appends `boxes` packed to `out`. Appends nothing and returns `false`
@@ -447,8 +450,8 @@ mod tests {
 
     #[test]
     fn table_grows_and_keeps_every_state() {
-        // Enough states to make the table resize, which recomputes the stored
-        // states' hashes from their packed form.
+        // Enough states to make the table resize, which rebuilds the table
+        // from the stored hashes.
         let (data, root) = setup(ROOM);
         let mut tree = SearchTree::new(&data, &root, ()).unwrap();
         let mut ids = Vec::new();
