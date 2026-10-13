@@ -3,11 +3,10 @@ use bevyban_solver::limits::{SearchLimits, StopReason};
 use bevyban_solver::progress::{NoopReporter, ProgressReport, ProgressReporter};
 use bevyban_solver::solver::astar::AStarConfig;
 use bevyban_solver::solver::bfs::BfsConfig;
-use bevyban_solver::solver::{SearchOutcome, SolverConfig};
+use bevyban_solver::solver::{HeuristicKind, SearchOutcome, SolverConfig};
 use std::ops::ControlFlow;
 use std::time::Duration;
 
-/// XSokoban 1 takes over a million expansions, so every limit below hits.
 fn big_level() -> (StaticLevel, MoveState) {
     let levels = parse_sok(
         &std::fs::read_to_string("../bevyban-game/assets/levels/XSokoban_90.xsb").unwrap(),
@@ -19,7 +18,10 @@ fn big_level() -> (StaticLevel, MoveState) {
 fn configs(level: &StaticLevel) -> [SolverConfig<'_>; 2] {
     [
         SolverConfig::Bfs(BfsConfig::new(level)),
-        SolverConfig::AStar(AStarConfig::new(level)),
+        // we explicitly use the simple lower bound heuristic here as it needs way more expansions
+        SolverConfig::AStar(
+            AStarConfig::new(level).with_heuristic(HeuristicKind::SimpleLowerBound),
+        ),
     ]
 }
 
