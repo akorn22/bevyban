@@ -38,6 +38,11 @@ struct Args {
     #[arg(long)]
     no_tunnels: bool,
 
+    /// Make the astar solver push every box, even when a PI-corral would
+    /// limit the pushes to the corral's boxes
+    #[arg(long)]
+    no_corrals: bool,
+
     /// Give up on a level after expanding this many states
     #[arg(long, value_name = "STATES")]
     max_expanded: Option<usize>,
@@ -130,13 +135,15 @@ fn main() {
         time_limit: args.time_limit,
     };
 
-    // logfmt pairs naming the solver, e.g. `solver=astar heuristic=simple tunnels=true`.
+    // logfmt pairs naming the solver, e.g.
+    // `solver=astar heuristic=simple tunnels=true corrals=true`.
     let solver_pairs = match args.solver {
         Solver::Bfs => "solver=bfs".to_string(),
         Solver::AStar => format!(
-            "solver=astar heuristic={} tunnels={}",
+            "solver=astar heuristic={} tunnels={} corrals={}",
             args.heuristic.id(),
-            !args.no_tunnels
+            !args.no_tunnels,
+            !args.no_corrals,
         ),
     };
 
@@ -151,7 +158,8 @@ fn main() {
             Solver::AStar => SolverConfig::AStar(
                 AStarConfig::new(&level)
                     .with_heuristic(args.heuristic)
-                    .with_tunnels(!args.no_tunnels),
+                    .with_tunnels(!args.no_tunnels)
+                    .with_corrals(!args.no_corrals),
             )
             .create(),
         };
