@@ -233,6 +233,10 @@ pub fn spawn_hud(mut commands: Commands) {
         });
 }
 
+/// How far keycap text moves down, in ems, to center capitals on the cap:
+/// measured as 1.5 px at 13 px in a screenshot (2026-10-13).
+const KEYCAP_TEXT_DROP: f32 = 0.11;
+
 /// One cell of the key hints: a keycap and its action.
 pub fn spawn_key_hint(grid: &mut RelatedSpawnerCommands<ChildOf>, key: &str, action: &str) {
     let small_font = || TextFont {
@@ -258,6 +262,13 @@ pub fn spawn_key_hint(grid: &mut RelatedSpawnerCommands<ChildOf>, key: &str, act
             Text::new(key.to_owned()),
             small_font(),
             TextColor(KEY_COLOR),
+            // Fira Code's line box has more room below the baseline (0.31 em)
+            // than above capitals (0.22 em), so they sit high on the keycap.
+            // Moving the text down centers them without resizing the cap.
+            Node {
+                top: px(SMALL_FONT_SIZE * KEYCAP_TEXT_DROP),
+                ..default()
+            },
         ));
         hint.spawn((
             Text::new(action.to_owned()),
