@@ -4,16 +4,20 @@ use crate::level::ring;
 use crate::reach::ScratchBuffer;
 use crate::state::State;
 use bevyban_core::{Direction, MoveState, Pos, StaticLevel};
+use std::num::NonZeroU8;
 
-/// A state reached by one push, with the push that led to it. Only valid
-/// during the callback: `expand` undoes the push afterwards.
+/// A state reached by pushing one box in one direction, one or more times,
+/// with the pushes that led to it. Only valid during the callback: `expand`
+/// undoes the pushes afterwards.
 #[derive(Clone, Copy)]
 pub(crate) struct Successor<'a> {
     pub(crate) state: &'a State,
     pub(crate) push: Direction,
-    /// Where the player stood before the push.
+    /// How often the box was pushed in direction `push`.
+    pub(crate) pushes: NonZeroU8,
+    /// Where the player stood before the first push.
     pub(crate) from: Pos,
-    /// The pushed box's cell before and after the push.
+    /// The pushed box's cell before the first push and after the last.
     pub(crate) box_from: Pos,
     pub(crate) box_to: Pos,
 }
@@ -145,6 +149,7 @@ impl Expander {
                 on_successor(Successor {
                     state,
                     push: direction,
+                    pushes: NonZeroU8::MIN,
                     from: Pos(from),
                     box_from: Pos(box_pos),
                     box_to: Pos(to),

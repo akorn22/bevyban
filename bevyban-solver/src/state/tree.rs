@@ -5,15 +5,17 @@ use crate::state::zobrist::Zobrist;
 use bevyban_core::{Direction, Pos};
 use fixedbitset::FixedBitSet;
 use hashbrown::HashTable;
-use std::num::NonZeroU32;
+use std::num::{NonZeroU8, NonZeroU32};
 use std::ops::Index;
 
-/// One push in the search tree, used to reconstruct the solution. Kept to 8
-/// bytes because the search stores one per visited state.
+/// The pushes that reached a state in the search tree, of one box in `pushes` pushes in the same direction.
+/// Used to reconstruct the solution.
 pub(crate) struct Node {
-    /// Where the player stood before the push, as a cell index.
+    /// Where the player stood before the first push, as a cell index.
     from: u16,
     push: Direction,
+    /// How often the box was pushed.
+    pushes: NonZeroU8,
     parent: Option<NodeId>,
 }
 
@@ -24,6 +26,10 @@ impl Node {
 
     pub(crate) fn push(&self) -> Direction {
         self.push
+    }
+
+    pub(crate) fn pushes(&self) -> NonZeroU8 {
+        self.pushes
     }
 
     pub(crate) fn parent(&self) -> Option<NodeId> {
@@ -120,6 +126,7 @@ impl<T> SearchTree<T> {
         let Successor {
             state,
             push,
+            pushes,
             from,
             box_from,
             box_to,
@@ -168,6 +175,7 @@ impl<T> SearchTree<T> {
         self.nodes.push(Node {
             from: cell_u16(from),
             push,
+            pushes,
             parent,
         });
         self.players.push(player);
@@ -307,6 +315,7 @@ mod tests {
     use crate::state::State;
     use crate::state::expand::Successor;
     use bevyban_core::{Direction, Pos, parse_sok};
+    use std::num::NonZeroU8;
 
     fn setup(xsb: &str) -> (LevelData, State) {
         let levels = parse_sok(xsb).unwrap();
@@ -347,6 +356,7 @@ mod tests {
         Successor {
             state,
             push: Direction::Right,
+            pushes: NonZeroU8::MIN,
             from: Pos(box_from.0 - 1),
             box_from,
             box_to,

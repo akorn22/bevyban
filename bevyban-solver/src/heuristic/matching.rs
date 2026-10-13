@@ -179,13 +179,14 @@ impl SuccessorHeuristic for MatchingSuccessors<'_> {
         let row = row_of_cell[successor.box_from.0];
         debug_assert_eq!(boxes[row], successor.box_from.0);
 
-        // Consistency keeps the successor's estimate at h - 1 or more, and the
-        // parent's assignment reaches h - 1 when the box got one push closer
-        // to its assigned goal.
+        // Consistency keeps the successor's estimate at h - k or more after k
+        // pushes, and the parent's assignment reaches h - k when the box got k
+        // pushes closer to its assigned goal.
+        let pushes = u32::from(successor.pushes.get());
         let goal = parent.col_of(row + 1) - 1;
         let to_goal = |cell: Pos| distance[cell.0 * goals + goal];
-        if to_goal(successor.box_from).checked_sub(1) == Some(to_goal(successor.box_to)) {
-            return Some(self.h - 1);
+        if to_goal(successor.box_from).checked_sub(pushes) == Some(to_goal(successor.box_to)) {
+            return Some(self.h - pushes);
         }
 
         boxes[row] = successor.box_to.0;

@@ -110,7 +110,7 @@ impl<H: Heuristic + Send> SokobanSolver for AStarSolver<H> {
             let pruned = self.expander.expand(&mut state, |successor| {
                 counters.generated += 1;
 
-                let g = g + 1;
+                let g = g + u32::from(successor.pushes.get());
                 let pushes = u16::try_from(g).expect("fewer than u16::MAX pushes");
                 let cheaper = |&best: &u16| pushes < best;
                 let Some(id) = tree.insert(node, &successor, pushes, cheaper) else {

@@ -145,35 +145,37 @@ pub(crate) fn reconstruct_path<T>(
 
     let mut player;
 
+    // `pos` moved `steps` cells in `dir`.
+    let walk = |pos: Pos, dir: Direction, steps: u8| {
+        (0..steps).fold(pos, |pos, _| {
+            pos.add_dir(dir, map.width, map.height)
+                .expect("pushing should not leave the map")
+        })
+    };
+
     loop {
         let node = &nodes[node_id];
 
-        let box_before = node
-            .from()
-            .add_dir(node.push(), map.width, map.height)
-            .expect("box position before push outside map");
+        let box_before = walk(node.from(), node.push(), 1);
+        let box_after = walk(box_before, node.push(), node.pushes().get());
 
-        let box_after = box_before
-            .add_dir(node.push(), map.width, map.height)
-            .expect("box position after push outside map");
-
-        // Undo the push.
-        path.push(node.push().opposite());
+        // Undo the pushes.
+        path.extend(std::iter::repeat_n(
+            node.push().opposite(),
+            node.pushes().get().into(),
+        ));
 
         boxes.set(box_after.0, false);
         boxes.set(box_before.0, true);
 
         player = node.from();
 
-        // Find the movement between this push and its parent.
+        // Find the movement between these pushes and the parent's: the
+        // parent's player ended where its box was before the last push.
         let goal = match node.parent() {
             Some(parent_id) => {
                 let parent = &nodes[parent_id];
-
-                parent
-                    .from()
-                    .add_dir(parent.push(), map.width, map.height)
-                    .expect("parent player position outside map")
+                walk(parent.from(), parent.push(), parent.pushes().get())
             }
 
             // For the root push, the previous player position is
@@ -198,4 +200,61 @@ pub(crate) fn reconstruct_path<T>(
         *dir = dir.opposite();
     }
     path
+}
+
+#[cfg(test)]
+mod tests {
+    use super::reconstruct_path;
+    use crate::level::LevelData;
+    use crate::state::State;
+    use crate::state::expand::Successor;
+    use crate::state::tree::SearchTree;
+    use crate::validate::validate_solution;
+    use bevyban_core::{Direction, Pos, parse_sok};
+    use std::num::NonZeroU8;
+
+    #[test]
+    fn nodes_with_several_pushes_reconstruct_a_valid_solution() {
+        // Push the upper box 3 cells right, walk around to the lower box and
+        // push it 2 cells right.
+        let levels = parse_sok(
+            "\
+########
+#@$  . #
+#  $ . #
+#      #
+########
+",
+        )
+        .unwrap();
+        let (level, start) = levels[0].to_solver_level();
+        let data = LevelData::new(&level);
+        let mut state = State::from_movestate(&start, &data.zobrist, start.player);
+        let mut tree = SearchTree::new(&data, &state, ()).unwrap();
+
+        let cell = |x: usize, y: usize| Pos(y * level.width + x);
+        let mut parent = None;
+        for (from, box_from, box_to, pushes) in [
+            (cell(1, 1), cell(2, 1), cell(5, 1), 3),
+            (cell(2, 2), cell(3, 2), cell(5, 2), 2),
+        ] {
+            state.move_box(box_from, box_to, &data.zobrist);
+            state.set_canonical_player(Pos(box_to.0 - 1), &data.zobrist);
+            let successor = Successor {
+                state: &state,
+                push: Direction::Right,
+                pushes: NonZeroU8::new(pushes).unwrap(),
+                from,
+                box_from,
+                box_to,
+            };
+            parent = tree.insert(parent, &successor, (), |_| false);
+            assert!(parent.is_some());
+        }
+
+        let path = reconstruct_path(parent, &state, start.player, &tree, &level);
+
+        // Walking from (4, 1) to (2, 2) takes 3 moves.
+        assert_eq!(validate_solution(&level, &start, &path), Some((3, 5)));
+    }
 }
