@@ -122,14 +122,14 @@ impl SuccessorHeuristic for SimpleSuccessors<'_> {
 #[cfg(test)]
 mod tests {
     use super::{Heuristic, MinMatching, SimpleLowerBound, SuccessorHeuristic};
-    use crate::state::expand::{Expander, NoMacros, PushMacros, TunnelMacros};
+    use crate::state::expand::Expander;
     use bevyban_core::parse_sok;
     use std::collections::{HashSet, VecDeque};
 
     /// Expands up to `limit` states of every level breadth-first and checks
     /// each successor's estimate against a fresh `evaluate`. Returns how many
     /// successors were deadlocks.
-    fn assert_successors_match_fresh<H: Heuristic, M: PushMacros>(
+    fn assert_successors_match_fresh<H: Heuristic, const TUNNELS: bool>(
         xsb: &str,
         limit: usize,
     ) -> usize {
@@ -137,7 +137,7 @@ mod tests {
 
         for level in parse_sok(xsb).unwrap() {
             let (level, start) = level.to_solver_level();
-            let mut expander = Expander::<M>::new(&level);
+            let mut expander = Expander::<TUNNELS>::new(&level);
             let mut heuristic = H::new(expander.data());
             let mut fresh = H::new(expander.data());
 
@@ -176,8 +176,8 @@ mod tests {
     #[test]
     fn simple_successors_match_fresh() {
         let microban = pack("Microban_155.xsb");
-        assert_successors_match_fresh::<SimpleLowerBound, NoMacros>(&microban, 200);
-        assert_successors_match_fresh::<SimpleLowerBound, TunnelMacros>(&microban, 200);
+        assert_successors_match_fresh::<SimpleLowerBound, false>(&microban, 200);
+        assert_successors_match_fresh::<SimpleLowerBound, true>(&microban, 200);
     }
 
     #[test]
@@ -185,8 +185,8 @@ mod tests {
         let deadlocks = |check: fn(&str, usize) -> usize| {
             check(&pack("Microban_155.xsb"), 200) + check(&pack("XSokoban_90.xsb"), 200)
         };
-        let without = deadlocks(assert_successors_match_fresh::<MinMatching, NoMacros>);
-        let with = deadlocks(assert_successors_match_fresh::<MinMatching, TunnelMacros>);
+        let without = deadlocks(assert_successors_match_fresh::<MinMatching, false>);
+        let with = deadlocks(assert_successors_match_fresh::<MinMatching, true>);
         assert!(
             without > 0 && with > 0,
             "no successor was an unmatchable deadlock"

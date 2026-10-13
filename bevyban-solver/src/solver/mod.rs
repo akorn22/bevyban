@@ -6,7 +6,6 @@ use crate::heuristic::Heuristic;
 use crate::heuristic::{MinMatching, SimpleLowerBound};
 use crate::limits::{SearchLimits, StopReason};
 use crate::progress::{ProgressReport, ProgressReporter};
-use crate::state::expand::{NoMacros, TunnelMacros};
 use astar::{AStarConfig, AStarSolver};
 use bevyban_core::{Direction, MoveState};
 use bfs::{BfsConfig, BfsSolver};
@@ -42,9 +41,9 @@ impl SolverConfig<'_> {
 
 fn astar<H: Heuristic + Send + 'static>(config: &AStarConfig) -> Box<dyn SokobanSolver> {
     if config.tunnels {
-        Box::new(AStarSolver::<H, TunnelMacros>::new(config.level))
+        Box::new(AStarSolver::<H, true>::new(config.level))
     } else {
-        Box::new(AStarSolver::<H, NoMacros>::new(config.level))
+        Box::new(AStarSolver::<H, false>::new(config.level))
     }
 }
 

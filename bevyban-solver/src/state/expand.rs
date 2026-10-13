@@ -4,7 +4,6 @@ use crate::level::ring;
 use crate::reach::ScratchBuffer;
 use crate::state::State;
 use bevyban_core::{Direction, MoveState, Pos, StaticLevel};
-use std::marker::PhantomData;
 use std::num::NonZeroU8;
 
 /// A state reached by pushing one box in one direction, one or more times,
@@ -35,41 +34,25 @@ pub(crate) struct ExpandCounts {
     pub(crate) tunnel_pushes: usize,
 }
 
-/// Whether `expand` yields several pushes of one box as a single successor.
-pub(crate) trait PushMacros {
-    /// Push a box on through a tunnel, see `ring::is_tunnel_push`.
-    const TUNNELS: bool;
-}
-
-/// Every successor is a single push, so all successors cost the same. BFS
-/// relies on that to find the fewest pushes.
-pub(crate) struct NoMacros;
-
-impl PushMacros for NoMacros {
-    const TUNNELS: bool = false;
-}
-
-/// A box pushed into a tunnel is pushed on until it leaves the tunnel or
-/// can't go on, as one successor with that many pushes.
-pub(crate) struct TunnelMacros;
-
-impl PushMacros for TunnelMacros {
-    const TUNNELS: bool = true;
-}
-
 /// Generates the successors of a state, independent of the search order, so
 /// BFS and A* only differ in their frontier.
-pub(crate) struct Expander<M = NoMacros> {
+///
+/// With `TUNNELS`, a box pushed into a tunnel is pushed on until it leaves the
+/// tunnel or can't go on, as one successor with that many pushes (see
+/// `ring::is_tunnel_push`). Without it, every successor is a single push, so
+/// all successors cost the same, which BFS relies on to find the fewest
+/// pushes. A const parameter rather than a field, so the unused branch is
+/// compiled out.
+pub(crate) struct Expander<const TUNNELS: bool = false> {
     data: LevelData,
     scratch: ScratchBuffer,
     /// Box cells of the state being expanded, so pushes can be applied to the
     /// state while iterating over them.
     box_cells: Vec<usize>,
     freeze: FreezeCheck,
-    macros: PhantomData<M>,
 }
 
-impl<M: PushMacros> Expander<M> {
+impl<const TUNNELS: bool> Expander<TUNNELS> {
     pub(crate) fn new(level: &StaticLevel) -> Self {
         let data = LevelData::new(level);
         let scratch = ScratchBuffer::new(data.size());
@@ -79,7 +62,6 @@ impl<M: PushMacros> Expander<M> {
             scratch,
             box_cells: Vec::new(),
             freeze: FreezeCheck::default(),
-            macros: PhantomData,
         }
     }
 
@@ -102,7 +84,7 @@ impl<M: PushMacros> Expander<M> {
 
     /// Calls `on_successor` for every legal push from `state` that doesn't put
     /// a box on a dead square, in box-index then `Direction::DIRS` order. With
-    /// `TunnelMacros`, a push into a tunnel continues as described there.
+    /// `TUNNELS`, a push into a tunnel continues as described on `Expander`.
     ///
     /// Each push is applied to `state` in place and undone after the callback,
     /// so no successor is cloned. `state` is unchanged when this returns.
@@ -163,7 +145,7 @@ impl<M: PushMacros> Expander<M> {
                     continue;
                 }
 
-                let (to, pushes) = if M::TUNNELS {
+                let (to, pushes) = if TUNNELS {
                     push_through_tunnel(data, &mut self.freeze, state, direction, box_pos, to)
                 } else {
                     (to, NonZeroU8::MIN)
@@ -249,7 +231,7 @@ fn push_through_tunnel(
 
 #[cfg(test)]
 mod tests {
-    use super::{Expander, NoMacros, PushMacros, TunnelMacros};
+    use super::Expander;
     use crate::level::LevelData;
     use crate::reach::ScratchBuffer;
     use bevyban_core::{Direction, parse_sok};
@@ -259,12 +241,12 @@ mod tests {
 
     /// The successors of the level's start, also checking that each one's
     /// canonical player matches a full flood fill.
-    fn successors<M: PushMacros>(xsb: &str) -> Vec<Push> {
+    fn successors<const TUNNELS: bool>(xsb: &str) -> Vec<Push> {
         let levels = parse_sok(xsb).unwrap();
         let (level, start) = levels[0].to_solver_level();
         let data = LevelData::new(&level);
         let mut scratch = ScratchBuffer::new(data.size());
-        let mut expander = Expander::<M>::new(&level);
+        let mut expander = Expander::<TUNNELS>::new(&level);
         let mut state = expander.initial_state(&start);
 
         let xy = |cell: usize| (cell % level.width, cell / level.width);
@@ -301,11 +283,11 @@ mod tests {
 ##########
 ";
         assert_eq!(
-            successors::<TunnelMacros>(level),
+            successors::<true>(level),
             [((2, 2), Direction::Right, (5, 2), 3)]
         );
         assert_eq!(
-            successors::<NoMacros>(level),
+            successors::<false>(level),
             [((2, 2), Direction::Right, (3, 2), 1)]
         );
     }
@@ -324,7 +306,7 @@ mod tests {
 #######
 ";
         assert_eq!(
-            successors::<TunnelMacros>(level),
+            successors::<true>(level),
             [((3, 4), Direction::Up, (3, 2), 2)]
         );
     }
@@ -337,7 +319,7 @@ mod tests {
 #######
 ";
         assert_eq!(
-            successors::<TunnelMacros>(level),
+            successors::<true>(level),
             [((2, 1), Direction::Right, (3, 1), 1)]
         );
     }
@@ -353,7 +335,7 @@ mod tests {
 #########
 ";
         assert_eq!(
-            successors::<TunnelMacros>(level),
+            successors::<true>(level),
             [((2, 2), Direction::Right, (4, 2), 2)]
         );
     }
@@ -367,7 +349,7 @@ mod tests {
 ########
 ";
         assert_eq!(
-            successors::<TunnelMacros>(level),
+            successors::<true>(level),
             [((2, 1), Direction::Right, (4, 1), 2)]
         );
     }
@@ -383,7 +365,7 @@ mod tests {
 ########
 ";
         assert_eq!(
-            successors::<TunnelMacros>(level),
+            successors::<true>(level),
             [((3, 2), Direction::Right, (4, 2), 1)]
         );
     }
@@ -398,7 +380,7 @@ mod tests {
 ########
 ";
         assert_eq!(
-            successors::<TunnelMacros>(level),
+            successors::<true>(level),
             [((3, 2), Direction::Right, (5, 2), 2)]
         );
     }
@@ -419,20 +401,17 @@ mod tests {
         let up = "###\n#.#\n# #\n# #\n#$#\n#@#\n###\n";
 
         assert_eq!(
-            successors::<TunnelMacros>(right),
+            successors::<true>(right),
             [((2, 1), Direction::Right, (7, 1), 5)]
         );
         assert_eq!(
-            successors::<TunnelMacros>(left),
+            successors::<true>(left),
             [((6, 1), Direction::Left, (1, 1), 5)]
         );
         assert_eq!(
-            successors::<TunnelMacros>(down),
+            successors::<true>(down),
             [((1, 2), Direction::Down, (1, 5), 3)]
         );
-        assert_eq!(
-            successors::<TunnelMacros>(up),
-            [((1, 4), Direction::Up, (1, 1), 3)]
-        );
+        assert_eq!(successors::<true>(up), [((1, 4), Direction::Up, (1, 1), 3)]);
     }
 }

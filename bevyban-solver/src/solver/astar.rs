@@ -4,7 +4,7 @@ use crate::heuristic::{Heuristic, HeuristicKind, SuccessorHeuristic};
 use crate::limits::SearchLimits;
 use crate::progress::ProgressReporter;
 use crate::reach::path::reconstruct_path;
-use crate::state::expand::{Expander, PushMacros};
+use crate::state::expand::Expander;
 use crate::state::tree::{NodeId, SearchTree};
 use bevyban_core::{MoveState, StaticLevel};
 
@@ -40,14 +40,15 @@ impl<'a> AStarConfig<'a> {
 /// A* over push states with `g` = pushes so far and `f = g + h`. With an
 /// admissible heuristic the first solution found uses the fewest pushes, like
 /// BFS, but far fewer states are expanded. A successor can be several pushes
-/// at once (see `PushMacros`), so `g` grows by its push count, not by one.
+/// at once (tunnel macros, see `Expander`), so `g` grows by its push count, not
+/// by one.
 /// see: https://en.wikipedia.org/wiki/A*_search_algorithm
-pub(crate) struct AStarSolver<H, M> {
-    expander: Expander<M>,
+pub(crate) struct AStarSolver<H, const TUNNELS: bool> {
+    expander: Expander<TUNNELS>,
     heuristic: H,
 }
 
-impl<H: Heuristic, M: PushMacros> AStarSolver<H, M> {
+impl<H: Heuristic, const TUNNELS: bool> AStarSolver<H, TUNNELS> {
     pub(crate) fn new(level: &StaticLevel) -> Self {
         let expander = Expander::new(level);
         let heuristic = H::new(expander.data());
@@ -59,7 +60,7 @@ impl<H: Heuristic, M: PushMacros> AStarSolver<H, M> {
     }
 }
 
-impl<H: Heuristic + Send, M: PushMacros + Send> SokobanSolver for AStarSolver<H, M> {
+impl<H: Heuristic + Send, const TUNNELS: bool> SokobanSolver for AStarSolver<H, TUNNELS> {
     fn solve(
         &mut self,
         initial: &MoveState,
