@@ -120,20 +120,17 @@ pub fn spawn_from_ir(commands: &mut Commands, ir: &LevelIR) {
                         spawn_goal(parent, pos, ir.width, ir.height);
                     }
 
-                    Tile::Floor(e) => {
-                        match e {
-                            Occupant::Box => {
-                                let e = spawn_box(parent, pos, ir.width, ir.height);
-                                boxes.insert(Pos(idx), e);
-                            }
-                            Occupant::Player => {
-                                spawn_player(parent, pos, ir.width, ir.height);
-                                player = Pos(idx);
-                            }
-                            Occupant::None => {}
+                    Tile::Floor(e) => match e {
+                        Occupant::Box => {
+                            let e = spawn_box(parent, pos, ir.width, ir.height);
+                            boxes.insert(Pos(idx), e);
                         }
-                        spawn_floor(parent, pos, ir.width, ir.height);
-                    }
+                        Occupant::Player => {
+                            spawn_player(parent, pos, ir.width, ir.height);
+                            player = Pos(idx);
+                        }
+                        Occupant::None => {}
+                    },
                 }
             }
         }
