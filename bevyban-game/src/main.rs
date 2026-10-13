@@ -8,7 +8,10 @@ pub mod solver;
 pub mod spawner;
 pub mod ui;
 
-use crate::chooser::{Selection, chooser_input, spawn_chooser, update_chooser, update_preview};
+use crate::chooser::{
+    Selection, chooser_input, fit_chooser, spawn_chooser, update_chooser, update_chooser_key_hints,
+    update_preview,
+};
 use crate::components::{BoxTile, Player, ProgressText};
 use crate::input::typed;
 use crate::loader::{LevelPack, SokobanLevelLoader, discover_level_packs_in_dir};
@@ -84,7 +87,13 @@ fn main() {
                 (replay_input, replay_pace_input, update_replay_text)
                     .run_if(in_state(Mode::Replaying)),
                 execute_solution.run_if(in_state(Replay::Running)),
-                (chooser_input, update_chooser, update_preview)
+                (
+                    chooser_input,
+                    update_chooser,
+                    update_preview,
+                    update_chooser_key_hints,
+                    fit_chooser,
+                )
                     .chain()
                     .run_if(in_state(Choosing)),
                 update_key_hints,

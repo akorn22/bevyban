@@ -29,7 +29,8 @@ pub const FONT_SIZE: f32 = 15.0;
 pub const SMALL_FONT_SIZE: f32 = 13.0;
 
 /// `(key, action)` pairs shown in the bottom bar in `mode`, laid out in
-/// `KEY_HINT_ROWS` rows of `KEY_HINT_COLUMNS`.
+/// `KEY_HINT_ROWS` rows of `KEY_HINT_COLUMNS`. The chooser overlay shows its
+/// own, see `chooser_key_hints`.
 pub fn key_hints(mode: Mode) -> &'static [(&'static str, &'static str)] {
     match mode {
         Mode::Playing => &[
@@ -49,7 +50,14 @@ pub fn key_hints(mode: Mode) -> &'static [(&'static str, &'static str)] {
             ("Space", "pause"),
             ("+/-", "speed"),
         ],
-        Mode::Choosing(List::Packs) => &[
+        Mode::Choosing(_) => &[],
+    }
+}
+
+/// `(key, action)` pairs shown in the chooser overlay for `list`.
+pub fn chooser_key_hints(list: List) -> &'static [(&'static str, &'static str)] {
+    match list {
+        List::Packs => &[
             ("Enter", "open"),
             ("Esc", "close"),
             ("j/k", "move"),
@@ -57,7 +65,7 @@ pub fn key_hints(mode: Mode) -> &'static [(&'static str, &'static str)] {
             ("0-9", "go to"),
             ("G", "levels"),
         ],
-        Mode::Choosing(List::Levels) => &[
+        List::Levels => &[
             ("Enter", "play"),
             ("Esc", "close"),
             ("j/k", "move"),

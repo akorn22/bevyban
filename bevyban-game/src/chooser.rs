@@ -5,11 +5,16 @@
 //! entities for the rows that fit and fills them with the part of the list
 //! scrolled into view.
 
+use crate::components::HudBar;
 use crate::loader::LevelPack;
 use crate::mode::{Choosing, List, Mode};
 use crate::resources::{CurrentLevelPack, LevelPacks, TargetLevel, TargetLevelPack};
-use crate::spawner::{BOX_COLOR, FLOOR_COLOR, GOAL_COLOR, PLAYER_COLOR, WALL_COLOR};
-use crate::ui::{FONT_SIZE, HINT_COLOR, SEPARATOR, SMALL_FONT_SIZE, author_without_title};
+use crate::spawner::{
+    BOX_COLOR, FLOOR_COLOR, GOAL_COLOR, PLAYER_COLOR, WALL_COLOR, spawn_key_hint,
+};
+use crate::ui::{
+    FONT_SIZE, HINT_COLOR, SEPARATOR, SMALL_FONT_SIZE, author_without_title, chooser_key_hints,
+};
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::prelude::*;
@@ -20,6 +25,10 @@ const ROW_HEIGHT: f32 = 22.0;
 const BACKDROP_COLOR: Color = Color::srgba(0.0, 0.0, 0.0, 0.8);
 const PANEL_COLOR: Color = Color::srgb(0.12, 0.12, 0.14);
 const CURSOR_COLOR: Color = Color::srgb(0.25, 0.25, 0.32);
+/// The line between the panel's content and its key hints.
+const RULE_COLOR: Color = Color::srgb(0.2, 0.2, 0.24);
+/// Space between the panel and the HUD bars or window edges.
+const PANEL_MARGIN: f32 = 12.0;
 /// Largest tile of the level drawing, in logical pixels.
 const MAX_PREVIEW_TILE: f32 = 28.0;
 
@@ -101,6 +110,15 @@ pub struct PreviewArea;
 #[derive(Component)]
 pub struct PreviewCaption;
 
+/// Marker for the backdrop, which darkens the whole window, HUD bars
+/// included, and keeps the panel between the bars.
+#[derive(Component)]
+pub struct ChooserBackdrop;
+
+/// Marker for the overlay's key hints, at the bottom of the panel.
+#[derive(Component)]
+pub struct ChooserKeyHints;
+
 fn font(size: f32) -> TextFont {
     TextFont {
         font_size: FontSize::Px(size),
@@ -111,25 +129,29 @@ fn font(size: f32) -> TextFont {
 pub fn spawn_chooser(mut commands: Commands) {
     commands
         .spawn((
+            // The panel's keys are the only ones that apply, so the HUD bars
+            // are darkened too; the padding keeps the panel between them (see
+            // `fit_chooser`).
             Node {
                 position_type: PositionType::Absolute,
                 width: percent(100),
                 height: percent(100),
                 justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
+                padding: UiRect::all(px(PANEL_MARGIN)),
                 ..default()
             },
             BackgroundColor(BACKDROP_COLOR),
             GlobalZIndex(10),
             DespawnOnExit(Choosing),
+            ChooserBackdrop,
         ))
         .with_children(|backdrop| {
             backdrop
                 .spawn((
                     Node {
-                        width: percent(94),
+                        width: percent(100),
                         max_width: px(1000),
-                        height: percent(84),
+                        height: percent(100),
                         flex_direction: FlexDirection::Column,
                         padding: UiRect::all(px(12)),
                         row_gap: px(8),
@@ -184,7 +206,81 @@ pub fn spawn_chooser(mut commands: Commands) {
                                 ));
                             });
                         });
+                    // The overlay's keys below a thin rule, see
+                    // `update_chooser_key_hints`.
+                    panel.spawn((
+                        Node {
+                            height: px(1),
+                            flex_shrink: 0.0,
+                            ..default()
+                        },
+                        BackgroundColor(RULE_COLOR),
+                    ));
+                    panel.spawn((
+                        Node {
+                            flex_wrap: FlexWrap::Wrap,
+                            column_gap: px(14),
+                            row_gap: px(4),
+                            flex_shrink: 0.0,
+                            ..default()
+                        },
+                        ChooserKeyHints,
+                    ));
                 });
+        });
+}
+
+/// Keeps the panel between the HUD bars, whose heights change with the
+/// window (the bottom one wraps), so it never covers them.
+pub fn fit_chooser(
+    bars: Query<(&HudBar, &ComputedNode)>,
+    mut backdrop: Query<&mut Node, With<ChooserBackdrop>>,
+) {
+    let Ok(mut node) = backdrop.single_mut() else {
+        return;
+    };
+    let (mut top, mut bottom) = (px(PANEL_MARGIN), px(PANEL_MARGIN));
+    for (bar, computed) in &bars {
+        let height = px(computed.size().y * computed.inverse_scale_factor() + PANEL_MARGIN);
+        match bar {
+            HudBar::Top => top = height,
+            HudBar::Bottom => bottom = height,
+        }
+    }
+    // Only write on change, so change detection stays quiet.
+    if node.padding.top != top || node.padding.bottom != bottom {
+        node.padding.top = top;
+        node.padding.bottom = bottom;
+    }
+}
+
+/// Shows the keys of the open list at the bottom of the panel.
+pub fn update_chooser_key_hints(
+    mode: Res<State<Mode>>,
+    grid: Query<Entity, With<ChooserKeyHints>>,
+    mut shown: Local<Option<(Entity, List)>>,
+    mut commands: Commands,
+) {
+    let Mode::Choosing(list) = *mode.get() else {
+        return;
+    };
+    let Ok(grid) = grid.single() else {
+        return;
+    };
+    // The grid entity is part of the key: the overlay is new each time it
+    // opens.
+    if *shown == Some((grid, list)) {
+        return;
+    }
+    *shown = Some((grid, list));
+
+    commands
+        .entity(grid)
+        .despawn_children()
+        .with_children(|grid| {
+            for &(key, action) in chooser_key_hints(list) {
+                spawn_key_hint(grid, key, action);
+            }
         });
 }
 
@@ -460,7 +556,10 @@ pub fn update_preview(
         return;
     };
 
-    let size = area_node.size() * area_node.inverse_scale_factor();
+    // Physical pixels: the preview is laid out in whole ones, so every border
+    // comes out equally wide (UI units can fall between pixels).
+    let to_ui = area_node.inverse_scale_factor();
+    let size = area_node.size();
     let level = highlighted(shown, &selection, &packs, &assets);
     // The area entity is part of the key: the overlay is new each time it
     // opens.
@@ -478,7 +577,7 @@ pub fn update_preview(
 
     let tile = (size.x / level.width as f32)
         .min(size.y / level.height as f32)
-        .min(MAX_PREVIEW_TILE)
+        .min(MAX_PREVIEW_TILE / to_ui)
         .floor();
     if tile < 2.0 {
         return;
@@ -486,53 +585,65 @@ pub fn update_preview(
 
     commands.entity(area).with_children(|area| {
         area.spawn(Node {
-            width: px(tile * level.width as f32),
-            height: px(tile * level.height as f32),
+            width: px(tile * level.width as f32 * to_ui),
+            height: px(tile * level.height as f32 * to_ui),
             ..default()
         })
         .with_children(|board| {
             for (index, &cell) in level.tiles.iter().enumerate() {
                 let (x, y) = (index % level.width, index / level.width);
-                spawn_preview_tile(board, cell, Vec2::new(x as f32, y as f32) * tile, tile);
+                let at = Vec2::new(x as f32, y as f32) * tile;
+                spawn_preview_tile(board, cell, at, tile, to_ui);
             }
         });
     });
 }
 
 /// One tile, layered like in the game: floor, goal, then a box or the player.
-fn spawn_preview_tile(board: &mut ChildSpawnerCommands, cell: Tile, at: Vec2, tile: f32) {
+/// Spawns the squares of one cell. `at` and `tile` are in whole physical
+/// pixels, and so is every inset, so equal borders stay equal; `to_ui`
+/// converts them to UI units.
+fn spawn_preview_tile(
+    board: &mut ChildSpawnerCommands,
+    cell: Tile,
+    at: Vec2,
+    tile: f32,
+    to_ui: f32,
+) {
     let (base, goal, occupant) = match cell {
         Tile::Outside => return,
         Tile::Wall => (WALL_COLOR, false, Occupant::None),
         Tile::Floor(occupant) => (FLOOR_COLOR, false, occupant),
         Tile::Goal(occupant) => (FLOOR_COLOR, true, occupant),
     };
-    // Sizes as in the game, relative to its 48 pixel tiles.
-    let square = |color: Color, fraction: f32| {
-        let side = tile * fraction;
+    // Insets as in the game, relative to its 48 pixel tiles, rounded to
+    // whole pixels; the gap between tiles is at least one.
+    let square = |color: Color, inset_of_48: f32| {
+        let inset = (tile * inset_of_48 / 48.0).round().max(1.0);
+        let side = tile - 2.0 * inset;
         (
             Node {
                 position_type: PositionType::Absolute,
-                left: px(at.x + (tile - side) / 2.0),
-                top: px(at.y + (tile - side) / 2.0),
-                width: px(side),
-                height: px(side),
+                left: px((at.x + inset) * to_ui),
+                top: px((at.y + inset) * to_ui),
+                width: px(side * to_ui),
+                height: px(side * to_ui),
                 ..default()
             },
             BackgroundColor(color),
         )
     };
 
-    board.spawn(square(base, 46.0 / 48.0));
+    board.spawn(square(base, 1.0));
     if goal {
-        board.spawn(square(GOAL_COLOR, 42.0 / 48.0));
+        board.spawn(square(GOAL_COLOR, 3.0));
     }
     match occupant {
         Occupant::Box => {
-            board.spawn(square(BOX_COLOR, 36.0 / 48.0));
+            board.spawn(square(BOX_COLOR, 6.0));
         }
         Occupant::Player => {
-            board.spawn(square(PLAYER_COLOR, 36.0 / 48.0));
+            board.spawn(square(PLAYER_COLOR, 6.0));
         }
         Occupant::None => {}
     }
