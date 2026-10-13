@@ -1,4 +1,4 @@
-use bevyban_core::{decode_pack, parse_sok};
+use bevyban_core::{decode_pack, parse_sok, to_lurd};
 use bevyban_solver::limits::SearchLimits;
 use bevyban_solver::progress::NoopReporter;
 use bevyban_solver::solver::HeuristicKind;
@@ -55,6 +55,11 @@ struct Args {
     /// Give up on a level after this many seconds
     #[arg(long, value_name = "SECONDS", value_parser = parse_seconds)]
     time_limit: Option<Duration>,
+
+    /// Add each solution to its line as `solution=...`, in LURD notation
+    /// (pushes in upper case)
+    #[arg(long)]
+    print_solution: bool,
 }
 
 fn heuristic_parser() -> impl TypedValueParser<Value = HeuristicKind> {
@@ -178,8 +183,15 @@ fn main() {
 
         let outcome = Outcome::check(&level, &init, &result.outcome);
 
+        let solution = result
+            .solution()
+            .filter(|_| args.print_solution)
+            .and_then(|steps| to_lurd(&level, &init, steps).ok())
+            .map(|lurd| format!(" solution={lurd}"))
+            .unwrap_or_default();
+
         println!(
-            "level={level_number} {solver_pairs} {outcome} {}",
+            "level={level_number} {solver_pairs} {outcome} {}{solution}",
             result.stats
         );
     }
