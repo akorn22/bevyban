@@ -39,6 +39,7 @@ pub fn key_hints(mode: Mode) -> &'static [(&'static str, &'static str)] {
             ("E", "heuristic"),
             ("U", "undo"),
             ("R", "reset"),
+            ("F", "push"),
             ("N/M", "level"),
             ("P", "packs"),
             ("G", "levels"),
@@ -76,7 +77,7 @@ pub fn chooser_key_hints(list: List) -> &'static [(&'static str, &'static str)] 
         ],
     }
 }
-pub const KEY_HINT_COLUMNS: u16 = 4;
+pub const KEY_HINT_COLUMNS: u16 = 5;
 /// Fixed, so the bottom bar keeps its height when the hints change.
 pub const KEY_HINT_ROWS: u16 = 2;
 pub const KEY_HINT_ROW_HEIGHT: f32 = 18.0;
