@@ -37,6 +37,11 @@ pub const PLAYER_SIDE_COLOR: Color = Color::srgb_u8(0x4a, 0x68, 0xc2);
 pub const PLAYER_OUTLINE_COLOR: Color = Color::srgb_u8(0x24, 0x38, 0x7a);
 pub const PLAYER_EYE_COLOR: Color = Color::srgb_u8(0x15, 0x1a, 0x2e);
 pub const SHADOW_COLOR: Color = Color::srgba(0.0, 0.0, 0.0, 0.4);
+/// PI-corrals: their outline and box rings, and the area's tint at 16%.
+pub const CORRAL_COLOR: Color = Color::srgb_u8(0xb4, 0x8c, 0xff);
+pub const CORRAL_TINT_COLOR: Color = Color::srgba_u8(0xb4, 0x8c, 0xff, 0x29);
+/// A corral box's dashed ring, between the crate and the cell's edge.
+pub const CORRAL_RING_INSET: Inset = Inset::new(3.0);
 /// Frozen boxes: their rings, the links between them and their badge.
 pub const FREEZE_COLOR: Color = Color::srgb_u8(0xff, 0x5a, 0x5a);
 /// Behind the crate like the pick outline, but a little wider.
@@ -193,6 +198,60 @@ pub enum Shape {
     /// A bar from the cell's center to the next cell's, as a child of the
     /// cell, see `link`.
     Link(Toward),
+    /// One of the dashes along a side of a square, as a child of the cell,
+    /// see `dash`.
+    Dash {
+        inset: Inset,
+        side: Side,
+        index: usize,
+    },
+}
+
+/// A side of a square.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Side {
+    Top,
+    Bottom,
+    Left,
+    Right,
+}
+
+impl Side {
+    pub const ALL: [Side; 4] = [Side::Top, Side::Bottom, Side::Left, Side::Right];
+}
+
+/// How many dashes a side of a dashed square has, see `dash`.
+pub const DASHES: usize = 4;
+
+/// Dash `index` of `DASHES` along `side` of the square `inset` in: each an
+/// eighth of the side long, evenly spaced, `tile / 24` thick, in whole
+/// pixels.
+pub fn dash(tile: f32, inset: Inset, side: Side, index: usize) -> PixelRect {
+    let square = square(tile, inset);
+    let thickness = (tile / 24.0).round().max(1.0);
+    let length = (square.width / 8.0).round().max(1.0);
+    let along = ((2 * index) as f32 + 0.5) * square.width / 8.0;
+    let start = along.round();
+    match side {
+        Side::Top | Side::Bottom => PixelRect {
+            x: square.x + start,
+            y: match side {
+                Side::Top => square.y,
+                _ => square.y + square.height - thickness,
+            },
+            width: length,
+            height: thickness,
+        },
+        Side::Left | Side::Right => PixelRect {
+            x: match side {
+                Side::Left => square.x,
+                _ => square.x + square.width - thickness,
+            },
+            y: square.y + start,
+            width: thickness,
+            height: length,
+        },
+    }
 }
 
 /// The neighbouring cell a `Shape::Link` reaches.
@@ -235,6 +294,7 @@ impl Shape {
             } => strip(tile, inset, edge, height),
             Shape::BracketArm(index) => bracket_arms(tile)[index],
             Shape::Link(toward) => link(tile, toward),
+            Shape::Dash { inset, side, index } => dash(tile, inset, side, index),
         }
     }
 }
@@ -482,7 +542,8 @@ fn rounded_square(half: f32, corner: f32) -> Mesh {
 #[cfg(test)]
 mod tests {
     use super::{
-        BOX_FILL_INSET, Edge, PixelRect, StripHeight, Toward, WALL_INSET, bracket_arms, link, strip,
+        BOX_FILL_INSET, CORRAL_RING_INSET, DASHES, Edge, FLOOR_INSET, PixelRect, Side, StripHeight,
+        Toward, WALL_INSET, bracket_arms, dash, link, square, strip,
     };
 
     fn inside(rect: PixelRect, tile: f32) -> bool {
@@ -490,6 +551,40 @@ mod tests {
             && rect.y >= 0.0
             && rect.x + rect.width <= tile
             && rect.y + rect.height <= tile
+    }
+
+    #[test]
+    fn dashes_are_whole_pixels_on_their_side() {
+        // Below about 16 pixels, a side is too short for four dashes with
+        // gaps, and they merge into a line.
+        for tile in [16.0, 23.0, 48.0, 61.0, 96.0] {
+            for inset in [FLOOR_INSET, CORRAL_RING_INSET] {
+                let square = square(tile, inset);
+                for side in Side::ALL {
+                    let dashes: Vec<PixelRect> =
+                        (0..DASHES).map(|i| dash(tile, inset, side, i)).collect();
+                    for d in &dashes {
+                        for value in [d.x, d.y, d.width, d.height] {
+                            assert_eq!(value.fract(), 0.0, "{d:?} at {tile} px");
+                        }
+                        assert!(d.x >= square.x && d.y >= square.y, "{d:?} at {tile} px");
+                        assert!(
+                            d.x + d.width <= square.x + square.width,
+                            "{d:?} at {tile} px"
+                        );
+                        assert!(
+                            d.y + d.height <= square.y + square.height,
+                            "{d:?} at {tile} px"
+                        );
+                    }
+                    // Apart from each other, in order.
+                    for pair in dashes.windows(2) {
+                        let (a, b) = (pair[0], pair[1]);
+                        assert!(a.x + a.width < b.x || a.y + a.height < b.y, "{a:?} {b:?}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

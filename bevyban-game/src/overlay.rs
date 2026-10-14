@@ -6,12 +6,12 @@ use crate::components::{HudBar, LevelRoot};
 use crate::grid_to_world;
 use crate::input::typed;
 use crate::look::{
-    DEAD_COLOR, DEAD_HATCH_COLOR, FLOOR_INSET, FREEZE_COLOR, FREEZE_RING_INSET, LABEL_COLOR, Shape,
-    Toward, square,
+    CORRAL_COLOR, CORRAL_RING_INSET, CORRAL_TINT_COLOR, DASHES, DEAD_COLOR, DEAD_HATCH_COLOR,
+    FLOOR_INSET, FREEZE_COLOR, FREEZE_RING_INSET, LABEL_COLOR, Shape, Side, Toward, square,
 };
 use crate::mode::Mode;
 use crate::resources::{DynamicLevel, StaticLevel, TilePixels};
-use crate::spawner::{KEYCAP_TEXT_DROP, TILE_SIZE, Z_BOX, Z_FLOOR, Z_WALL};
+use crate::spawner::{KEYCAP_TEXT_DROP, TILE_SIZE, Z_BOX, Z_FLOOR, Z_GOAL, Z_WALL};
 use crate::ui::{
     BAR_COLOR, BOTTOM_BAR_HEIGHT, FONT_SIZE, HINT_COLOR, KEY_COLOR, KEYCAP_COLOR, RIGHT_PANEL_GAP,
     SMALL_FONT_SIZE, TOP_BAR_HEIGHT,
@@ -21,8 +21,8 @@ use bevy::image::ImageSampler;
 use bevy::input::keyboard::Key;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-use bevyban_core::{MoveState, Pos};
-use bevyban_solver::analysis::Analysis;
+use bevyban_core::{Direction, MoveState, Pos};
+use bevyban_solver::analysis::{Analysis, Corral};
 
 pub struct OverlayPlugin;
 
@@ -49,6 +49,12 @@ impl Plugin for OverlayPlugin {
                             resource_changed::<Layers>.or_else(resource_changed::<LevelAnalysis>),
                         ),
                     ),
+                    show_corral.after(analyse).run_if(
+                        resource_exists::<PositionAnalysis>.and_then(
+                            resource_changed::<Layers>
+                                .or_else(resource_changed::<PositionAnalysis>),
+                        ),
+                    ),
                     show_frozen_boxes.after(analyse).run_if(
                         resource_exists::<PositionAnalysis>.and_then(
                             resource_changed::<Layers>
@@ -69,11 +75,12 @@ impl Plugin for OverlayPlugin {
 pub enum Layer {
     DeadSquares,
     FrozenBoxes,
+    Corral,
 }
 
 impl Layer {
     /// In panel order; a layer's number is its place here, from 1.
-    pub const ALL: [Layer; 2] = [Layer::DeadSquares, Layer::FrozenBoxes];
+    pub const ALL: [Layer; 3] = [Layer::DeadSquares, Layer::FrozenBoxes, Layer::Corral];
 
     fn index(self) -> usize {
         self as usize
@@ -83,14 +90,16 @@ impl Layer {
         match self {
             Layer::DeadSquares => "Dead squares",
             Layer::FrozenBoxes => "Freeze deadlocks",
+            Layer::Corral => "PI-corrals",
         }
     }
 
-    /// The color the layer is drawn in, for its swatch in the panel.
+    /// The colour the layer is drawn in, for its swatch in the panel.
     fn color(self) -> Color {
         match self {
             Layer::DeadSquares => DEAD_COLOR,
             Layer::FrozenBoxes => FREEZE_COLOR,
+            Layer::Corral => CORRAL_COLOR,
         }
     }
 }
@@ -138,12 +147,15 @@ pub struct LevelAnalysis(pub Analysis);
 pub struct PositionAnalysis {
     /// Boxes that can never move again, in cell order.
     frozen: Vec<Pos>,
+    /// The PI-corral the solver would deal with first, if any.
+    corral: Option<Corral>,
 }
 
 impl PositionAnalysis {
     fn new(analysis: &mut Analysis, state: &MoveState) -> Self {
         Self {
             frozen: analysis.frozen_boxes(state),
+            corral: analysis.pi_corral(state),
         }
     }
 }
@@ -288,6 +300,84 @@ fn show_dead_squares(
                 // On the floor, under everything else.
                 Transform::from_translation(grid_to_world(cell.0, width, height, Z_FLOOR + 0.2)),
             ));
+        }
+    });
+}
+
+/// Marks the PI-corral on the board: its area, outline and boxes.
+#[derive(Component)]
+struct CorralMark;
+
+/// Tints the corral's area, outlines it with dashes where it meets the
+/// rest of the board, and rings its boxes with dashes.
+fn show_corral(
+    layers: Res<Layers>,
+    position: Res<PositionAnalysis>,
+    static_lvl: Res<StaticLevel>,
+    marks: Query<Entity, With<CorralMark>>,
+    root: Query<Entity, With<LevelRoot>>,
+    mut commands: Commands,
+) {
+    for mark in &marks {
+        commands.entity(mark).despawn();
+    }
+    let (Ok(root), Some(corral)) = (root.single(), &position.corral) else {
+        return;
+    };
+    if !layers.is_on(Layer::Corral) {
+        return;
+    }
+    let (width, height) = (static_lvl.width, static_lvl.height);
+    let at =
+        |cell: Pos, z: f32| Transform::from_translation(grid_to_world(cell.0, width, height, z));
+    let dashed = |cell: &mut ChildSpawnerCommands, inset, side| {
+        for index in 0..DASHES {
+            cell.spawn((
+                Sprite::from_color(CORRAL_COLOR, Vec2::splat(TILE_SIZE)),
+                Shape::Dash { inset, side, index },
+                Transform::default(),
+            ));
+        }
+    };
+    commands.entity(root).with_children(|board| {
+        for &cell in &corral.cells {
+            board.spawn((
+                CorralMark,
+                Sprite::from_color(CORRAL_TINT_COLOR, Vec2::splat(TILE_SIZE)),
+                Shape::Square(FLOOR_INSET),
+                at(cell, Z_FLOOR + 0.25),
+            ));
+            let open: Vec<Side> = Side::ALL
+                .into_iter()
+                .filter(|&side| {
+                    let direction = match side {
+                        Side::Top => Direction::Up,
+                        Side::Bottom => Direction::Down,
+                        Side::Left => Direction::Left,
+                        Side::Right => Direction::Right,
+                    };
+                    cell.add_dir(direction, width, height)
+                        .is_none_or(|next| !corral.cells.contains(&next))
+                })
+                .collect();
+            // Above the goals inside the corral.
+            board
+                .spawn((CorralMark, at(cell, Z_GOAL + 0.3), Visibility::default()))
+                .with_children(|cell| {
+                    for side in open {
+                        dashed(cell, FLOOR_INSET, side);
+                    }
+                });
+        }
+        for &cell in &corral.boxes {
+            // Outside the crate, above the other rings.
+            board
+                .spawn((CorralMark, at(cell, Z_BOX - 0.05), Visibility::default()))
+                .with_children(|cell| {
+                    for side in Side::ALL {
+                        dashed(cell, CORRAL_RING_INSET, side);
+                    }
+                });
         }
     });
 }
@@ -547,6 +637,21 @@ struct Status {
     color: Color,
 }
 
+fn corral_status(corral: Option<&Corral>) -> Status {
+    match corral {
+        Some(_) => Status {
+            head: "PI-corral: boxes to push first".to_owned(),
+            body: "One of the boxes ringed in violet has to go into the closed area some time. Doing it first loses nothing.",
+            color: CORRAL_COLOR,
+        },
+        None => Status {
+            head: "No PI-corral".to_owned(),
+            body: "Areas the player can't reach, closed off by boxes that can only be pushed in, show up here.",
+            color: CORRAL_COLOR,
+        },
+    }
+}
+
 fn frozen_boxes_status(frozen: &[Pos]) -> Status {
     if frozen.is_empty() {
         Status {
@@ -613,6 +718,7 @@ fn update_panel(
                 dead_squares_status(&analysis, dynamic_lvl.current().boxes.keys().copied())
             }
             Layer::FrozenBoxes => frozen_boxes_status(&position.frozen),
+            Layer::Corral => corral_status(position.corral.as_ref()),
         })
         .collect();
 
