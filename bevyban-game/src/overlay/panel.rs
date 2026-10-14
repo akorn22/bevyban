@@ -8,7 +8,7 @@ use super::freeze::frozen_boxes_status;
 use super::matching::matching_status;
 use super::{Layer, Layers, LevelAnalysis, PositionAnalysis};
 use crate::components::HudBar;
-use crate::resources::History;
+use crate::level::History;
 use crate::spawner::KEYCAP_TEXT_DROP;
 use crate::ui::{
     BAR_COLOR, BOTTOM_BAR_HEIGHT, FONT_SIZE, HINT_COLOR, KEY_COLOR, KEYCAP_COLOR, RIGHT_PANEL_GAP,

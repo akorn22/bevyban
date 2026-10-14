@@ -1,0 +1,131 @@
+//! Levels: the packs found on disk, loading a level onto the board, and its
+//! history of positions.
+
+pub mod history;
+pub mod loader;
+pub mod spawn;
+
+pub use history::{BoxEntities, History, Position, StaticLevel};
+pub use loader::{LevelPack, LevelPackInfo};
+
+use crate::components::{LevelRoot, ProgressText};
+use crate::look::PlayerShape;
+use crate::mode::Pick;
+use bevy::prelude::*;
+use loader::discover_level_packs_in_dir;
+use spawn::spawn_from_ir;
+use std::path::Path;
+
+pub struct LevelPlugin;
+
+impl Plugin for LevelPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_asset::<LevelPack>()
+            .init_asset_loader::<loader::SokobanLevelLoader>()
+            .add_systems(Startup, discover_level_packs)
+            .add_systems(
+                Update,
+                (
+                    load_level.run_if(resource_exists::<LoadLevel>),
+                    // Moves, undos and new levels all change the position.
+                    history::sync_transforms.run_if(resource_exists_and_changed::<History>),
+                ),
+            );
+    }
+}
+
+#[derive(Resource, Debug)]
+pub struct LevelPacks {
+    pub packs: Vec<LevelPackInfo>,
+}
+
+/// A level to put on the board: level `level` of pack `pack` in
+/// `LevelPacks`. It stays until the level is there, since its pack may still
+/// be loading, see `load_level`.
+#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LoadLevel {
+    pub pack: usize,
+    pub level: usize,
+}
+
+/// The level on the board, as `LoadLevel` asked for it.
+#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CurrentLevel {
+    pub pack: usize,
+    pub level: usize,
+}
+
+impl CurrentLevel {
+    /// A request for another level of the same pack.
+    pub fn with_level(self, level: usize) -> LoadLevel {
+        LoadLevel {
+            pack: self.pack,
+            level,
+        }
+    }
+}
+
+pub fn discover_level_packs(mut commands: Commands, asset_server: Res<AssetServer>) {
+    let packs = discover_level_packs_in_dir(
+        Path::new("bevyban-game/assets/levels").to_path_buf(),
+        &asset_server,
+    );
+
+    info!("Found {} level packs", packs.len());
+
+    for pack in &packs {
+        info!("  {}", pack.name);
+    }
+
+    if !packs.is_empty() {
+        commands.insert_resource(LoadLevel { pack: 0, level: 0 });
+    }
+    commands.insert_resource(LevelPacks { packs });
+}
+
+/// Puts the level `LoadLevel` asks for on the board, once its pack has
+/// loaded, and makes it the `CurrentLevel`. A level the pack doesn't have
+/// leaves the board as it is.
+#[allow(clippy::too_many_arguments)]
+pub fn load_level(
+    request: Res<LoadLevel>,
+    packs: Res<LevelPacks>,
+    pack_assets: Res<Assets<LevelPack>>,
+    player_shape: Res<PlayerShape>,
+    level_entities: Query<Entity, With<LevelRoot>>,
+    mut progress_text: Query<&mut Text, With<ProgressText>>,
+    mut pick: ResMut<NextState<Pick>>,
+    mut commands: Commands,
+) {
+    let request = *request;
+    let Some(pack_info) = packs.packs.get(request.pack) else {
+        warn!("No level pack {}", request.pack);
+        commands.remove_resource::<LoadLevel>();
+        return;
+    };
+    // Still loading: try again next frame.
+    let Some(pack) = pack_assets.get(&pack_info.handle) else {
+        return;
+    };
+    commands.remove_resource::<LoadLevel>();
+
+    let Some(level) = pack.levels.get(request.level) else {
+        info!("{} has no level {}", pack_info.name, request.level + 1);
+        return;
+    };
+    for entity in &level_entities {
+        commands.entity(entity).despawn_children().despawn();
+    }
+    spawn_from_ir(&mut commands, level, &player_shape);
+    commands.insert_resource(CurrentLevel {
+        pack: request.pack,
+        level: request.level,
+    });
+    // A picked box belonged to the previous level.
+    pick.set_if_different(Pick::Nothing);
+    // The last search result belonged to the previous level.
+    if let Ok(mut text) = progress_text.single_mut() {
+        text.0.clear();
+    }
+    info!("Loaded level {} of {}", request.level + 1, pack_info.name);
+}

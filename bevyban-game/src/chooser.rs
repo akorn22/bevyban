@@ -6,7 +6,7 @@
 //! scrolled into view.
 
 use crate::components::HudBar;
-use crate::loader::LevelPack;
+use crate::level::{CurrentLevel, LevelPack, LevelPacks, LoadLevel};
 use crate::look::{
     BOX_COLOR, BOX_FILL_INSET, BOX_FRONT_COLOR, BOX_INSET, BOX_RIM_COLOR, Edge, FILLED_GOAL_COLOR,
     FILLED_GOAL_TINT_COLOR, FLOOR_COLOR, FLOOR_INSET, GOAL_COLOR, GOAL_INSET, GOAL_TINT_COLOR,
@@ -15,7 +15,6 @@ use crate::look::{
     square, strip,
 };
 use crate::mode::{Choosing, List, Mode};
-use crate::resources::{CurrentLevel, LevelPacks, LoadLevel};
 use crate::spawner::spawn_key_hint;
 use crate::ui::{
     FONT_SIZE, HINT_COLOR, SEPARATOR, SMALL_FONT_SIZE, author_without_title, chooser_key_hints,

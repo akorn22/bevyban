@@ -8,7 +8,8 @@
 
 use crate::board::TILE_SIZE;
 use crate::components::{Inset, InsideOf};
-use crate::resources::{History, StaticLevel, TilePixels};
+use crate::level::{History, StaticLevel};
+use crate::resources::TilePixels;
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;

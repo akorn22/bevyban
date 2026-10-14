@@ -5,10 +5,10 @@ use super::panel::Status;
 use super::{Drawn, Layer, Layers, PositionAnalysis};
 use crate::board::{Grid, TILE_SIZE, Z_BOX, Z_FLOOR, Z_GOAL};
 use crate::components::LevelRoot;
+use crate::level::StaticLevel;
 use crate::look::{
     CORRAL_COLOR, CORRAL_RING_INSET, CORRAL_TINT_COLOR, DASHES, FLOOR_INSET, Shape, Side,
 };
-use crate::resources::StaticLevel;
 use bevy::prelude::*;
 use bevyban_core::{Direction, Pos};
 use bevyban_solver::analysis::Corral;

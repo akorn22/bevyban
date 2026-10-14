@@ -4,8 +4,9 @@
 use super::panel::Status;
 use super::{Drawn, Layer, Layers, LevelAnalysis, Pinned};
 use crate::board::{Grid, TILE_SIZE};
+use crate::level::{History, StaticLevel};
 use crate::look::DISTANCE_COLOR;
-use crate::resources::{History, StaticLevel, TilePixels};
+use crate::resources::TilePixels;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use bevyban_core::Pos;

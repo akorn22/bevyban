@@ -1,11 +1,11 @@
 use crate::board::TILE_SIZE;
 use crate::components::{HudBar, HudText, KeyHints, LevelInfoText, ProgressText, SolverText};
-use crate::loader::LevelPack;
+use crate::level::{CurrentLevel, History, LevelPack, LevelPacks, StaticLevel};
 use crate::mode::Mode;
 use crate::mode::{List, Replay};
 use crate::resources::{
-    CurrentLevel, History, LevelPacks, Playback, ProgressStats, ReplayKind, ReplaySpeed,
-    ReplaySteps, SolutionTask, SolverSettings, StaticLevel, TilePixels,
+    Playback, ProgressStats, ReplayKind, ReplaySpeed, ReplaySteps, SolutionTask, SolverSettings,
+    TilePixels,
 };
 use crate::spawner::spawn_key_hint;
 use bevy::asset::Assets;

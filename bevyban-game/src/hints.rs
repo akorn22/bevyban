@@ -3,12 +3,12 @@
 //! typing one of those pushes it there and labels the boxes again.
 
 use crate::board::{Grid, TILE_SIZE};
+use crate::level::{History, StaticLevel};
 use crate::look::{LABEL_COLOR, LABEL_TYPED_COLOR, PICK_COLOR};
 use crate::mode::{Mode, Pick};
 use crate::pointer::Cursor;
 use crate::resources::{
-    AfterMove, History, PickedBox, PickedWith, Playback, ReplayKind, ReplaySpeed, StaticLevel,
-    TilePixels,
+    AfterMove, PickedBox, PickedWith, Playback, ReplayKind, ReplaySpeed, TilePixels,
 };
 use crate::spawner::KEYCAP_TEXT_DROP;
 use crate::ui::FONT_SIZE;

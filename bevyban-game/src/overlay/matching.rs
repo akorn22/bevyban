@@ -4,8 +4,9 @@
 use super::panel::Status;
 use super::{Drawn, Layer, Layers, Pinned, PositionAnalysis};
 use crate::board::{Grid, TILE_SIZE};
+use crate::level::StaticLevel;
 use crate::look::{LABEL_COLOR, MATCH_COLOR, MATCH_FRAME_COLOR};
-use crate::resources::{StaticLevel, TilePixels};
+use crate::resources::TilePixels;
 use crate::spawner::KEYCAP_TEXT_DROP;
 use crate::ui::SMALL_FONT_SIZE;
 use bevy::gizmos::config::{GizmoConfigGroup, GizmoConfigStore, GizmoLineStyle};

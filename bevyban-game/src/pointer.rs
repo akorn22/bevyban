@@ -5,13 +5,13 @@
 
 use crate::board::{Grid, TILE_SIZE, Z_BOX, Z_GOAL};
 use crate::components::LevelRoot;
+use crate::level::{History, StaticLevel};
 use crate::look::Shape;
 use crate::look::{FLOOR_INSET, PICK_COLOR, PICK_DOT_INSET, PICK_OUTLINE_INSET, PICK_TARGET_COLOR};
 use crate::mode::{Mode, Pick, Replay};
 use crate::play_steps;
 use crate::resources::{
-    AfterMove, History, PickedBox, PickedWith, Playback, ReplayKind, ReplaySpeed, ReplaySteps,
-    StaticLevel,
+    AfterMove, PickedBox, PickedWith, Playback, ReplayKind, ReplaySpeed, ReplaySteps,
 };
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
@@ -373,7 +373,8 @@ pub fn end_pick(marks: Query<Entity, With<PickMark>>, mut commands: Commands) {
 mod tests {
     use super::{Click, Drag, click, press, release};
 
-    use crate::resources::{PickedBox, PickedWith, StaticLevel};
+    use crate::level::StaticLevel;
+    use crate::resources::{PickedBox, PickedWith};
 
     use bevyban_core::{Direction, MoveState, Pos, parse_sok};
 

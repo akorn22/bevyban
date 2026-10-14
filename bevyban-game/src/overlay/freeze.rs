@@ -5,8 +5,8 @@ use super::panel::Status;
 use super::{Drawn, Layer, Layers, PositionAnalysis};
 use crate::board::{Grid, TILE_SIZE, Z_BOX, Z_WALL};
 use crate::components::LevelRoot;
+use crate::level::StaticLevel;
 use crate::look::{FREEZE_COLOR, FREEZE_RING_INSET, LABEL_COLOR, Shape, Toward};
-use crate::resources::StaticLevel;
 use bevy::prelude::*;
 use bevyban_core::Pos;
 

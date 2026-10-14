@@ -3,7 +3,7 @@ pub mod chooser;
 pub mod components;
 pub mod hints;
 pub mod input;
-pub mod loader;
+pub mod level;
 pub mod look;
 pub mod mode;
 pub mod overlay;
@@ -13,29 +13,27 @@ pub mod solver;
 pub mod spawner;
 pub mod ui;
 
-use crate::board::{Grid, Z_BOX, Z_PLAYER};
 use crate::chooser::{
     Selection, chooser_input, fit_chooser, spawn_chooser, update_chooser, update_chooser_key_hints,
     update_preview,
 };
-use crate::components::{BoxTile, Player, ProgressText};
+use crate::components::ProgressText;
 use crate::hints::{
     Labels, hide_labels, label_boxes, label_targets, place_labels, remove_labels, show_labels,
     start_hints, type_label,
 };
 use crate::input::typed;
-use crate::loader::{LevelPack, SokobanLevelLoader, discover_level_packs_in_dir};
+use crate::level::{CurrentLevel, History, LevelPlugin, StaticLevel, load_level};
 use crate::look::{color_goals, face_player, fit_player_shape, fit_shapes, setup_player_shape};
 use crate::mode::{Choosing, List, Mode, Pick, Replay};
 use crate::overlay::OverlayPlugin;
 use crate::pointer::{Drag, click_board, drop_pick, end_pick, show_drop_target, show_pick};
 use crate::resources::{
-    AfterMove, BoxEntities, CurrentLevel, History, LevelPacks, LoadLevel, PickedBox, Playback,
-    ProgressStats, ReplayKind, ReplaySpeed, ReplaySteps, SolutionTask, SolverKind, SolverSettings,
-    StaticLevel, TilePixels,
+    AfterMove, PickedBox, Playback, ProgressStats, ReplayKind, ReplaySpeed, ReplaySteps,
+    SolutionTask, SolverKind, SolverSettings, TilePixels,
 };
 use crate::solver::ChannelReporter;
-use crate::spawner::{load_level, spawn_camera, spawn_hud};
+use crate::spawner::{spawn_camera, spawn_hud};
 use crate::ui::{
     fit_camera, scale_ui, update_hud, update_key_hints, update_level_info, update_replay_text,
     update_solver_progress, update_solver_text,
@@ -51,7 +49,6 @@ use bevyban_solver::solver::bfs::BfsConfig;
 use bevyban_solver::solver::{SearchOutcome, SolverConfig};
 use std::collections::VecDeque;
 use std::num::NonZeroUsize;
-use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -66,8 +63,7 @@ fn main() {
             ..default()
         }))
         .add_plugins(OverlayPlugin)
-        .init_asset::<LevelPack>()
-        .init_asset_loader::<SokobanLevelLoader>()
+        .add_plugins(LevelPlugin)
         .init_resource::<SolverSettings>()
         .init_resource::<ReplaySpeed>()
         .init_resource::<ReplaySteps>()
@@ -79,13 +75,7 @@ fn main() {
         .init_resource::<Selection>()
         .add_systems(
             Startup,
-            (
-                use_full_font,
-                spawn_hud,
-                spawn_camera,
-                setup_player_shape,
-                discover_level_packs,
-            ),
+            (use_full_font, spawn_hud, spawn_camera, setup_player_shape),
         )
         .add_systems(OnExit(Mode::Solving), end_solving)
         .add_systems(OnExit(Mode::Replaying), end_replaying)
@@ -97,7 +87,8 @@ fn main() {
             Update,
             (
                 // While labels are shown, letters type them.
-                (player_input, start_hints)
+                // Before the level they ask for loads.
+                (player_input.before(load_level), start_hints)
                     .run_if(in_state(Mode::Playing).and_then(not(resource_exists::<Labels>))),
                 (
                     cancel_solver,
@@ -129,7 +120,7 @@ fn main() {
                     .after(show_pick)
                     .run_if(resource_exists::<Drag>.and_then(resource_exists::<PickedBox>)),
                 (
-                    chooser_input,
+                    chooser_input.before(load_level),
                     update_chooser,
                     update_preview,
                     update_chooser_key_hints,
@@ -138,19 +129,12 @@ fn main() {
                     .chain()
                     .run_if(in_state(Choosing)),
                 update_key_hints,
-                // Moves, undos and new levels all change the position.
-                sync_transforms.run_if(resource_exists_and_changed::<History>),
                 update_hud,
                 update_solver_text,
                 scale_ui.before(fit_camera),
                 fit_camera,
                 (fit_shapes, fit_player_shape).after(fit_camera),
                 (color_goals, face_player),
-                // After the inputs that ask for levels.
-                load_level
-                    .after(player_input)
-                    .after(chooser_input)
-                    .run_if(resource_exists::<LoadLevel>),
                 update_level_info,
             ),
         )
@@ -268,31 +252,6 @@ fn player_input(
 
     if let Some((kind, next)) = history.current().step(&static_lvl, direction) {
         history.push(kind, next, true);
-    }
-}
-
-/// Puts the player and the boxes on their cells, whenever the position
-/// changes.
-#[allow(clippy::complexity)]
-fn sync_transforms(
-    static_lvl: If<Res<StaticLevel>>,
-    history: If<Res<History>>,
-    box_entities: If<Res<BoxEntities>>,
-    mut player_query: Query<&mut Transform, (With<Player>, Without<BoxTile>)>,
-    mut box_query: Query<&mut Transform, (With<BoxTile>, Without<Player>)>,
-) {
-    let Ok(mut player_transform) = player_query.single_mut() else {
-        return;
-    };
-    let level = history.current();
-    let grid = Grid::of(&static_lvl);
-
-    player_transform.translation = grid.at(level.player, Z_PLAYER);
-
-    for (&cell, &entity) in level.boxes.iter().zip(box_entities.iter()) {
-        if let Ok(mut transform) = box_query.get_mut(entity) {
-            transform.translation = grid.at(cell, Z_BOX);
-        }
     }
 }
 
@@ -559,24 +518,6 @@ fn arrow_input(keyboard: &ButtonInput<KeyCode>) -> Option<Direction> {
     .find_map(|(key, direction)| keyboard.just_pressed(key).then_some(direction))
 }
 
-pub fn discover_level_packs(mut commands: Commands, asset_server: Res<AssetServer>) {
-    let packs = discover_level_packs_in_dir(
-        Path::new("bevyban-game/assets/levels").to_path_buf(),
-        &asset_server,
-    );
-
-    info!("Found {} level packs", packs.len());
-
-    for pack in &packs {
-        info!("  {}", pack.name);
-    }
-
-    if !packs.is_empty() {
-        commands.insert_resource(LoadLevel { pack: 0, level: 0 });
-    }
-    commands.insert_resource(LevelPacks { packs });
-}
-
 /// Fira Code 6.2 (OFL-1.1, see `assets/fonts`). Bevy's built-in font only
 /// covers ASCII, so names like "François" in the level packs would show as
 /// "Fran?ois".
@@ -599,9 +540,8 @@ fn solver_threads() -> NonZeroUsize {
 #[cfg(test)]
 mod tests {
     use super::{nudge, play_steps};
-    use crate::resources::{
-        AfterMove, History, Playback, Position, ReplayKind, ReplaySpeed, ReplaySteps, StaticLevel,
-    };
+    use crate::level::{History, Position, StaticLevel};
+    use crate::resources::{AfterMove, Playback, ReplayKind, ReplaySpeed, ReplaySteps};
     use crate::resources::{PickedBox, PickedWith};
 
     use bevyban_core::{Direction, Pos, parse_sok};
