@@ -1,3 +1,4 @@
+pub mod board;
 pub mod chooser;
 pub mod components;
 pub mod hints;
@@ -12,6 +13,7 @@ pub mod solver;
 pub mod spawner;
 pub mod ui;
 
+use crate::board::{Grid, Z_BOX, Z_PLAYER};
 use crate::chooser::{
     Selection, chooser_input, fit_chooser, spawn_chooser, update_chooser, update_chooser_key_hints,
     update_preview,
@@ -33,7 +35,7 @@ use crate::resources::{
     SolverSettings, StaticLevel, TargetLevel, TargetLevelPack, TilePixels,
 };
 use crate::solver::ChannelReporter;
-use crate::spawner::{TILE_SIZE, spawn_camera, spawn_hud, spawn_level};
+use crate::spawner::{spawn_camera, spawn_hud, spawn_level};
 use crate::ui::{
     fit_camera, scale_ui, update_hud, update_key_hints, update_level_info, update_replay_text,
     update_solver_progress, update_solver_text,
@@ -292,14 +294,13 @@ fn sync_transforms(
         return;
     };
     let level = dynamic_lvl.current();
+    let grid = Grid::of(&static_lvl);
 
-    player_transform.translation =
-        grid_to_world(level.player.0, static_lvl.0.width, static_lvl.0.height, 2.0);
+    player_transform.translation = grid.at(level.player, Z_PLAYER);
 
     for (entity, mut transform) in &mut box_query {
         if let Some((grid_pos, _)) = level.boxes.iter().find(|(_, e)| **e == entity) {
-            transform.translation =
-                grid_to_world(grid_pos.0, static_lvl.0.width, static_lvl.0.height, 1.0);
+            transform.translation = grid.at(*grid_pos, Z_BOX);
         }
     }
 }
@@ -599,19 +600,6 @@ fn arrow_input(keyboard: &ButtonInput<KeyCode>) -> Option<Direction> {
     ]
     .into_iter()
     .find_map(|(key, direction)| keyboard.just_pressed(key).then_some(direction))
-}
-
-fn grid_to_world(pos: usize, width: usize, height: usize, z: f32) -> Vec3 {
-    let pos = IVec2::new((pos % width) as i32, (pos / width) as i32);
-
-    let offset_x = -(width as f32 * TILE_SIZE) / 2.0 + TILE_SIZE / 2.0;
-    let offset_y = (height as f32 * TILE_SIZE) / 2.0 - TILE_SIZE / 2.0;
-
-    Vec3::new(
-        offset_x + pos.x as f32 * TILE_SIZE,
-        offset_y - pos.y as f32 * TILE_SIZE,
-        z,
-    )
 }
 
 pub fn discover_level_packs(mut commands: Commands, asset_server: Res<AssetServer>) {

@@ -2,11 +2,10 @@
 
 use super::panel::Status;
 use super::{Drawn, Layer, Layers, LevelAnalysis};
+use crate::board::{Grid, Z_FLOOR};
 use crate::components::LevelRoot;
-use crate::grid_to_world;
 use crate::look::{DEAD_COLOR, DEAD_HATCH_COLOR, FLOOR_INSET, Shape, square};
 use crate::resources::{StaticLevel, TilePixels};
-use crate::spawner::Z_FLOOR;
 use bevy::asset::RenderAssetUsages;
 use bevy::image::ImageSampler;
 use bevy::prelude::*;
@@ -101,7 +100,7 @@ pub(super) fn show_dead_squares(
     if !layers.is_on(Layer::DeadSquares) {
         return;
     }
-    let (width, height) = (static_lvl.width, static_lvl.height);
+    let grid = Grid::of(&static_lvl);
     commands.entity(root).with_children(|board| {
         for cell in analysis.dead_squares() {
             board.spawn((
@@ -109,7 +108,7 @@ pub(super) fn show_dead_squares(
                 Sprite::from_image(hatch.0.clone()),
                 Shape::Square(FLOOR_INSET),
                 // On the floor, under everything else.
-                Transform::from_translation(grid_to_world(cell.0, width, height, Z_FLOOR + 0.2)),
+                Transform::from_translation(grid.at(cell, Z_FLOOR + 0.2)),
             ));
         }
     });

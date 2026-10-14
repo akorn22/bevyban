@@ -1,6 +1,7 @@
+use crate::board::{Grid, TILE_SIZE, Z_BOX, Z_FLOOR, Z_GOAL, Z_PLAYER, Z_WALL};
 use crate::components::{
-    BoxTile, Goal, GridPos, HudBar, HudText, KeyHints, LevelInfoText, LevelRoot, Player,
-    ProgressText, SolverText,
+    BoxTile, Goal, HudBar, HudText, KeyHints, LevelInfoText, LevelRoot, Player, ProgressText,
+    SolverText,
 };
 use crate::loader::LevelPack;
 use crate::look::{
@@ -21,14 +22,6 @@ use bevy::prelude::Visibility::Visible;
 use bevy::prelude::*;
 use bevyban_core::level::{Occupant, Tile};
 use bevyban_core::{LevelIR, Pos};
-
-pub const TILE_SIZE: f32 = 48.0;
-
-pub const Z_FLOOR: f32 = 0.0;
-pub const Z_GOAL: f32 = 0.5;
-pub const Z_BOX: f32 = 1.0;
-pub const Z_PLAYER: f32 = 2.0;
-pub const Z_WALL: f32 = 3.0;
 
 #[allow(clippy::too_many_arguments)]
 pub fn spawn_level(
@@ -82,17 +75,17 @@ pub fn spawn_from_ir(commands: &mut Commands, ir: &LevelIR, player_shape: &Playe
         .spawn((LevelRoot, Transform::default(), Visible))
         .id();
 
+    let grid = Grid::new(ir.width, ir.height);
     let idx_at = |x: usize, y: usize| y * ir.width + x;
 
     commands.entity(level_root).with_children(|parent| {
         for y in 0..ir.height {
             for x in 0..ir.width {
-                let pos = GridPos(IVec2::new(x as i32, y as i32));
                 let idx = idx_at(x, y);
 
                 // Walls cover their whole cell, so only open cells get floor.
                 if matches!(ir.tiles[idx], Tile::Floor(_) | Tile::Goal(_)) {
-                    spawn_floor(parent, pos, ir.width, ir.height);
+                    spawn_floor(parent, grid, Pos(idx));
                 }
 
                 match ir.tiles[idx] {
@@ -105,32 +98,32 @@ pub fn spawn_from_ir(commands: &mut Commands, ir: &LevelIR, player_shape: &Playe
                         let wall_at = |y: usize| matches!(ir.tiles[idx_at(x, y)], Tile::Wall);
                         let above = y > 0 && wall_at(y - 1);
                         let below = y + 1 < ir.height && wall_at(y + 1);
-                        spawn_wall(parent, pos, ir.width, ir.height, above, below);
+                        spawn_wall(parent, grid, Pos(idx), above, below);
                     }
 
                     Tile::Goal(e) => {
                         match e {
                             Occupant::Box => {
-                                let e = spawn_box(parent, pos, ir.width, ir.height);
+                                let e = spawn_box(parent, grid, Pos(idx));
                                 boxes.insert(Pos(idx), e);
                             }
                             Occupant::Player => {
-                                spawn_player(parent, pos, ir.width, ir.height, player_shape);
+                                spawn_player(parent, grid, Pos(idx), player_shape);
                                 player = Pos(idx);
                             }
                             Occupant::None => {}
                         }
                         static_lvl.goals.insert(idx);
-                        spawn_goal(parent, pos, Pos(idx), ir.width, ir.height);
+                        spawn_goal(parent, grid, Pos(idx));
                     }
 
                     Tile::Floor(e) => match e {
                         Occupant::Box => {
-                            let e = spawn_box(parent, pos, ir.width, ir.height);
+                            let e = spawn_box(parent, grid, Pos(idx));
                             boxes.insert(Pos(idx), e);
                         }
                         Occupant::Player => {
-                            spawn_player(parent, pos, ir.width, ir.height, player_shape);
+                            spawn_player(parent, grid, Pos(idx), player_shape);
                             player = Pos(idx);
                         }
                         Occupant::None => {}
@@ -277,16 +270,11 @@ pub fn spawn_key_hint(grid: &mut RelatedSpawnerCommands<ChildOf>, key: &str, act
     });
 }
 
-fn spawn_floor(
-    commands: &mut RelatedSpawnerCommands<ChildOf>,
-    pos: GridPos,
-    width: usize,
-    height: usize,
-) {
+fn spawn_floor(commands: &mut RelatedSpawnerCommands<ChildOf>, grid: Grid, cell: Pos) {
     commands.spawn((
         Sprite::from_color(FLOOR_COLOR, Vec2::splat(TILE_SIZE)),
         Shape::Square(FLOOR_INSET),
-        Transform::from_translation(pos.to_world(width, height, Z_FLOOR)),
+        Transform::from_translation(grid.at(cell, Z_FLOOR)),
     ));
 }
 
@@ -295,9 +283,8 @@ fn spawn_floor(
 /// continues below, its dark front face shows.
 fn spawn_wall(
     commands: &mut RelatedSpawnerCommands<ChildOf>,
-    pos: GridPos,
-    width: usize,
-    height: usize,
+    grid: Grid,
+    cell: Pos,
     wall_above: bool,
     wall_below: bool,
 ) {
@@ -315,7 +302,7 @@ fn spawn_wall(
     let mut wall = commands.spawn((
         Sprite::from_color(WALL_TOP_COLOR, Vec2::splat(TILE_SIZE)),
         Shape::Square(WALL_INSET),
-        Transform::from_translation(pos.to_world(width, height, Z_WALL)),
+        Transform::from_translation(grid.at(cell, Z_WALL)),
     ));
     if !wall_above {
         wall.with_child(strip(WALL_EDGE_COLOR, Edge::Top, StripHeight::WallEdge));
@@ -332,15 +319,14 @@ fn spawn_wall(
 /// The player block, see `spawn_player_parts`.
 fn spawn_player(
     commands: &mut RelatedSpawnerCommands<ChildOf>,
-    pos: GridPos,
-    width: usize,
-    height: usize,
+    grid: Grid,
+    cell: Pos,
     shape: &PlayerShape,
 ) {
     commands
         .spawn((
             Player,
-            Transform::from_translation(pos.to_world(width, height, Z_PLAYER)),
+            Transform::from_translation(grid.at(cell, Z_PLAYER)),
             Visibility::default(),
         ))
         .with_children(|player| spawn_player_parts(player, shape));
@@ -348,20 +334,14 @@ fn spawn_player(
 
 /// A painted spot: a tinted square with corner brackets, which `color_goals`
 /// turns green while a box stands on it.
-fn spawn_goal(
-    commands: &mut RelatedSpawnerCommands<ChildOf>,
-    pos: GridPos,
-    at: Pos,
-    width: usize,
-    height: usize,
-) {
+fn spawn_goal(commands: &mut RelatedSpawnerCommands<ChildOf>, grid: Grid, cell: Pos) {
     commands
         .spawn((
             Goal,
-            GoalAt(at),
+            GoalAt(cell),
             Sprite::from_color(GOAL_TINT_COLOR, Vec2::splat(TILE_SIZE)),
             Shape::Square(GOAL_INSET),
-            Transform::from_translation(pos.to_world(width, height, Z_GOAL)),
+            Transform::from_translation(grid.at(cell, Z_GOAL)),
         ))
         .with_children(|goal| {
             for arm in 0..8 {
@@ -375,18 +355,13 @@ fn spawn_goal(
 }
 
 /// A crate: the rim, the fill inside it, and a darker front edge.
-fn spawn_box(
-    commands: &mut RelatedSpawnerCommands<ChildOf>,
-    pos: GridPos,
-    width: usize,
-    height: usize,
-) -> Entity {
+fn spawn_box(commands: &mut RelatedSpawnerCommands<ChildOf>, grid: Grid, cell: Pos) -> Entity {
     commands
         .spawn((
             BoxTile,
             Sprite::from_color(BOX_RIM_COLOR, Vec2::splat(TILE_SIZE)),
             Shape::Square(BOX_INSET),
-            Transform::from_translation(pos.to_world(width, height, Z_BOX)),
+            Transform::from_translation(grid.at(cell, Z_BOX)),
         ))
         .with_children(|crate_| {
             crate_.spawn((
@@ -405,18 +380,4 @@ fn spawn_box(
             ));
         })
         .id()
-}
-
-impl GridPos {
-    fn to_world(self, width: usize, height: usize, z: f32) -> Vec3 {
-        let offset_x = -(width as f32 * TILE_SIZE) / 2.0 + TILE_SIZE / 2.0;
-
-        let offset_y = (height as f32 * TILE_SIZE) / 2.0 - TILE_SIZE / 2.0;
-
-        Vec3::new(
-            offset_x + self.x as f32 * TILE_SIZE,
-            offset_y - self.y as f32 * TILE_SIZE,
-            z,
-        )
-    }
 }

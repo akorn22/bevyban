@@ -6,9 +6,9 @@
 //! `TilePixels`) by the functions here, which the board and the level preview
 //! both use, so gaps and lines are equally wide everywhere.
 
+use crate::board::TILE_SIZE;
 use crate::components::{Inset, InsideOf};
 use crate::resources::{DynamicLevel, StaticLevel, TilePixels};
-use crate::spawner::TILE_SIZE;
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;

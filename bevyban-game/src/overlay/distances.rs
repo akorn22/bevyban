@@ -3,10 +3,9 @@
 
 use super::panel::Status;
 use super::{Drawn, Layer, Layers, LevelAnalysis, Pinned};
-use crate::grid_to_world;
+use crate::board::{Grid, TILE_SIZE};
 use crate::look::DISTANCE_COLOR;
 use crate::resources::{DynamicLevel, StaticLevel, TilePixels};
-use crate::spawner::TILE_SIZE;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use bevyban_core::Pos;
@@ -45,10 +44,10 @@ pub(super) fn show_distances(
     // From physical pixels to UI units.
     let tile = tile_pixels.0 / window.scale_factor() / ui_scale.0;
     let font_size = (tile * FONT_OF_48 / 48.0).round();
-    let (width, height) = (static_lvl.width, static_lvl.height);
+    let grid = Grid::of(&static_lvl);
     let boxes = &dynamic_lvl.current().boxes;
     let numbers: Vec<(Pos, u32)> = if layers.is_on(Layer::Distances) && font_size >= MIN_FONT_SIZE {
-        (0..width * height)
+        (0..grid.width * grid.height)
             .map(Pos)
             .filter(|cell| !boxes.contains_key(cell))
             .filter_map(|cell| Some((cell, analysis.goal_distance(cell)?)))
@@ -84,7 +83,7 @@ pub(super) fn show_distances(
         ))
         .with_children(|distance_layer| {
             for &(cell, distance) in &numbers {
-                let center = grid_to_world(cell.0, width, height, 0.0).truncate();
+                let center = grid.center(cell);
                 distance_layer.spawn((
                     Pinned {
                         point: center + corner,

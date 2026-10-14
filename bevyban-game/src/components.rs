@@ -1,6 +1,5 @@
-use crate::spawner::TILE_SIZE;
-use bevy::math::IVec2;
-use bevy::prelude::{Component, Deref, DerefMut};
+use crate::board::TILE_SIZE;
+use bevy::prelude::Component;
 
 #[derive(Component)]
 pub struct Player;
@@ -33,9 +32,6 @@ pub enum HudBar {
     /// A panel at the right, see `overlay`.
     Right,
 }
-
-#[derive(Component, Clone, Copy, Debug, PartialEq, Eq, Hash, Deref, DerefMut, Default)]
-pub struct GridPos(pub IVec2);
 
 #[derive(Component)]
 pub struct LevelRoot;

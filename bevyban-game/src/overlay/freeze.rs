@@ -3,11 +3,10 @@
 
 use super::panel::Status;
 use super::{Drawn, Layer, Layers, PositionAnalysis};
+use crate::board::{Grid, TILE_SIZE, Z_BOX, Z_WALL};
 use crate::components::LevelRoot;
-use crate::grid_to_world;
 use crate::look::{FREEZE_COLOR, FREEZE_RING_INSET, LABEL_COLOR, Shape, Toward};
 use crate::resources::StaticLevel;
-use crate::spawner::{TILE_SIZE, Z_BOX, Z_WALL};
 use bevy::prelude::*;
 use bevyban_core::Pos;
 
@@ -70,10 +69,9 @@ pub(super) fn show_frozen_boxes(
     if !layers.is_on(Layer::FrozenBoxes) || position.frozen.is_empty() {
         return;
     }
-    let (width, height) = (static_lvl.width, static_lvl.height);
+    let grid = Grid::of(&static_lvl);
     let frozen = &position.frozen;
-    let at =
-        |cell: Pos, z: f32| Transform::from_translation(grid_to_world(cell.0, width, height, z));
+    let at = |cell: Pos, z: f32| Transform::from_translation(grid.at(cell, z));
     commands.entity(root).with_children(|board| {
         for &cell in frozen {
             // Behind the crate, which covers all but a ring.
@@ -83,8 +81,11 @@ pub(super) fn show_frozen_boxes(
                 Shape::Square(FREEZE_RING_INSET),
                 at(cell, Z_BOX - 0.15),
             ));
-            for (toward, next) in [(Toward::Right, cell.0 + 1), (Toward::Down, cell.0 + width)] {
-                let wraps = toward == Toward::Right && next % width == 0;
+            for (toward, next) in [
+                (Toward::Right, cell.0 + 1),
+                (Toward::Down, cell.0 + grid.width),
+            ] {
+                let wraps = toward == Toward::Right && next % grid.width == 0;
                 if !wraps && frozen.contains(&Pos(next)) {
                     board
                         .spawn((FreezeMark, at(cell, Z_BOX - 0.15), Visibility::default()))
@@ -96,7 +97,7 @@ pub(super) fn show_frozen_boxes(
                 }
             }
         }
-        for last in group_ends(frozen, width) {
+        for last in group_ends(frozen, grid.width) {
             let corner = Vec3::new(0.38 * TILE_SIZE, 0.38 * TILE_SIZE, 0.0);
             board
                 .spawn((
@@ -104,9 +105,7 @@ pub(super) fn show_frozen_boxes(
                     Mesh2d(badge.circle.clone()),
                     MeshMaterial2d(badge.color.clone()),
                     // Above walls, so it shows next to them too.
-                    Transform::from_translation(
-                        grid_to_world(last.0, width, height, Z_WALL + 0.5) + corner,
-                    ),
+                    Transform::from_translation(grid.at(last, Z_WALL + 0.5) + corner),
                 ))
                 .with_children(|badge_node| {
                     badge_node.spawn((

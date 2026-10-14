@@ -3,10 +3,10 @@
 
 use super::panel::Status;
 use super::{Drawn, Layer, Layers, Pinned, PositionAnalysis};
-use crate::grid_to_world;
+use crate::board::{Grid, TILE_SIZE};
 use crate::look::{LABEL_COLOR, MATCH_COLOR, MATCH_FRAME_COLOR};
 use crate::resources::{StaticLevel, TilePixels};
-use crate::spawner::{KEYCAP_TEXT_DROP, TILE_SIZE};
+use crate::spawner::KEYCAP_TEXT_DROP;
 use crate::ui::SMALL_FONT_SIZE;
 use bevy::gizmos::config::{GizmoConfigGroup, GizmoConfigStore, GizmoLineStyle};
 use bevy::prelude::*;
@@ -49,8 +49,8 @@ pub(super) fn draw_matching(
     let Some(matching) = &position.matching else {
         return;
     };
-    let (width, height) = (static_lvl.width, static_lvl.height);
-    let center = |cell: Pos| grid_to_world(cell.0, width, height, 0.0).truncate();
+    let grid = Grid::of(&static_lvl);
+    let center = |cell: Pos| grid.center(cell);
     let ring = 0.12 * TILE_SIZE;
     for pair in matching.pairs.iter().filter(|pair| pair.pushes > 0) {
         let (from, to) = (center(pair.box_at), center(pair.goal));
@@ -97,8 +97,8 @@ pub(super) fn show_match_counts(
     if !layers.is_on(Layer::Matching) {
         return;
     }
-    let (width, height) = (static_lvl.width, static_lvl.height);
-    let center = |cell: Pos| grid_to_world(cell.0, width, height, 0.0).truncate();
+    let grid = Grid::of(&static_lvl);
+    let center = |cell: Pos| grid.center(cell);
     commands
         .spawn((
             MatchCountLayer,

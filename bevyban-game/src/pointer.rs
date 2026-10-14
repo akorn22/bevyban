@@ -3,32 +3,21 @@
 //! click on one of those pushes it there. A box can also be dragged onto
 //! one of them.
 
+use crate::board::{Grid, TILE_SIZE, Z_BOX, Z_GOAL};
 use crate::components::LevelRoot;
 use crate::look::Shape;
 use crate::look::{FLOOR_INSET, PICK_COLOR, PICK_DOT_INSET, PICK_OUTLINE_INSET, PICK_TARGET_COLOR};
 use crate::mode::{Mode, Pick, Replay};
+use crate::play_steps;
 use crate::resources::{
     AfterMove, DynamicLevel, PickedBox, PickedWith, ReplayKind, ReplaySpeed, ReplaySteps, Solution,
     StaticLevel,
 };
-use crate::spawner::{TILE_SIZE, Z_BOX, Z_GOAL};
-use crate::{grid_to_world, play_steps};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use bevyban_core::{Direction, MoveState, Pos};
 use bevyban_solver::pathing::player_path;
-
-/// The cell at `world`, a point in the level's coordinates, which centers
-/// the board on the origin. The inverse of `grid_to_world`.
-pub fn world_to_grid(world: Vec2, width: usize, height: usize) -> Option<Pos> {
-    let x = (world.x + width as f32 * TILE_SIZE / 2.0) / TILE_SIZE;
-    let y = (height as f32 * TILE_SIZE / 2.0 - world.y) / TILE_SIZE;
-    if x < 0.0 || y < 0.0 || x >= width as f32 || y >= height as f32 {
-        return None;
-    }
-    Some(Pos(y as usize * width + x as usize))
-}
 
 /// What a click on a cell does.
 #[derive(Debug, PartialEq)]
@@ -158,7 +147,7 @@ impl Cursor<'_, '_> {
         window
             .cursor_position()
             .and_then(|cursor| camera.viewport_to_world_2d(camera_transform, cursor).ok())
-            .and_then(|world| world_to_grid(world, level.width, level.height))
+            .and_then(|world| Grid::of(level).cell_at(world))
     }
 }
 
@@ -313,13 +302,13 @@ pub fn show_pick(
     let Ok(root) = root.single() else {
         return;
     };
-    let (width, height) = (static_lvl.width, static_lvl.height);
+    let grid = Grid::of(&static_lvl);
     let mark = |cell: Pos, z: f32, inset| {
         (
             PickMark,
             Sprite::from_color(PICK_COLOR, Vec2::splat(TILE_SIZE)),
             Shape::Square(inset),
-            Transform::from_translation(grid_to_world(cell.0, width, height, z)),
+            Transform::from_translation(grid.at(cell, z)),
         )
     };
     commands.entity(root).with_children(|board| {
@@ -345,7 +334,7 @@ pub fn show_drop_target(
     root: Query<Entity, With<LevelRoot>>,
     mut commands: Commands,
 ) {
-    let (width, height) = (static_lvl.width, static_lvl.height);
+    let grid = Grid::of(&static_lvl);
     let target = cursor.cell(&static_lvl).filter(|&cell| {
         cell != drag.from && picked.at == drag.from && picked.paths.reachable(cell)
     });
@@ -355,7 +344,7 @@ pub fn show_drop_target(
         }
         return;
     };
-    let at = grid_to_world(target.0, width, height, Z_GOAL + 0.2);
+    let at = grid.at(target, Z_GOAL + 0.2);
 
     if let Ok((mut transform, mut visibility)) = marks.single_mut() {
         if transform.translation != at {
@@ -383,10 +372,10 @@ pub fn end_pick(marks: Query<Entity, With<PickMark>>, mut commands: Commands) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Click, Drag, click, press, release, world_to_grid};
-    use crate::grid_to_world;
+    use super::{Click, Drag, click, press, release};
+
     use crate::resources::{PickedBox, PickedWith, StaticLevel};
-    use bevy::math::Vec2;
+
     use bevyban_core::{Direction, MoveState, Pos, parse_sok};
 
     /// Two boxes in a room, the player at the left.
@@ -512,34 +501,6 @@ mod tests {
         assert_eq!(
             click(&level, &moved, Some(&picked), Pos(15)),
             Click::Play(vec![Direction::Down, Direction::Left])
-        );
-    }
-
-    #[test]
-    fn tile_centers_map_back_to_their_cells() {
-        let (width, height) = (5, 3);
-        for cell in 0..width * height {
-            let center = grid_to_world(cell, width, height, 0.0).truncate();
-            assert_eq!(world_to_grid(center, width, height), Some(Pos(cell)));
-        }
-    }
-
-    #[test]
-    fn points_off_the_board_are_no_cell() {
-        let (width, height) = (5, 3);
-        let top_left = grid_to_world(0, width, height, 0.0).truncate();
-        let half = super::TILE_SIZE / 2.0;
-        assert_eq!(
-            world_to_grid(top_left + Vec2::new(-half - 0.1, 0.0), width, height),
-            None
-        );
-        assert_eq!(
-            world_to_grid(top_left + Vec2::new(0.0, half + 0.1), width, height),
-            None
-        );
-        assert_eq!(
-            world_to_grid(top_left + Vec2::new(-half + 0.1, half - 0.1), width, height),
-            Some(Pos(0))
         );
     }
 }

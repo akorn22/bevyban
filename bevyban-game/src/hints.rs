@@ -2,7 +2,7 @@
 //! can push, typing one picks that box and labels the cells it can go to, and
 //! typing one of those pushes it there and labels the boxes again.
 
-use crate::grid_to_world;
+use crate::board::{Grid, TILE_SIZE};
 use crate::look::{LABEL_COLOR, LABEL_TYPED_COLOR, PICK_COLOR};
 use crate::mode::{Mode, Pick};
 use crate::pointer::Cursor;
@@ -10,7 +10,7 @@ use crate::resources::{
     AfterMove, DynamicLevel, PickedBox, PickedWith, ReplayKind, ReplaySpeed, Solution, StaticLevel,
     TilePixels,
 };
-use crate::spawner::{KEYCAP_TEXT_DROP, TILE_SIZE};
+use crate::spawner::KEYCAP_TEXT_DROP;
 use crate::ui::FONT_SIZE;
 use bevy::input::keyboard::Key;
 use bevy::prelude::*;
@@ -297,10 +297,9 @@ pub fn place_labels(
     };
     // From physical pixels, and from logical ones, to UI units.
     let tile = tile_pixels.0 / window.scale_factor() / ui_scale.0;
-    let (width, height) = (static_lvl.width, static_lvl.height);
+    let grid = Grid::of(&static_lvl);
     for (LabelAt(cell), mut node) in &mut labels {
-        let corner = grid_to_world(cell.0, width, height, 0.0)
-            + Vec3::new(-TILE_SIZE / 2.0, TILE_SIZE / 2.0, 0.0);
+        let corner = grid.at(*cell, 0.0) + Vec3::new(-TILE_SIZE / 2.0, TILE_SIZE / 2.0, 0.0);
         let Ok(corner) = camera.world_to_viewport(camera_transform, corner) else {
             continue;
         };
