@@ -229,9 +229,7 @@ pub fn color_goals(
     mut goals: Query<(&GoalAt, &mut Sprite, &Children)>,
     mut arms: Query<&mut Sprite, Without<GoalAt>>,
 ) {
-    let Some((_, state)) = dynamic_lvl.last() else {
-        return;
-    };
+    let state = dynamic_lvl.current();
     for (goal, mut tint, children) in &mut goals {
         let filled = state.boxes.contains_key(&goal.0);
         let (color, tint_color) = if filled {
@@ -362,10 +360,9 @@ pub fn face_player(
         return;
     }
     let width = static_lvl.0.width as isize;
-    let moved = match dynamic_lvl.len() {
-        0 | 1 => 0,
-        n => dynamic_lvl[n - 1].1.player.0 as isize - dynamic_lvl[n - 2].1.player.0 as isize,
-    };
+    let moved = dynamic_lvl.previous().map_or(0, |previous| {
+        dynamic_lvl.current().player.0 as isize - previous.player.0 as isize
+    });
     // World y points up, so moving down a row is -y.
     let facing = match moved {
         1 => Vec2::X,

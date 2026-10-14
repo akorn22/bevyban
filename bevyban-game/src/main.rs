@@ -180,21 +180,19 @@ fn player_input(
     }
 
     if typed(&keys, 'u') {
-        if dynamic_lvl.len() > 1 {
-            dynamic_lvl.0.0.pop();
-        }
+        dynamic_lvl.undo();
         return;
     }
 
-    let current_state = dynamic_lvl.last().unwrap();
+    let current_state = dynamic_lvl.current();
     let mut boxes = FixedBitSet::with_capacity(static_lvl.width * static_lvl.height);
 
-    for (pos, _) in &current_state.1.boxes {
+    for pos in current_state.boxes.keys() {
         boxes.insert(pos.0);
     }
 
     let state = MoveState {
-        player: current_state.1.player,
+        player: current_state.player,
         boxes,
     };
 
@@ -232,10 +230,8 @@ fn player_input(
         return;
     };
 
-    let (_prev_move, prev_state) = dynamic_lvl.0.last().unwrap();
-
-    if let Some(next) = try_move(&static_lvl, prev_state, direction) {
-        dynamic_lvl.0.0.push(next);
+    if let Some((kind, next)) = try_move(&static_lvl, dynamic_lvl.current(), direction) {
+        dynamic_lvl.push(kind, next, true);
     }
 }
 
@@ -249,7 +245,7 @@ fn sync_transforms(
     let Ok(mut player_transform) = player_query.single_mut() else {
         return;
     };
-    let level = &dynamic_lvl.last().unwrap().1;
+    let level = dynamic_lvl.current();
 
     player_transform.translation =
         grid_to_world(level.player.0, static_lvl.0.width, static_lvl.0.height, 2.0);
@@ -390,14 +386,12 @@ fn play_steps(
         let Some(&direction) = solution.s.get(solution.i) else {
             break;
         };
-        let (_prev_move, prev_state) = dynamic_lvl.last().unwrap();
-
-        let Some(next) = try_move(static_lvl, prev_state, direction) else {
+        let Some((kind, next)) = try_move(static_lvl, dynamic_lvl.current(), direction) else {
             warn!("Solver solution incorrect, can't move player");
             warn!("Discarding solution...");
             return false;
         };
-        dynamic_lvl.0.push(next);
+        dynamic_lvl.push(kind, next, true);
         solution.i += 1;
     }
 

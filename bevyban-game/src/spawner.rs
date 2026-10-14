@@ -19,7 +19,7 @@ use bevy::platform::collections::HashMap;
 use bevy::prelude::Visibility::Visible;
 use bevy::prelude::*;
 use bevyban_core::level::{Occupant, Tile};
-use bevyban_core::{LevelIR, MoveType, Pos};
+use bevyban_core::{LevelIR, Pos};
 
 pub const TILE_SIZE: f32 = 48.0;
 
@@ -70,7 +70,6 @@ pub fn spawn_level(
 
 pub fn spawn_from_ir(commands: &mut Commands, ir: &LevelIR, player_shape: &PlayerShape) {
     let mut static_lvl = StaticLevel::new(ir.width, ir.height);
-    let mut dynamic_lvl = DynamicLevel::default();
     let mut boxes = HashMap::new();
     let mut player = Pos(0);
 
@@ -136,10 +135,8 @@ pub fn spawn_from_ir(commands: &mut Commands, ir: &LevelIR, player_shape: &Playe
         }
     });
 
-    dynamic_lvl.push((MoveType::Init, MoveEntityState { player, boxes }));
-
     commands.insert_resource(static_lvl);
-    commands.insert_resource(dynamic_lvl);
+    commands.insert_resource(DynamicLevel::new(MoveEntityState { player, boxes }));
 }
 
 pub fn spawn_camera(mut commands: Commands) {

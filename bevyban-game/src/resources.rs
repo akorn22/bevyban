@@ -113,8 +113,72 @@ impl Default for ReplaySpeed {
     }
 }
 
-#[derive(Resource, Deref, DerefMut, Default, Debug)]
-pub struct DynamicLevel(pub Vec<(MoveType, MoveEntityState)>);
+/// The level's history: every state since the start, so moves can be undone.
+/// Steps are grouped into moves, which undo as a whole: a key press is one
+/// step, a walk or push picked with the mouse is a move of many.
+#[derive(Resource, Debug)]
+pub struct DynamicLevel {
+    /// Never empty: the first entry is the start, of `MoveType::Init`.
+    entries: Vec<Entry>,
+}
+
+#[derive(Debug)]
+struct Entry {
+    kind: MoveType,
+    state: MoveEntityState,
+    /// Whether undo stops after taking this entry back.
+    starts_move: bool,
+}
+
+impl DynamicLevel {
+    pub fn new(start: MoveEntityState) -> Self {
+        Self {
+            entries: vec![Entry {
+                kind: MoveType::Init,
+                state: start,
+                starts_move: true,
+            }],
+        }
+    }
+
+    pub fn current(&self) -> &MoveEntityState {
+        &self
+            .entries
+            .last()
+            .expect("the history has its start")
+            .state
+    }
+
+    /// The state before the last step, if there was a step.
+    pub fn previous(&self) -> Option<&MoveEntityState> {
+        let n = self.entries.len();
+        (n > 1).then(|| &self.entries[n - 2].state)
+    }
+
+    /// The kinds of all steps so far, starting with `MoveType::Init`.
+    pub fn kinds(&self) -> impl Iterator<Item = MoveType> + '_ {
+        self.entries.iter().map(|entry| entry.kind)
+    }
+
+    /// Adds a step, either as a move of its own or as part of the last one.
+    pub fn push(&mut self, kind: MoveType, state: MoveEntityState, starts_move: bool) {
+        self.entries.push(Entry {
+            kind,
+            state,
+            starts_move,
+        });
+    }
+
+    /// Takes back the last move, all of its steps.
+    pub fn undo(&mut self) {
+        while self.entries.len() > 1 {
+            let entry = self.entries.pop().expect("more than the start");
+            if entry.starts_move {
+                break;
+            }
+        }
+    }
+}
 
 #[derive(Resource, Debug, Deref, DerefMut)]
 pub struct StaticLevel(pub bevyban_core::StaticLevel);
@@ -163,3 +227,41 @@ pub struct TargetLevelPack {
 /// tile edges and insets land exactly on pixels.
 #[derive(Resource, Default, PartialEq)]
 pub struct TilePixels(pub f32);
+
+#[cfg(test)]
+mod tests {
+    use super::{DynamicLevel, MoveEntityState};
+    use bevyban_core::{MoveType, Pos};
+
+    fn at(cell: usize) -> MoveEntityState {
+        MoveEntityState {
+            player: Pos(cell),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn undo_takes_back_a_whole_move() {
+        let mut level = DynamicLevel::new(at(0));
+        level.push(MoveType::Move, at(1), true);
+        level.push(MoveType::Move, at(2), true);
+        level.push(MoveType::Push, at(3), false);
+        level.push(MoveType::Move, at(4), false);
+
+        level.undo();
+        assert_eq!(level.current().player, Pos(1));
+        level.undo();
+        assert_eq!(level.current().player, Pos(0));
+    }
+
+    #[test]
+    fn undo_keeps_the_start() {
+        let mut level = DynamicLevel::new(at(0));
+        level.push(MoveType::Move, at(1), false);
+        level.undo();
+        level.undo();
+        assert_eq!(level.current().player, Pos(0));
+        assert_eq!(level.previous().map(|s| s.player), None);
+        assert_eq!(level.kinds().collect::<Vec<_>>(), vec![MoveType::Init]);
+    }
+}

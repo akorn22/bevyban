@@ -186,17 +186,15 @@ pub fn update_hud(
         return;
     };
 
-    let (moves, pushes) = (*dynamic_lvl)
-        .iter()
-        .fold((0, 0), |(moves, pushes), i| match i.0 {
+    let (moves, pushes) = dynamic_lvl
+        .kinds()
+        .fold((0, 0), |(moves, pushes), kind| match kind {
             MoveType::Init => (moves, pushes),
             MoveType::Move => (moves + 1, pushes),
             MoveType::Push => (moves, pushes + 1),
         });
     let won = dynamic_lvl
-        .last()
-        .unwrap()
-        .1
+        .current()
         .boxes
         .keys()
         .all(|pos| static_lvl.0.goals.contains(pos.0));
