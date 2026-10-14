@@ -137,6 +137,18 @@ impl Heuristic for MinMatching {
     }
 }
 
+impl MinMatching {
+    /// The goal of each box in the matching of the last state `evaluate`
+    /// found an estimate for, as `(box cell, goal column, pushes)`. Goal
+    /// columns count the level's goals in cell order.
+    pub(crate) fn assignment(&self) -> impl Iterator<Item = (usize, usize, u32)> + '_ {
+        self.evaluated_boxes.iter().enumerate().map(|(row, &cell)| {
+            let goal = self.work.col_of(row + 1) - 1;
+            (cell, goal, self.distance[cell * self.goals + goal])
+        })
+    }
+}
+
 /// A solved parent matching (see `Heuristic::save`): its rows' box cells and
 /// the Hungarian potentials and assignment.
 #[derive(Default)]

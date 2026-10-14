@@ -1,3 +1,4 @@
+pub mod analysis;
 mod deadlock;
 mod debug;
 mod heuristic;

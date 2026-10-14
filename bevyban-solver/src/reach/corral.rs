@@ -79,6 +79,13 @@ impl CorralFinder {
         Some(&self.corral_boxes)
     }
 
+    /// The cells of the PI-corral the last successful `find` returned.
+    pub(crate) fn cells(&self) -> impl Iterator<Item = usize> + '_ {
+        self.corral
+            .iter()
+            .flat_map(|&pocket| self.pocket(pocket).iter().copied())
+    }
+
     fn pocket_count(&self) -> u32 {
         u32::try_from(self.pocket_starts.len()).expect("fewer than u32::MAX pockets") - 1
     }
