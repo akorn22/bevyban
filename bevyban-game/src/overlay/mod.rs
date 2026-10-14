@@ -4,24 +4,25 @@
 
 mod corral;
 mod dead;
+mod distances;
 mod freeze;
 mod matching;
 mod panel;
 
 use crate::input::typed;
-use crate::look::{CORRAL_COLOR, DEAD_COLOR, FREEZE_COLOR, MATCH_COLOR};
+use crate::look::{CORRAL_COLOR, DEAD_COLOR, DISTANCE_COLOR, FREEZE_COLOR, MATCH_COLOR};
 use crate::mode::Mode;
-use crate::resources::{DynamicLevel, StaticLevel};
+use crate::pointer::Cursor;
+use crate::resources::{DynamicLevel, StaticLevel, TilePixels};
 use bevy::input::keyboard::Key;
 use bevy::prelude::*;
 use bevyban_core::{MoveState, Pos};
 use bevyban_solver::analysis::{Analysis, Corral, Matching};
 use corral::show_corral;
 use dead::{fit_hatch, setup_hatch, show_dead_squares};
+use distances::show_distances;
 use freeze::{setup_badge, show_frozen_boxes};
-use matching::{
-    MatchLines, MatchRings, draw_matching, fit_match_gizmos, place_match_counts, show_match_counts,
-};
+use matching::{MatchLines, MatchRings, draw_matching, fit_match_gizmos, show_match_counts};
 use panel::{despawn_panel, spawn_panel, update_panel};
 
 pub struct OverlayPlugin;
@@ -66,9 +67,15 @@ impl Plugin for OverlayPlugin {
                                 .or_else(resource_changed::<PositionAnalysis>),
                         ),
                     ),
-                    place_match_counts
-                        .after(show_match_counts)
-                        .run_if(layer_on(Layer::Matching)),
+                    show_distances.after(analyse).run_if(
+                        resource_exists::<LevelAnalysis>.and_then(
+                            resource_changed::<Layers>
+                                .or_else(resource_changed::<LevelAnalysis>)
+                                .or_else(resource_changed::<DynamicLevel>)
+                                .or_else(resource_changed::<TilePixels>),
+                        ),
+                    ),
+                    place_pinned.after(show_match_counts).after(show_distances),
                     show_frozen_boxes.after(analyse).run_if(
                         resource_exists::<PositionAnalysis>.and_then(
                             resource_changed::<Layers>
@@ -91,15 +98,17 @@ pub enum Layer {
     FrozenBoxes,
     Corral,
     Matching,
+    Distances,
 }
 
 impl Layer {
     /// In panel order; a layer's number is its place here, from 1.
-    pub const ALL: [Layer; 4] = [
+    pub const ALL: [Layer; 5] = [
         Layer::DeadSquares,
         Layer::FrozenBoxes,
         Layer::Corral,
         Layer::Matching,
+        Layer::Distances,
     ];
 
     fn index(self) -> usize {
@@ -112,6 +121,7 @@ impl Layer {
             Layer::FrozenBoxes => "Freeze deadlocks",
             Layer::Corral => "PI-corrals",
             Layer::Matching => "Box → goal matching",
+            Layer::Distances => "Push distances",
         }
     }
 
@@ -122,6 +132,7 @@ impl Layer {
             Layer::FrozenBoxes => FREEZE_COLOR,
             Layer::Corral => CORRAL_COLOR,
             Layer::Matching => MATCH_COLOR,
+            Layer::Distances => DISTANCE_COLOR,
         }
     }
 }
@@ -236,6 +247,33 @@ fn toggle_layers(keys: Res<ButtonInput<Key>>, mut layers: ResMut<Layers>) {
         let key = char::from_digit(number, 10).expect("fewer than ten layers");
         if typed(&keys, key) {
             layers.toggle(layer);
+        }
+    }
+}
+
+/// A UI node pinned to a point of the board: its top left corner goes
+/// `offset` UI units from where the point is on screen.
+#[derive(Component)]
+pub struct Pinned {
+    pub point: Vec2,
+    pub offset: Vec2,
+}
+
+/// Moves pinned nodes to their points, every frame, since the camera moves
+/// the board when the window or the panel changes.
+fn place_pinned(cursor: Cursor, ui_scale: Res<UiScale>, mut nodes: Query<(&Pinned, &mut Node)>) {
+    let Some((_, camera, camera_transform)) = cursor.parts() else {
+        return;
+    };
+    for (pinned, mut node) in &mut nodes {
+        let Ok(at) = camera.world_to_viewport(camera_transform, pinned.point.extend(0.0)) else {
+            continue;
+        };
+        let corner = at / ui_scale.0 + pinned.offset;
+        let (left, top) = (px(corner.x), px(corner.y));
+        if node.left != left || node.top != top {
+            node.left = left;
+            node.top = top;
         }
     }
 }

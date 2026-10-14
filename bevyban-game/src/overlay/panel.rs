@@ -3,6 +3,7 @@
 
 use super::corral::corral_status;
 use super::dead::dead_squares_status;
+use super::distances::distances_status;
 use super::freeze::frozen_boxes_status;
 use super::matching::matching_status;
 use super::{Layer, Layers, LevelAnalysis, PositionAnalysis};
@@ -171,6 +172,7 @@ pub(super) fn update_panel(
             Layer::FrozenBoxes => frozen_boxes_status(&position.frozen),
             Layer::Corral => corral_status(position.corral.as_ref()),
             Layer::Matching => matching_status(position.matching.as_ref()),
+            Layer::Distances => distances_status(),
         })
         .collect();
 

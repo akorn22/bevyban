@@ -2,10 +2,9 @@
 //! the lower bound they add up to.
 
 use super::panel::Status;
-use super::{Layer, Layers, PositionAnalysis};
+use super::{Layer, Layers, Pinned, PositionAnalysis};
 use crate::grid_to_world;
 use crate::look::{LABEL_COLOR, MATCH_COLOR, MATCH_FRAME_COLOR};
-use crate::pointer::Cursor;
 use crate::resources::{StaticLevel, TilePixels};
 use crate::spawner::{KEYCAP_TEXT_DROP, TILE_SIZE};
 use crate::ui::SMALL_FONT_SIZE;
@@ -69,11 +68,6 @@ pub(super) fn draw_matching(
 #[derive(Component)]
 pub(super) struct MatchCountLayer;
 
-/// A push count's box, centered on a point of the board by
-/// `place_match_counts`.
-#[derive(Component)]
-pub(super) struct MatchCountAt(Vec2);
-
 /// The box a push count is centered in, in UI units.
 const MATCH_COUNT_BOX: Vec2 = Vec2::new(40.0, 24.0);
 
@@ -113,7 +107,10 @@ pub(super) fn show_match_counts(
                 let middle = (center(pair.box_at) + center(pair.goal)) / 2.0;
                 count_layer
                     .spawn((
-                        MatchCountAt(middle),
+                        Pinned {
+                            point: middle,
+                            offset: -MATCH_COUNT_BOX / 2.0,
+                        },
                         Node {
                             position_type: PositionType::Absolute,
                             width: px(MATCH_COUNT_BOX.x),
@@ -151,29 +148,6 @@ pub(super) fn show_match_counts(
                     });
             }
         });
-}
-
-/// Centers each push count on its point, every frame, since the camera
-/// moves the board when the window or the panel changes.
-pub(super) fn place_match_counts(
-    cursor: Cursor,
-    ui_scale: Res<UiScale>,
-    mut counts: Query<(&MatchCountAt, &mut Node)>,
-) {
-    let Some((_, camera, camera_transform)) = cursor.parts() else {
-        return;
-    };
-    for (MatchCountAt(point), mut node) in &mut counts {
-        let Ok(at) = camera.world_to_viewport(camera_transform, point.extend(0.0)) else {
-            continue;
-        };
-        let corner = at / ui_scale.0 - MATCH_COUNT_BOX / 2.0;
-        let (left, top) = (px(corner.x), px(corner.y));
-        if node.left != left || node.top != top {
-            node.left = left;
-            node.top = top;
-        }
-    }
 }
 
 pub(super) fn matching_status(matching: Option<&Matching>) -> Status {

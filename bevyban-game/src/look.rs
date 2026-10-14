@@ -37,6 +37,8 @@ pub const PLAYER_SIDE_COLOR: Color = Color::srgb_u8(0x4a, 0x68, 0xc2);
 pub const PLAYER_OUTLINE_COLOR: Color = Color::srgb_u8(0x24, 0x38, 0x7a);
 pub const PLAYER_EYE_COLOR: Color = Color::srgb_u8(0x15, 0x1a, 0x2e);
 pub const SHADOW_COLOR: Color = Color::srgba(0.0, 0.0, 0.0, 0.4);
+/// Push distances, small and quiet in the squares' corners.
+pub const DISTANCE_COLOR: Color = Color::srgb_u8(0x8d, 0x93, 0xa0);
 /// The box-goal matching: its lines, their rings and push counts, and the
 /// counts' frame at 55%.
 pub const MATCH_COLOR: Color = Color::srgb_u8(0xec, 0xe8, 0xdc);
