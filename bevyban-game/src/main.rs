@@ -19,7 +19,7 @@ use crate::input::typed;
 use crate::loader::{LevelPack, SokobanLevelLoader, discover_level_packs_in_dir};
 use crate::look::{color_goals, face_player, fit_player_shape, fit_shapes, setup_player_shape};
 use crate::mode::{Choosing, List, Mode, Pick, Replay};
-use crate::pointer::{click_board, drop_pick, end_pick, show_pick};
+use crate::pointer::{Drag, click_board, drop_pick, end_pick, show_drop_target, show_pick};
 use crate::resources::{
     CurrentLevelPack, DynamicLevel, LevelPacks, MoveEntityState, PickedBox, ProgressStats,
     ReplayKind, ReplaySpeed, ReplaySteps, Solution, SolutionTask, SolverKind, SolverSettings,
@@ -112,6 +112,9 @@ fn main() {
                 // After the moves that make a pick stale.
                 drop_pick.after(player_input).run_if(in_state(Pick::Box)),
                 show_pick.run_if(resource_exists_and_changed::<PickedBox>),
+                show_drop_target
+                    .after(show_pick)
+                    .run_if(resource_exists::<Drag>.and_then(resource_exists::<PickedBox>)),
                 (
                     chooser_input,
                     update_chooser,

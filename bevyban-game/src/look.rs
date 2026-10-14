@@ -39,6 +39,8 @@ pub const PLAYER_EYE_COLOR: Color = Color::srgb_u8(0x15, 0x1a, 0x2e);
 pub const SHADOW_COLOR: Color = Color::srgba(0.0, 0.0, 0.0, 0.4);
 /// The ring around a picked box and the dots where it can be pushed.
 pub const PICK_COLOR: Color = Color::srgb_u8(0x6a, 0xd1, 0xe3);
+/// The cell a dragged box would be dropped on: `PICK_COLOR` at 35%.
+pub const PICK_TARGET_COLOR: Color = Color::srgba_u8(0x6a, 0xd1, 0xe3, 0x59);
 
 pub const FLOOR_INSET: Inset = Inset::new(1.0);
 pub const WALL_INSET: Inset = Inset::new(0.0);

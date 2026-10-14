@@ -1,16 +1,18 @@
 //! Mouse input on the board: a click on a free cell walks the player there,
 //! a click on a box picks it and marks the cells it can be pushed to, and a
-//! click on one of those pushes it there.
+//! click on one of those pushes it there. A box can also be dragged onto
+//! one of them.
 
 use crate::components::LevelRoot;
 use crate::look::Shape;
-use crate::look::{PICK_COLOR, PICK_DOT_INSET, PICK_OUTLINE_INSET};
+use crate::look::{FLOOR_INSET, PICK_COLOR, PICK_DOT_INSET, PICK_OUTLINE_INSET, PICK_TARGET_COLOR};
 use crate::mode::{Mode, Pick, Replay};
 use crate::resources::{
     DynamicLevel, PickedBox, ReplayKind, ReplaySpeed, ReplaySteps, Solution, StaticLevel,
 };
 use crate::spawner::{TILE_SIZE, Z_BOX, Z_GOAL};
 use crate::{grid_to_world, play_steps};
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use bevyban_core::{Direction, MoveState, Pos};
@@ -65,75 +67,197 @@ fn click(level: &StaticLevel, state: &MoveState, picked: Option<&PickedBox>, cel
     }
 }
 
-/// Left clicks on the board, see `click`. A click while a move plays
-/// finishes it first; solver replays ignore clicks.
+/// A box held under the left button, which the release drops somewhere.
+#[derive(Resource, Debug, Clone, Copy, PartialEq)]
+pub struct Drag {
+    from: Pos,
+    /// Whether the box was picked before the press, so that releasing it on
+    /// its cell puts it down, as clicking a picked box does.
+    was_picked: bool,
+}
+
+/// The picked box, if its paths are still valid in `state`.
+fn valid<'a>(picked: Option<&'a PickedBox>, state: &MoveState) -> Option<&'a PickedBox> {
+    picked.filter(|picked| picked.state == *state)
+}
+
+/// Pressing the left button on `cell`: on a box it picks it and starts
+/// dragging it, anywhere else it's a click.
+fn press(
+    level: &StaticLevel,
+    state: &MoveState,
+    picked: Option<&PickedBox>,
+    cell: Pos,
+) -> (Click, Option<Drag>) {
+    if !state.boxes.contains(cell.0) {
+        return (click(level, state, picked, cell), None);
+    }
+    let was_picked = valid(picked, state).is_some_and(|picked| picked.at == cell);
+    let action = if was_picked {
+        Click::Nothing
+    } else {
+        Click::Pick(cell)
+    };
+    (
+        action,
+        Some(Drag {
+            from: cell,
+            was_picked,
+        }),
+    )
+}
+
+/// Releasing a dragged box on `cell`, `None` off the board: a cell it can go
+/// to pushes it there, its own cell leaves it as a click would, and anything
+/// else puts it down.
+fn release(
+    level: &StaticLevel,
+    state: &MoveState,
+    picked: Option<&PickedBox>,
+    drag: Drag,
+    cell: Option<Pos>,
+) -> Click {
+    // The pick ended or changed while dragging, or isn't in place yet
+    // because the press was this frame.
+    let Some(picked) = valid(picked, state).filter(|picked| picked.at == drag.from) else {
+        return Click::Nothing;
+    };
+    match cell {
+        Some(cell) if cell == drag.from && drag.was_picked => Click::Unpick,
+        Some(cell) if cell == drag.from => Click::Nothing,
+        Some(cell) => picked
+            .paths
+            .path_to(level, cell)
+            .map_or(Click::Unpick, Click::Play),
+        None => Click::Unpick,
+    }
+}
+
+/// Where the mouse cursor points on the board.
+#[derive(SystemParam)]
+pub struct Cursor<'w, 's> {
+    window: Query<'w, 's, &'static Window, With<PrimaryWindow>>,
+    camera: Query<'w, 's, (&'static Camera, &'static GlobalTransform), With<Camera2d>>,
+}
+
+impl Cursor<'_, '_> {
+    /// The cell of `level` under the cursor, if any.
+    fn cell(&self, level: &StaticLevel) -> Option<Pos> {
+        let (Ok(window), Ok((camera, camera_transform))) =
+            (self.window.single(), self.camera.single())
+        else {
+            return None;
+        };
+        window
+            .cursor_position()
+            .and_then(|cursor| camera.viewport_to_world_2d(camera_transform, cursor).ok())
+            .and_then(|world| world_to_grid(world, level.width, level.height))
+    }
+}
+
+/// What carrying out a `Click` changes.
+#[derive(SystemParam)]
+pub struct ClickEffects<'w, 's> {
+    speed: Res<'w, ReplaySpeed>,
+    mode: ResMut<'w, NextState<Mode>>,
+    replay: ResMut<'w, NextState<Replay>>,
+    pick: ResMut<'w, NextState<Pick>>,
+    commands: Commands<'w, 's>,
+}
+
+impl ClickEffects<'_, '_> {
+    /// Carries out `click` in `state`, `replaying` if a move was playing.
+    fn apply(&mut self, click: Click, level: &StaticLevel, state: MoveState, replaying: bool) {
+        // `set_if_different` rather than `set` where the state may stay the
+        // same: leaving and entering it again would remove the resource just
+        // inserted.
+        match click {
+            Click::Play(path) => {
+                self.commands
+                    .insert_resource(Solution::new(path, ReplayKind::Move, &self.speed));
+                self.mode.set_if_different(Mode::Replaying);
+                if replaying {
+                    self.replay.set_if_different(Replay::Running);
+                }
+            }
+            Click::Pick(at) => {
+                self.commands.insert_resource(PickedBox {
+                    at,
+                    paths: BoxPaths::new(level, &state.boxes, state.player, at),
+                    state,
+                });
+                self.mode.set_if_different(Mode::Playing);
+                self.pick.set_if_different(Pick::Box);
+            }
+            Click::Unpick => self.pick.set(Pick::Nothing),
+            Click::Nothing if replaying => self.mode.set(Mode::Playing),
+            Click::Nothing => {}
+        }
+    }
+}
+
+/// The left button on the board: presses, see `press`, and releases after
+/// dragging a box, see `release`. A press while a move plays finishes it
+/// first; solver replays ignore the mouse.
 #[allow(clippy::too_many_arguments)]
 pub fn click_board(
     mouse: Res<ButtonInput<MouseButton>>,
-    window: Query<&Window, With<PrimaryWindow>>,
-    camera: Query<(&Camera, &GlobalTransform), With<Camera2d>>,
+    cursor: Cursor,
     static_lvl: If<Res<StaticLevel>>,
     mut dynamic_lvl: If<ResMut<DynamicLevel>>,
     playing: Option<ResMut<Solution>>,
     picked: Option<Res<PickedBox>>,
-    speed: Res<ReplaySpeed>,
-    mut mode: ResMut<NextState<Mode>>,
-    mut replay: ResMut<NextState<Replay>>,
-    mut pick: ResMut<NextState<Pick>>,
-    mut commands: Commands,
+    dragging: Option<Res<Drag>>,
+    drop_marks: Query<Entity, With<DropMark>>,
+    mut effects: ClickEffects,
 ) {
-    if !mouse.just_pressed(MouseButton::Left) {
+    let pressed = mouse.just_pressed(MouseButton::Left);
+    let released = mouse.just_released(MouseButton::Left);
+    if !pressed && !released {
         return;
     }
-    let (Ok(window), Ok((camera, camera_transform))) = (window.single(), camera.single()) else {
-        return;
-    };
-    let Some(cell) = window
-        .cursor_position()
-        .and_then(|cursor| camera.viewport_to_world_2d(camera_transform, cursor).ok())
-        .and_then(|world| world_to_grid(world, static_lvl.width, static_lvl.height))
-    else {
-        return;
-    };
+    let cell = cursor.cell(&static_lvl);
+    let mut drag = dragging.as_deref().copied();
 
     let replaying = playing.is_some();
     if let Some(mut current) = playing {
         if current.kind != ReplayKind::Move {
             return;
         }
-        let rest = current.s.len() - current.i;
-        play_steps(
-            rest,
-            ReplaySteps::All,
-            &mut current,
-            &static_lvl,
-            &mut dynamic_lvl,
-        );
+        if pressed && cell.is_some() {
+            let rest = current.s.len() - current.i;
+            play_steps(
+                rest,
+                ReplaySteps::All,
+                &mut current,
+                &static_lvl,
+                &mut dynamic_lvl,
+            );
+        }
+    }
+    let state = dynamic_lvl.current().to_move_state(&static_lvl);
+
+    if pressed {
+        drag = None;
+        if let Some(cell) = cell {
+            let (click, pressed_drag) = press(&static_lvl, &state, picked.as_deref(), cell);
+            effects.apply(click, &static_lvl, state.clone(), replaying);
+            drag = pressed_drag;
+        }
+        match drag {
+            Some(drag) if !released => effects.commands.insert_resource(drag),
+            // Also drops a drag whose release was missed in another mode.
+            _ => effects.commands.remove_resource::<Drag>(),
+        }
     }
 
-    let state = dynamic_lvl.current().to_move_state(&static_lvl);
-    // `set_if_different` rather than `set` where the state may stay the same:
-    // leaving and entering it again would remove the resource just inserted.
-    match click(&static_lvl, &state, picked.as_deref(), cell) {
-        Click::Play(path) => {
-            commands.insert_resource(Solution::new(path, ReplayKind::Move, &speed));
-            mode.set_if_different(Mode::Replaying);
-            if replaying {
-                replay.set_if_different(Replay::Running);
-            }
+    if released && let Some(drag) = drag {
+        let click = release(&static_lvl, &state, picked.as_deref(), drag, cell);
+        effects.apply(click, &static_lvl, state, replaying);
+        effects.commands.remove_resource::<Drag>();
+        for mark in &drop_marks {
+            effects.commands.entity(mark).despawn();
         }
-        Click::Pick(at) => {
-            commands.insert_resource(PickedBox {
-                at,
-                paths: BoxPaths::new(&static_lvl, &state.boxes, state.player, at),
-                state,
-            });
-            mode.set_if_different(Mode::Playing);
-            pick.set_if_different(Pick::Box);
-        }
-        Click::Unpick => pick.set(Pick::Nothing),
-        Click::Nothing if replaying => mode.set(Mode::Playing),
-        Click::Nothing => {}
     }
 }
 
@@ -192,6 +316,48 @@ pub fn show_pick(
     });
 }
 
+/// The cell a dragged box would be dropped on, also a `PickMark`.
+#[derive(Component)]
+pub struct DropMark;
+
+/// Fills the cell under the cursor while dragging, if the box can go there.
+pub fn show_drop_target(
+    cursor: Cursor,
+    static_lvl: Res<StaticLevel>,
+    drag: Res<Drag>,
+    picked: Res<PickedBox>,
+    mut marks: Query<(&mut Transform, &mut Visibility), With<DropMark>>,
+    root: Query<Entity, With<LevelRoot>>,
+    mut commands: Commands,
+) {
+    let (width, height) = (static_lvl.width, static_lvl.height);
+    let target = cursor.cell(&static_lvl).filter(|&cell| {
+        cell != drag.from && picked.at == drag.from && picked.paths.reachable(cell)
+    });
+    let Some(target) = target else {
+        for (_, mut visibility) in &mut marks {
+            visibility.set_if_neq(Visibility::Hidden);
+        }
+        return;
+    };
+    let at = grid_to_world(target.0, width, height, Z_GOAL + 0.2);
+
+    if let Ok((mut transform, mut visibility)) = marks.single_mut() {
+        if transform.translation != at {
+            transform.translation = at;
+        }
+        visibility.set_if_neq(Visibility::Inherited);
+    } else if let Ok(root) = root.single() {
+        commands.entity(root).with_child((
+            PickMark,
+            DropMark,
+            Sprite::from_color(PICK_TARGET_COLOR, Vec2::splat(TILE_SIZE)),
+            Shape::Square(FLOOR_INSET),
+            Transform::from_translation(at),
+        ));
+    }
+}
+
 /// Removes the picked box and its marks.
 pub fn end_pick(marks: Query<Entity, With<PickMark>>, mut commands: Commands) {
     for mark in &marks {
@@ -202,7 +368,7 @@ pub fn end_pick(marks: Query<Entity, With<PickMark>>, mut commands: Commands) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Click, click, world_to_grid};
+    use super::{Click, Drag, click, press, release, world_to_grid};
     use crate::grid_to_world;
     use crate::resources::{PickedBox, StaticLevel};
     use bevy::math::Vec2;
@@ -261,6 +427,58 @@ mod tests {
         assert_eq!(click(&level, &state, Some(&picked), Pos(10)), Click::Unpick);
         // The upper box can't leave its row.
         assert_eq!(click(&level, &state, Some(&picked), Pos(22)), Click::Unpick);
+    }
+
+    #[test]
+    fn pressing_a_box_picks_it_and_starts_a_drag() {
+        let (level, state) = room();
+        let drag = |was_picked| {
+            Some(Drag {
+                from: Pos(10),
+                was_picked,
+            })
+        };
+        assert_eq!(
+            press(&level, &state, None, Pos(10)),
+            (Click::Pick(Pos(10)), drag(false))
+        );
+        let picked = picked(&level, &state, Pos(10));
+        assert_eq!(
+            press(&level, &state, Some(&picked), Pos(10)),
+            (Click::Nothing, drag(true))
+        );
+        // Not a box: a click.
+        assert_eq!(
+            press(&level, &state, Some(&picked), Pos(11)),
+            (click(&level, &state, Some(&picked), Pos(11)), None)
+        );
+    }
+
+    #[test]
+    fn releasing_a_dragged_box_pushes_or_puts_it_down() {
+        let (level, state) = room();
+        let picked = picked(&level, &state, Pos(10));
+        let drag = |was_picked| Drag {
+            from: Pos(10),
+            was_picked,
+        };
+        let release_on =
+            |was_picked, cell| release(&level, &state, Some(&picked), drag(was_picked), cell);
+        assert_eq!(
+            release_on(false, Some(Pos(11))),
+            Click::Play(vec![Direction::Right, Direction::Right])
+        );
+        // On its own cell: a click, which picks a box or puts it down.
+        assert_eq!(release_on(false, Some(Pos(10))), Click::Nothing);
+        assert_eq!(release_on(true, Some(Pos(10))), Click::Unpick);
+        // Somewhere it can't go, or off the board.
+        assert_eq!(release_on(false, Some(Pos(22))), Click::Unpick);
+        assert_eq!(release_on(false, None), Click::Unpick);
+        // The press was this frame, so the pick isn't in place yet.
+        assert_eq!(
+            release(&level, &state, None, drag(false), Some(Pos(11))),
+            Click::Nothing
+        );
     }
 
     #[test]
