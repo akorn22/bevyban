@@ -37,6 +37,9 @@ pub const PLAYER_SIDE_COLOR: Color = Color::srgb_u8(0x4a, 0x68, 0xc2);
 pub const PLAYER_OUTLINE_COLOR: Color = Color::srgb_u8(0x24, 0x38, 0x7a);
 pub const PLAYER_EYE_COLOR: Color = Color::srgb_u8(0x15, 0x1a, 0x2e);
 pub const SHADOW_COLOR: Color = Color::srgba(0.0, 0.0, 0.0, 0.4);
+/// Dead squares: the color of their layer, and its hatching at 55%.
+pub const DEAD_COLOR: Color = Color::srgb_u8(0xeb, 0x57, 0x57);
+pub const DEAD_HATCH_COLOR: Color = Color::srgba_u8(0xeb, 0x57, 0x57, 0x8c);
 /// The ring around a picked box and the dots where it can be pushed.
 pub const PICK_COLOR: Color = Color::srgb_u8(0x6a, 0xd1, 0xe3);
 /// Labels to type, see `hints`: dark letters on a `PICK_COLOR` keycap, so

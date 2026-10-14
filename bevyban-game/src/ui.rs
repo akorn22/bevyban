@@ -22,6 +22,8 @@ pub const BOTTOM_BAR_HEIGHT: f32 = 48.0;
 const BOARD_MARGIN: f32 = 16.0;
 /// Small levels are enlarged up to this factor, not further.
 const MAX_ZOOM: f32 = 2.0;
+/// The gap between a side panel and the window's right edge, see `overlay`.
+pub const RIGHT_PANEL_GAP: f32 = 12.0;
 
 pub const BAR_COLOR: Color = Color::srgba(0.08, 0.08, 0.1, 0.85);
 pub const HINT_COLOR: Color = Color::srgb(0.6, 0.6, 0.65);
@@ -43,6 +45,7 @@ pub fn key_hints(mode: Mode) -> &'static [(&'static str, &'static str)] {
             ("N/M", "level"),
             ("P", "packs"),
             ("G", "levels"),
+            ("Tab", "analysis"),
         ],
         Mode::Solving => &[("Esc", "cancel")],
         Mode::Replaying => &[
@@ -129,11 +132,15 @@ pub fn fit_camera(
     // enlarges), falling back to their minimum before the first layout.
     let (mut top, mut bottom) = (TOP_BAR_HEIGHT * ui_scale.0, BOTTOM_BAR_HEIGHT * ui_scale.0);
     let margin = BOARD_MARGIN * ui_scale.0;
+    // Width taken at the right by a side panel and its gap to the edge.
+    let mut right = 0.0;
     for (bar, node) in &bars {
-        let height = node.size().y / window.scale_factor();
+        let size = node.size() / window.scale_factor();
         match bar {
-            HudBar::Top => top = top.max(height),
-            HudBar::Bottom => bottom = bottom.max(height),
+            HudBar::Top => top = top.max(size.y),
+            HudBar::Bottom => bottom = bottom.max(size.y),
+            HudBar::Right if size.x > 0.0 => right = size.x + RIGHT_PANEL_GAP * ui_scale.0,
+            HudBar::Right => {}
         }
     }
 
@@ -142,7 +149,7 @@ pub fn fit_camera(
     // gaps between tiles come out one or two pixels wide.
     let pixels = window.scale_factor();
     let (width, height) = (static_lvl.width as f32, static_lvl.height as f32);
-    let free_width = ((window.width() - 2.0 * margin) * pixels).max(1.0);
+    let free_width = ((window.width() - right - 2.0 * margin) * pixels).max(1.0);
     let free_height = ((window.height() - top - bottom - 2.0 * margin) * pixels).max(1.0);
     let tile = (free_width / width)
         .min(free_height / height)
@@ -161,7 +168,8 @@ pub fn fit_camera(
         window.physical_height() as f32,
     );
     let left = window_width / 2.0 - width * tile / 2.0;
-    let x = left.fract() / zoom;
+    // Centered left of a side panel, on a whole pixel.
+    let x = (left - (left - right * pixels / 2.0).floor()) / zoom;
     let centered_y = (top - bottom) / 2.0 * pixels;
     let board_top = (window_height / 2.0 - height * tile / 2.0 + centered_y).round();
     let y = (board_top - window_height / 2.0 + height * tile / 2.0) / zoom;

@@ -24,11 +24,14 @@ pub struct SolverText;
 #[derive(Component)]
 pub struct KeyHints;
 
-/// A HUD bar; the board is fitted into the space they leave free.
+/// A HUD bar or side panel; the board is fitted into the space they leave
+/// free.
 #[derive(Component)]
 pub enum HudBar {
     Top,
     Bottom,
+    /// A panel at the right, see `overlay`.
+    Right,
 }
 
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq, Hash, Deref, DerefMut, Default)]

@@ -250,6 +250,8 @@ pub fn fit_chooser(
         match bar {
             HudBar::Top => top = height,
             HudBar::Bottom => bottom = height,
+            // The analysis panel is hidden while choosing.
+            HudBar::Right => {}
         }
     }
     // Only write on change, so change detection stays quiet.

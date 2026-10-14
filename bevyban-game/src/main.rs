@@ -5,6 +5,7 @@ pub mod input;
 pub mod loader;
 pub mod look;
 pub mod mode;
+pub mod overlay;
 pub mod pointer;
 pub mod resources;
 pub mod solver;
@@ -24,6 +25,7 @@ use crate::input::typed;
 use crate::loader::{LevelPack, SokobanLevelLoader, discover_level_packs_in_dir};
 use crate::look::{color_goals, face_player, fit_player_shape, fit_shapes, setup_player_shape};
 use crate::mode::{Choosing, List, Mode, Pick, Replay};
+use crate::overlay::OverlayPlugin;
 use crate::pointer::{Drag, click_board, drop_pick, end_pick, show_drop_target, show_pick};
 use crate::resources::{
     AfterMove, CurrentLevelPack, DynamicLevel, LevelPacks, MoveEntityState, PickedBox,
@@ -61,6 +63,7 @@ fn main() {
             }),
             ..default()
         }))
+        .add_plugins(OverlayPlugin)
         .init_asset::<LevelPack>()
         .init_asset_loader::<SokobanLevelLoader>()
         // .insert_resource(StaticLevel::default())
