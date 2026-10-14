@@ -1,0 +1,241 @@
+//! The analysis overlay: what the solver knows about the position, drawn on
+//! the board in layers. `Tab` opens a side panel listing them, where each
+//! layer's number toggles it; layers stay on with the panel closed.
+
+mod corral;
+mod dead;
+mod freeze;
+mod matching;
+mod panel;
+
+use crate::input::typed;
+use crate::look::{CORRAL_COLOR, DEAD_COLOR, FREEZE_COLOR, MATCH_COLOR};
+use crate::mode::Mode;
+use crate::resources::{DynamicLevel, StaticLevel};
+use bevy::input::keyboard::Key;
+use bevy::prelude::*;
+use bevyban_core::{MoveState, Pos};
+use bevyban_solver::analysis::{Analysis, Corral, Matching};
+use corral::show_corral;
+use dead::{fit_hatch, setup_hatch, show_dead_squares};
+use freeze::{setup_badge, show_frozen_boxes};
+use matching::{
+    MatchLines, MatchRings, draw_matching, fit_match_gizmos, place_match_counts, show_match_counts,
+};
+use panel::{despawn_panel, spawn_panel, update_panel};
+
+pub struct OverlayPlugin;
+
+impl Plugin for OverlayPlugin {
+    fn build(&self, app: &mut App) {
+        let playing_or_replaying = in_state(Mode::Playing).or_else(in_state(Mode::Replaying));
+        app.init_resource::<Layers>()
+            .init_gizmo_group::<MatchLines>()
+            .init_gizmo_group::<MatchRings>()
+            .init_state::<Panel>()
+            .add_computed_state::<PanelShown>()
+            .add_systems(Startup, (setup_hatch, setup_badge))
+            .add_systems(OnEnter(PanelShown), spawn_panel)
+            .add_systems(OnExit(PanelShown), despawn_panel)
+            .add_systems(
+                Update,
+                (
+                    analyse.run_if(
+                        resource_exists::<StaticLevel>.and_then(resource_exists::<DynamicLevel>),
+                    ),
+                    toggle_panel.run_if(playing_or_replaying.clone()),
+                    toggle_layers.run_if(playing_or_replaying.and_then(in_state(Panel::Open))),
+                    fit_hatch,
+                    show_dead_squares.after(analyse).run_if(
+                        resource_exists::<LevelAnalysis>.and_then(
+                            resource_changed::<Layers>.or_else(resource_changed::<LevelAnalysis>),
+                        ),
+                    ),
+                    show_corral.after(analyse).run_if(
+                        resource_exists::<PositionAnalysis>.and_then(
+                            resource_changed::<Layers>
+                                .or_else(resource_changed::<PositionAnalysis>),
+                        ),
+                    ),
+                    (fit_match_gizmos, draw_matching).chain().run_if(
+                        resource_exists::<PositionAnalysis>.and_then(layer_on(Layer::Matching)),
+                    ),
+                    show_match_counts.after(analyse).run_if(
+                        resource_exists::<PositionAnalysis>.and_then(
+                            resource_changed::<Layers>
+                                .or_else(resource_changed::<PositionAnalysis>),
+                        ),
+                    ),
+                    place_match_counts
+                        .after(show_match_counts)
+                        .run_if(layer_on(Layer::Matching)),
+                    show_frozen_boxes.after(analyse).run_if(
+                        resource_exists::<PositionAnalysis>.and_then(
+                            resource_changed::<Layers>
+                                .or_else(resource_changed::<PositionAnalysis>),
+                        ),
+                    ),
+                    update_panel
+                        .after(toggle_layers)
+                        .after(analyse)
+                        .run_if(resource_exists::<PositionAnalysis>.and_then(in_state(PanelShown))),
+                ),
+            );
+    }
+}
+
+/// Something the solver knows that the overlay can draw.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Layer {
+    DeadSquares,
+    FrozenBoxes,
+    Corral,
+    Matching,
+}
+
+impl Layer {
+    /// In panel order; a layer's number is its place here, from 1.
+    pub const ALL: [Layer; 4] = [
+        Layer::DeadSquares,
+        Layer::FrozenBoxes,
+        Layer::Corral,
+        Layer::Matching,
+    ];
+
+    fn index(self) -> usize {
+        self as usize
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Layer::DeadSquares => "Dead squares",
+            Layer::FrozenBoxes => "Freeze deadlocks",
+            Layer::Corral => "PI-corrals",
+            Layer::Matching => "Box → goal matching",
+        }
+    }
+
+    /// The colour the layer is drawn in, for its swatch in the panel.
+    fn color(self) -> Color {
+        match self {
+            Layer::DeadSquares => DEAD_COLOR,
+            Layer::FrozenBoxes => FREEZE_COLOR,
+            Layer::Corral => CORRAL_COLOR,
+            Layer::Matching => MATCH_COLOR,
+        }
+    }
+}
+
+/// The layers turned on, kept across levels.
+#[derive(Resource, Debug, Default, PartialEq, Eq)]
+pub struct Layers([bool; Layer::ALL.len()]);
+
+impl Layers {
+    pub fn is_on(&self, layer: Layer) -> bool {
+        self.0[layer.index()]
+    }
+
+    fn toggle(&mut self, layer: Layer) {
+        self.0[layer.index()] ^= true;
+    }
+}
+
+/// A run condition: whether `layer` is on.
+fn layer_on(layer: Layer) -> impl Fn(Res<Layers>) -> bool + Clone {
+    move |layers| layers.is_on(layer)
+}
+
+/// Whether the player has the side panel open.
+#[derive(States, Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Panel {
+    #[default]
+    Closed,
+    Open,
+}
+
+/// The panel is on screen: open, and not covered by the chooser.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct PanelShown;
+
+impl ComputedStates for PanelShown {
+    type SourceStates = (Panel, Mode);
+
+    fn compute((panel, mode): (Panel, Mode)) -> Option<Self> {
+        (panel == Panel::Open && !matches!(mode, Mode::Choosing(_))).then_some(PanelShown)
+    }
+}
+
+/// The solver's view of the current level.
+#[derive(Resource, Deref, DerefMut)]
+pub struct LevelAnalysis(pub Analysis);
+
+/// What the solver finds in the current position, kept until it changes.
+#[derive(Resource, Debug, Default)]
+pub struct PositionAnalysis {
+    /// Boxes that can never move again, in cell order.
+    frozen: Vec<Pos>,
+    /// The PI-corral the solver would deal with first, if any.
+    corral: Option<Corral>,
+    /// The box-goal matching, `None` if there is none: a deadlock.
+    matching: Option<Matching>,
+}
+
+impl PositionAnalysis {
+    fn new(analysis: &mut Analysis, state: &MoveState) -> Self {
+        Self {
+            frozen: analysis.frozen_boxes(state),
+            corral: analysis.pi_corral(state),
+            matching: analysis.matching(state),
+        }
+    }
+}
+
+/// Analyses each new level and each new position. The analysis knows its
+/// level, so a position is never analysed with another level's analysis,
+/// whenever in a frame a new level's resources arrive.
+fn analyse(
+    analysis: Option<ResMut<LevelAnalysis>>,
+    static_lvl: Res<StaticLevel>,
+    dynamic_lvl: Res<DynamicLevel>,
+    mut commands: Commands,
+) {
+    let state = || dynamic_lvl.current().to_move_state(&static_lvl);
+    match analysis {
+        Some(mut analysis) if analysis.level() == &static_lvl.0 => {
+            if dynamic_lvl.is_changed() {
+                // The analysis only needs `mut` for its buffers, which isn't
+                // a change to show.
+                let analysis = analysis.bypass_change_detection();
+                commands.insert_resource(PositionAnalysis::new(analysis, &state()));
+            }
+        }
+        _ => {
+            let mut analysis = Analysis::new(&static_lvl);
+            commands.insert_resource(PositionAnalysis::new(&mut analysis, &state()));
+            commands.insert_resource(LevelAnalysis(analysis));
+        }
+    }
+}
+
+fn toggle_panel(
+    keyboard: Res<ButtonInput<KeyCode>>,
+    panel: Res<State<Panel>>,
+    mut next: ResMut<NextState<Panel>>,
+) {
+    if keyboard.just_pressed(KeyCode::Tab) {
+        next.set(match panel.get() {
+            Panel::Closed => Panel::Open,
+            Panel::Open => Panel::Closed,
+        });
+    }
+}
+
+/// A layer's number toggles it while the panel is open.
+fn toggle_layers(keys: Res<ButtonInput<Key>>, mut layers: ResMut<Layers>) {
+    for (number, layer) in (1..).zip(Layer::ALL) {
+        let key = char::from_digit(number, 10).expect("fewer than ten layers");
+        if typed(&keys, key) {
+            layers.toggle(layer);
+        }
+    }
+}
