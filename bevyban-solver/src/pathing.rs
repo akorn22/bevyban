@@ -20,8 +20,34 @@ pub fn player_path(
         .map(Iterator::collect)
 }
 
+/// The boxes the player can push right now, each with the moves to walk to
+/// the nearest cell to push it from, nearest first. Every box path starts with
+/// such a push, so these are the boxes that can go anywhere at all.
+pub fn pushable_boxes(level: &StaticLevel, boxes: &FixedBitSet, player: Pos) -> Vec<(Pos, u32)> {
+    let mut pathfinder = PlayerPathfinder::new(level);
+    let distances = pathfinder.distances(level, boxes, player);
+    let mut pushable: Vec<(Pos, u32)> = boxes
+        .ones()
+        .map(Pos)
+        .filter_map(|cell| {
+            Direction::DIRS
+                .into_iter()
+                .filter_map(|dir| {
+                    let from = cell.add_dir(dir.opposite(), level.width, level.height)?;
+                    let to = cell.add_dir(dir, level.width, level.height)?;
+                    let free = !level.walls.contains(to.0) && !boxes.contains(to.0);
+                    free.then(|| distances.to(from)).flatten()
+                })
+                .min()
+                .map(|walk| (cell, walk))
+        })
+        .collect();
+    pushable.sort_by_key(|&(cell, walk)| (walk, cell.0));
+    pushable
+}
+
 /// Fewest pushes first, then fewest moves (pushes included).
-type Cost = (u32, u32);
+pub type Cost = (u32, u32);
 
 /// How the search first reached a node at its best cost.
 #[derive(Debug, Clone, Copy)]
@@ -153,6 +179,15 @@ impl BoxPaths {
             .min_by_key(|&(cost, _)| cost)
     }
 
+    /// The cheapest way to push the box to `cell` as `(pushes, moves)`, or
+    /// `None` if it can't get there. Staying put costs nothing.
+    pub fn cost(&self, cell: Pos) -> Option<Cost> {
+        if cell == self.start {
+            return Some((0, 0));
+        }
+        self.best_at(cell).map(|(cost, _)| cost)
+    }
+
     /// Whether the box can be pushed to `cell`, which includes staying put.
     pub fn reachable(&self, cell: Pos) -> bool {
         cell == self.start || self.best_at(cell).is_some()
@@ -215,7 +250,7 @@ impl BoxPaths {
 
 #[cfg(test)]
 mod tests {
-    use super::{BoxPaths, Cost, player_path};
+    use super::{BoxPaths, Cost, player_path, pushable_boxes};
     use bevyban_core::{Direction, MoveState, MoveType, Pos, StaticLevel, parse_sok};
     use std::cmp::Reverse;
     use std::collections::BinaryHeap;
@@ -405,6 +440,48 @@ mod tests {
 #    #
 ######
 ",
+        );
+    }
+
+    #[test]
+    fn costs_match_the_paths() {
+        let (level, start) = level(
+            "\
+#######
+#     #
+# $$  #
+#@ #  #
+#   . #
+#  .  #
+#######
+",
+        );
+        for from in start.boxes.ones().map(Pos) {
+            let paths = BoxPaths::new(&level, &start.boxes, start.player, from);
+            assert_eq!(paths.cost(from), Some((0, 0)));
+            for target in paths.targets() {
+                let path = paths.path_to(&level, target).unwrap();
+                assert_eq!(paths.cost(target), Some(play(&level, &start, &path).1));
+            }
+        }
+    }
+
+    #[test]
+    fn pushable_boxes_are_nearest_first() {
+        // The box at the right is walled in, the one below is nearer than
+        // the one in the middle.
+        let (level, start) = level(
+            "\
+########
+#@  $ $#
+#$     #
+#.. .  #
+########
+",
+        );
+        assert_eq!(
+            pushable_boxes(&level, &start.boxes, start.player),
+            vec![(cell(&level, 1, 2), 0), (cell(&level, 4, 1), 2)]
         );
     }
 
