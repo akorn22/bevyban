@@ -113,6 +113,32 @@ impl Default for ReplaySpeed {
     }
 }
 
+/// Which steps a replay plays one at a time, kept between replays.
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum ReplaySteps {
+    #[default]
+    All,
+    /// Walks happen at once, together with the push that ends them.
+    PushesOnly,
+}
+
+impl ReplaySteps {
+    pub fn toggle(&mut self) {
+        *self = match self {
+            Self::All => Self::PushesOnly,
+            Self::PushesOnly => Self::All,
+        };
+    }
+
+    /// What one step of the replay speed is, e.g. "10 steps/s".
+    pub fn unit(self) -> &'static str {
+        match self {
+            Self::All => "steps",
+            Self::PushesOnly => "pushes",
+        }
+    }
+}
+
 /// The level's history: every state since the start, so moves can be undone.
 /// Steps are grouped into moves, which undo as a whole: a key press is one
 /// step, a walk or push picked with the mouse is a move of many.

@@ -3,8 +3,8 @@ use crate::loader::LevelPack;
 use crate::mode::Mode;
 use crate::mode::{List, Replay};
 use crate::resources::{
-    CurrentLevelPack, DynamicLevel, LevelPacks, ProgressStats, ReplaySpeed, Solution, SolutionTask,
-    SolverSettings, StaticLevel, TargetLevel, TilePixels,
+    CurrentLevelPack, DynamicLevel, LevelPacks, ProgressStats, ReplaySpeed, ReplaySteps, Solution,
+    SolutionTask, SolverSettings, StaticLevel, TargetLevel, TilePixels,
 };
 use crate::spawner::TILE_SIZE;
 use crate::spawner::spawn_key_hint;
@@ -49,6 +49,7 @@ pub fn key_hints(mode: Mode) -> &'static [(&'static str, &'static str)] {
             ("F", "finish"),
             ("Space", "pause"),
             ("+/-", "speed"),
+            ("W", "pushes only"),
         ],
         Mode::Choosing(_) => &[],
     }
@@ -323,6 +324,7 @@ pub fn update_level_info(
 pub fn update_replay_text(
     solution: If<Res<Solution>>,
     speed: Res<ReplaySpeed>,
+    steps: Res<ReplaySteps>,
     replay: Res<State<Replay>>,
     mut query: Query<&mut Text, With<ProgressText>>,
 ) {
@@ -331,10 +333,11 @@ pub fn update_replay_text(
     };
 
     text.0 = format!(
-        "Replay {} / {}{SEPARATOR}{} steps/s",
+        "Replay {} / {}{SEPARATOR}{} {}/s",
         solution.i,
         solution.s.len(),
         speed.steps_per_second(),
+        steps.unit(),
     );
     if *replay.get() == Replay::Paused {
         text.0.push_str(&format!("{SEPARATOR}paused"));

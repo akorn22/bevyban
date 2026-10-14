@@ -20,8 +20,8 @@ use crate::look::{color_goals, face_player, fit_player_shape, fit_shapes, setup_
 use crate::mode::{Choosing, List, Mode, Replay};
 use crate::resources::{
     CurrentLevelPack, DynamicLevel, LevelPacks, MoveEntityState, ProgressStats, ReplaySpeed,
-    Solution, SolutionTask, SolverKind, SolverSettings, StaticLevel, TargetLevel, TargetLevelPack,
-    TilePixels,
+    ReplaySteps, Solution, SolutionTask, SolverKind, SolverSettings, StaticLevel, TargetLevel,
+    TargetLevelPack, TilePixels,
 };
 use crate::solver::ChannelReporter;
 use crate::spawner::{TILE_SIZE, spawn_camera, spawn_hud, spawn_level};
@@ -64,6 +64,7 @@ fn main() {
         })
         .init_resource::<SolverSettings>()
         .init_resource::<ReplaySpeed>()
+        .init_resource::<ReplaySteps>()
         .init_resource::<TilePixels>()
         .init_state::<Mode>()
         .add_sub_state::<Replay>()
@@ -97,6 +98,8 @@ fn main() {
                 (replay_input, replay_pace_input, update_replay_text)
                     .run_if(in_state(Mode::Replaying)),
                 execute_solution.run_if(in_state(Replay::Running)),
+                toggle_replay_steps
+                    .run_if(in_state(Mode::Playing).or_else(in_state(Mode::Replaying))),
                 (
                     chooser_input,
                     update_chooser,
@@ -315,6 +318,7 @@ fn end_solving(mut commands: Commands) {
 /// Plays the steps due at the replay speed, possibly several per frame.
 fn execute_solution(
     time: Res<Time>,
+    steps: Res<ReplaySteps>,
     static_lvl: Res<StaticLevel>,
     mut dynamic_lvl: If<ResMut<DynamicLevel>>,
     mut solution: If<ResMut<Solution>>,
@@ -323,7 +327,7 @@ fn execute_solution(
     solution.timer.tick(time.delta());
     let due = solution.timer.times_finished_this_tick() as usize;
 
-    if !play_steps(due, &mut solution, &static_lvl, &mut dynamic_lvl) {
+    if !play_steps(due, *steps, &mut solution, &static_lvl, &mut dynamic_lvl) {
         mode.set(Mode::Playing);
     }
 }
@@ -341,7 +345,13 @@ fn replay_input(
         mode.set(Mode::Playing);
     } else if typed(&keys, 'f') {
         let rest = solution.s.len() - solution.i;
-        play_steps(rest, &mut solution, &static_lvl, &mut dynamic_lvl);
+        play_steps(
+            rest,
+            ReplaySteps::All,
+            &mut solution,
+            &static_lvl,
+            &mut dynamic_lvl,
+        );
         mode.set(Mode::Playing);
     }
 }
@@ -374,28 +384,42 @@ fn replay_pace_input(
     }
 }
 
-/// Plays up to `count` steps of the solution. Returns false once the replay
-/// is over: all steps played, or a step that can't be played.
+/// Plays up to `count` steps of the solution, where with
+/// `ReplaySteps::PushesOnly` a step is the walk up to a push and the push.
+/// Returns false once the replay is over: all steps played, or a step that
+/// can't be played.
 fn play_steps(
     count: usize,
+    steps: ReplaySteps,
     solution: &mut Solution,
     static_lvl: &StaticLevel,
     dynamic_lvl: &mut DynamicLevel,
 ) -> bool {
     for _ in 0..count {
-        let Some(&direction) = solution.s.get(solution.i) else {
-            break;
-        };
-        let Some((kind, next)) = try_move(static_lvl, dynamic_lvl.current(), direction) else {
-            warn!("Solver solution incorrect, can't move player");
-            warn!("Discarding solution...");
-            return false;
-        };
-        dynamic_lvl.push(kind, next, true);
-        solution.i += 1;
+        while let Some(&direction) = solution.s.get(solution.i) {
+            let Some((kind, next)) = try_move(static_lvl, dynamic_lvl.current(), direction) else {
+                warn!("Solver solution incorrect, can't move player");
+                warn!("Discarding solution...");
+                return false;
+            };
+            dynamic_lvl.push(kind, next, true);
+            solution.i += 1;
+
+            if steps == ReplaySteps::All || kind == MoveType::Push {
+                break;
+            }
+        }
     }
 
     solution.i < solution.s.len()
+}
+
+/// Switches between replaying every step and only the pushes.
+fn toggle_replay_steps(keys: Res<ButtonInput<Key>>, mut steps: ResMut<ReplaySteps>) {
+    if typed(&keys, 'w') {
+        steps.toggle();
+        info!("Replaying {}", steps.unit());
+    }
 }
 
 fn end_replaying(
@@ -535,4 +559,55 @@ fn use_full_font(mut fonts: ResMut<Assets<Font>>) {
 fn solver_threads() -> NonZeroUsize {
     let cores = std::thread::available_parallelism().map_or(1, NonZeroUsize::get);
     NonZeroUsize::new(cores - 1).unwrap_or(NonZeroUsize::MIN)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::play_steps;
+    use crate::resources::{DynamicLevel, MoveEntityState, ReplaySteps, Solution, StaticLevel};
+    use bevy::platform::collections::HashMap;
+    use bevy::prelude::{Entity, Timer};
+    use bevyban_core::{Direction, Pos};
+
+    /// `#@ $ .#`: walk right once, then push the box twice.
+    fn corridor() -> (StaticLevel, DynamicLevel, Solution) {
+        let mut level = StaticLevel::new(7, 1);
+        level.walls.insert(0);
+        level.walls.insert(6);
+        level.goals.insert(5);
+        let boxes = HashMap::from([(Pos(3), Entity::PLACEHOLDER)]);
+        let history = DynamicLevel::new(MoveEntityState {
+            player: Pos(1),
+            boxes,
+        });
+        let solution = Solution {
+            s: vec![Direction::Right; 3],
+            i: 0,
+            timer: Timer::default(),
+        };
+        (level, history, solution)
+    }
+
+    #[test]
+    fn all_steps_play_one_at_a_time() {
+        let (level, mut history, mut solution) = corridor();
+        assert!(play_steps(
+            1,
+            ReplaySteps::All,
+            &mut solution,
+            &level,
+            &mut history
+        ));
+        assert_eq!(history.current().player, Pos(2));
+    }
+
+    #[test]
+    fn pushes_only_plays_the_walk_with_the_push() {
+        let (level, mut history, mut solution) = corridor();
+        let steps = ReplaySteps::PushesOnly;
+        assert!(play_steps(1, steps, &mut solution, &level, &mut history));
+        assert_eq!(history.current().player, Pos(3));
+        assert!(!play_steps(1, steps, &mut solution, &level, &mut history));
+        assert_eq!(history.current().player, Pos(4));
+    }
 }
