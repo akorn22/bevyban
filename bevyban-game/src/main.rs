@@ -30,12 +30,12 @@ use crate::mode::{Choosing, List, Mode, Pick, Replay};
 use crate::overlay::OverlayPlugin;
 use crate::pointer::{Drag, click_board, drop_pick, end_pick, show_drop_target, show_pick};
 use crate::resources::{
-    AfterMove, BoxEntities, CurrentLevelPack, History, LevelPacks, PickedBox, Playback,
+    AfterMove, BoxEntities, CurrentLevel, History, LevelPacks, LoadLevel, PickedBox, Playback,
     ProgressStats, ReplayKind, ReplaySpeed, ReplaySteps, SolutionTask, SolverKind, SolverSettings,
-    StaticLevel, TargetLevel, TargetLevelPack, TilePixels,
+    StaticLevel, TilePixels,
 };
 use crate::solver::ChannelReporter;
-use crate::spawner::{spawn_camera, spawn_hud, spawn_level};
+use crate::spawner::{load_level, spawn_camera, spawn_hud};
 use crate::ui::{
     fit_camera, scale_ui, update_hud, update_key_hints, update_level_info, update_replay_text,
     update_solver_progress, update_solver_text,
@@ -68,10 +68,6 @@ fn main() {
         .add_plugins(OverlayPlugin)
         .init_asset::<LevelPack>()
         .init_asset_loader::<SokobanLevelLoader>()
-        .insert_resource(TargetLevel {
-            level: 0,
-            spawned: false,
-        })
         .init_resource::<SolverSettings>()
         .init_resource::<ReplaySpeed>()
         .init_resource::<ReplaySteps>()
@@ -150,12 +146,11 @@ fn main() {
                 fit_camera,
                 (fit_shapes, fit_player_shape).after(fit_camera),
                 (color_goals, face_player),
-                // Chained so a new pack is current before its level spawns,
-                // and after the inputs that pick packs and levels.
-                (load_target_pack, spawn_level)
-                    .chain()
+                // After the inputs that ask for levels.
+                load_level
                     .after(player_input)
-                    .after(chooser_input),
+                    .after(chooser_input)
+                    .run_if(resource_exists::<LoadLevel>),
                 update_level_info,
             ),
         )
@@ -187,15 +182,14 @@ fn player_input(
     mut settings: ResMut<SolverSettings>,
     mut mode: ResMut<NextState<Mode>>,
     mut history: If<ResMut<History>>,
-    mut target_level: ResMut<TargetLevel>,
-    target_pack: Res<TargetLevelPack>,
+    current: If<Res<CurrentLevel>>,
     mut selection: ResMut<Selection>,
     pick: Res<State<Pick>>,
     mut commands: Commands,
 ) {
     for (key, list) in [('p', List::Packs), ('g', List::Levels)] {
         if typed(&keys, key) {
-            mode.set(selection.open(list, target_pack.index, target_level.level));
+            mode.set(selection.open(list, current.pack, current.level));
             return;
         }
     }
@@ -213,22 +207,17 @@ fn player_input(
     }
 
     if typed(&keys, 'n') {
-        info!("Loading next level");
-        target_level.level += 1;
-        target_level.spawned = false;
+        commands.insert_resource(current.with_level(current.level + 1));
         return;
     }
 
     if typed(&keys, 'm') {
-        info!("Loading previous level");
-        target_level.level = target_level.level.saturating_sub(1);
-        target_level.spawned = false;
+        commands.insert_resource(current.with_level(current.level.saturating_sub(1)));
         return;
     }
 
     if typed(&keys, 'r') {
-        info!("Reloading level");
-        target_level.spawned = false;
+        commands.insert_resource(current.with_level(current.level));
         return;
     }
 
@@ -583,34 +572,9 @@ pub fn discover_level_packs(mut commands: Commands, asset_server: Res<AssetServe
     }
 
     if !packs.is_empty() {
-        info!("Found initial level pack");
-        let index = 0;
-        commands.insert_resource(TargetLevelPack { index });
+        commands.insert_resource(LoadLevel { pack: 0, level: 0 });
     }
     commands.insert_resource(LevelPacks { packs });
-}
-
-/// Makes the pack in `TargetLevelPack` the current one. Whoever changes it
-/// also sets the level in `TargetLevel`.
-fn load_target_pack(
-    mut commands: Commands,
-    packs: Res<LevelPacks>,
-    target_pack: If<Res<TargetLevelPack>>,
-    mut target_level: ResMut<TargetLevel>,
-) {
-    if !target_pack.is_changed() {
-        return;
-    }
-
-    let pack = &packs.packs[target_pack.index];
-
-    info!("Loading level pack: {}", pack.name);
-
-    target_level.spawned = false;
-    commands.insert_resource(CurrentLevelPack {
-        index: target_pack.index,
-        handle: pack.handle.clone(),
-    });
 }
 
 /// Fira Code 6.2 (OFL-1.1, see `assets/fonts`). Bevy's built-in font only

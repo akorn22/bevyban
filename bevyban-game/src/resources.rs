@@ -1,5 +1,4 @@
-use crate::loader::{LevelPack, LevelPackInfo};
-use bevy::asset::Handle;
+use crate::loader::LevelPackInfo;
 use bevy::ecs::schedule::FixedBitSet;
 use bevy::prelude::{Deref, DerefMut, Entity, Resource, Timer, TimerMode};
 use bevy::tasks::Task;
@@ -351,21 +350,30 @@ pub struct LevelPacks {
     pub packs: Vec<LevelPackInfo>,
 }
 
-#[derive(Resource)]
-pub struct CurrentLevelPack {
-    pub index: usize,
-    pub handle: Handle<LevelPack>,
-}
-
-#[derive(Resource, Debug)]
-pub struct TargetLevel {
+/// A level to put on the board: level `level` of pack `pack` in
+/// `LevelPacks`. It stays until the level is there, since its pack may still
+/// be loading, see `load_level`.
+#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LoadLevel {
+    pub pack: usize,
     pub level: usize,
-    pub spawned: bool,
 }
 
-#[derive(Resource)]
-pub struct TargetLevelPack {
-    pub index: usize,
+/// The level on the board, as `LoadLevel` asked for it.
+#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CurrentLevel {
+    pub pack: usize,
+    pub level: usize,
+}
+
+impl CurrentLevel {
+    /// A request for another level of the same pack.
+    pub fn with_level(self, level: usize) -> LoadLevel {
+        LoadLevel {
+            pack: self.pack,
+            level,
+        }
+    }
 }
 
 /// The board's tile size in whole physical pixels, chosen by `fit_camera` so

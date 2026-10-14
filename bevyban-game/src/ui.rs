@@ -4,8 +4,8 @@ use crate::loader::LevelPack;
 use crate::mode::Mode;
 use crate::mode::{List, Replay};
 use crate::resources::{
-    CurrentLevelPack, History, LevelPacks, Playback, ProgressStats, ReplayKind, ReplaySpeed,
-    ReplaySteps, SolutionTask, SolverSettings, StaticLevel, TargetLevel, TilePixels,
+    CurrentLevel, History, LevelPacks, Playback, ProgressStats, ReplayKind, ReplaySpeed,
+    ReplaySteps, SolutionTask, SolverSettings, StaticLevel, TilePixels,
 };
 use crate::spawner::spawn_key_hint;
 use bevy::asset::Assets;
@@ -287,31 +287,28 @@ fn compact(value: f64) -> String {
 
 pub fn update_level_info(
     packs: Res<LevelPacks>,
-    current_pack: If<Res<CurrentLevelPack>>,
-    target_level: Res<TargetLevel>,
+    current: If<Res<CurrentLevel>>,
     level_pack_assets: Res<Assets<LevelPack>>,
     mut text: Query<&mut Text, With<LevelInfoText>>,
 ) {
     let Ok(mut text) = text.single_mut() else {
         return;
     };
-
-    let Some(pack) = level_pack_assets.get(&current_pack.handle) else {
+    let Some(pack_info) = packs.packs.get(current.pack) else {
+        return;
+    };
+    let Some(pack) = level_pack_assets.get(&pack_info.handle) else {
         return;
     };
 
-    let Some(pack_info) = packs.packs.get(current_pack.index) else {
-        return;
-    };
-
-    let number = target_level.level + 1;
+    let number = current.level + 1;
     text.0 = format!(
         "{}{SEPARATOR}Level {number} / {}",
         pack_info.name,
         pack.levels.len(),
     );
 
-    let Some(level) = pack.levels.get(target_level.level) else {
+    let Some(level) = pack.levels.get(current.level) else {
         return;
     };
     // Many packs title their levels with just the number.

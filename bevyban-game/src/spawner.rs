@@ -10,7 +10,7 @@ use crate::look::{
     WALL_EDGE_COLOR, WALL_FRONT_COLOR, WALL_INSET, WALL_TOP_COLOR, spawn_player_parts,
 };
 use crate::mode::Pick;
-use crate::resources::{BoxEntities, CurrentLevelPack, Position, TargetLevel};
+use crate::resources::{BoxEntities, CurrentLevel, LevelPacks, LoadLevel, Position};
 use crate::resources::{History, StaticLevel};
 use crate::ui::{
     BAR_COLOR, BOTTOM_BAR_HEIGHT, FONT_SIZE, HINT_COLOR, KEY_COLOR, KEY_HINT_COLUMNS,
@@ -22,47 +22,51 @@ use bevy::prelude::*;
 use bevyban_core::level::{Occupant, Tile};
 use bevyban_core::{LevelIR, Pos};
 
+/// Puts the level `LoadLevel` asks for on the board, once its pack has
+/// loaded, and makes it the `CurrentLevel`. A level the pack doesn't have
+/// leaves the board as it is.
 #[allow(clippy::too_many_arguments)]
-pub fn spawn_level(
-    mut commands: Commands,
-    mut target_level: ResMut<TargetLevel>,
-    packs: Res<Assets<LevelPack>>,
-    pack: If<Res<CurrentLevelPack>>,
+pub fn load_level(
+    request: Res<LoadLevel>,
+    packs: Res<LevelPacks>,
+    pack_assets: Res<Assets<LevelPack>>,
     player_shape: Res<PlayerShape>,
     level_entities: Query<Entity, With<LevelRoot>>,
     mut progress_text: Query<&mut Text, With<ProgressText>>,
     mut pick: ResMut<NextState<Pick>>,
+    mut commands: Commands,
 ) {
-    if target_level.spawned {
-        return;
-    }
-
-    //info!("Loading level");
-
-    let Some(pack) = packs.get(&pack.handle) else {
-        //warn!("No pack found for handle {:?}", pack.handle);
+    let request = *request;
+    let Some(pack_info) = packs.packs.get(request.pack) else {
+        warn!("No level pack {}", request.pack);
+        commands.remove_resource::<LoadLevel>();
         return;
     };
+    // Still loading: try again next frame.
+    let Some(pack) = pack_assets.get(&pack_info.handle) else {
+        return;
+    };
+    commands.remove_resource::<LoadLevel>();
 
-    if let Some(level) = &pack.levels.get(target_level.level) {
-        info!("Despawning old level entities");
-        for entity in &level_entities {
-            commands.entity(entity).despawn_children().despawn();
-        }
-        spawn_from_ir(&mut commands, level, &player_shape);
-        // A picked box belonged to the previous level.
-        pick.set_if_different(Pick::Nothing);
-        // The last search result belonged to the previous level.
-        if let Ok(mut text) = progress_text.single_mut() {
-            text.0.clear();
-        }
-        info!("Successfully loaded new level");
-    } else {
-        info!("No next level found");
-        target_level.level = target_level.level.saturating_sub(1);
+    let Some(level) = pack.levels.get(request.level) else {
+        info!("{} has no level {}", pack_info.name, request.level + 1);
+        return;
+    };
+    for entity in &level_entities {
+        commands.entity(entity).despawn_children().despawn();
     }
-
-    target_level.spawned = true;
+    spawn_from_ir(&mut commands, level, &player_shape);
+    commands.insert_resource(CurrentLevel {
+        pack: request.pack,
+        level: request.level,
+    });
+    // A picked box belonged to the previous level.
+    pick.set_if_different(Pick::Nothing);
+    // The last search result belonged to the previous level.
+    if let Ok(mut text) = progress_text.single_mut() {
+        text.0.clear();
+    }
+    info!("Loaded level {} of {}", request.level + 1, pack_info.name);
 }
 
 pub fn spawn_from_ir(commands: &mut Commands, ir: &LevelIR, player_shape: &PlayerShape) {

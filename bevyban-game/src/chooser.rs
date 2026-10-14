@@ -15,7 +15,7 @@ use crate::look::{
     square, strip,
 };
 use crate::mode::{Choosing, List, Mode};
-use crate::resources::{CurrentLevelPack, LevelPacks, TargetLevel, TargetLevelPack};
+use crate::resources::{CurrentLevel, LevelPacks, LoadLevel};
 use crate::spawner::spawn_key_hint;
 use crate::ui::{
     FONT_SIZE, HINT_COLOR, SEPARATOR, SMALL_FONT_SIZE, author_without_title, chooser_key_hints,
@@ -730,9 +730,8 @@ pub fn chooser_input(
     mut selection: ResMut<Selection>,
     packs: Res<LevelPacks>,
     assets: Res<Assets<LevelPack>>,
-    current_pack: Option<Res<CurrentLevelPack>>,
-    mut target_pack: Option<ResMut<TargetLevelPack>>,
-    mut target_level: ResMut<TargetLevel>,
+    current: Option<Res<CurrentLevel>>,
+    mut commands: Commands,
 ) {
     let Mode::Choosing(shown) = *mode.get() else {
         return;
@@ -818,11 +817,9 @@ pub fn chooser_input(
     match shown {
         List::Packs if enter || typed('g') => {
             // Back in the current pack, start at the current level.
-            let current = current_pack.as_ref().map(|current| current.index);
-            selection.level = if current == Some(selection.pack) {
-                target_level.level
-            } else {
-                0
+            selection.level = match current.as_deref() {
+                Some(current) if current.pack == selection.pack => current.level,
+                _ => 0,
             };
             next_mode.set(selection.switch(List::Levels));
         }
@@ -831,14 +828,10 @@ pub fn chooser_input(
             next_mode.set(selection.switch(List::Packs));
         }
         List::Levels if enter && len > 0 => {
-            // A changed pack is loaded by `load_target_pack`.
-            if let Some(target_pack) = target_pack.as_mut()
-                && target_pack.index != selection.pack
-            {
-                target_pack.index = selection.pack;
-            }
-            target_level.level = selection.level;
-            target_level.spawned = false;
+            commands.insert_resource(LoadLevel {
+                pack: selection.pack,
+                level: selection.level,
+            });
             next_mode.set(Mode::Playing);
         }
         _ => {}
