@@ -7,9 +7,11 @@ use crate::grid_to_world;
 use crate::input::typed;
 use crate::look::{
     CORRAL_COLOR, CORRAL_RING_INSET, CORRAL_TINT_COLOR, DASHES, DEAD_COLOR, DEAD_HATCH_COLOR,
-    FLOOR_INSET, FREEZE_COLOR, FREEZE_RING_INSET, LABEL_COLOR, Shape, Side, Toward, square,
+    FLOOR_INSET, FREEZE_COLOR, FREEZE_RING_INSET, LABEL_COLOR, MATCH_COLOR, MATCH_FRAME_COLOR,
+    Shape, Side, Toward, square,
 };
 use crate::mode::Mode;
+use crate::pointer::Cursor;
 use crate::resources::{DynamicLevel, StaticLevel, TilePixels};
 use crate::spawner::{KEYCAP_TEXT_DROP, TILE_SIZE, Z_BOX, Z_FLOOR, Z_GOAL, Z_WALL};
 use crate::ui::{
@@ -17,12 +19,13 @@ use crate::ui::{
     SMALL_FONT_SIZE, TOP_BAR_HEIGHT,
 };
 use bevy::asset::RenderAssetUsages;
+use bevy::gizmos::config::{GizmoConfigGroup, GizmoConfigStore, GizmoLineStyle};
 use bevy::image::ImageSampler;
 use bevy::input::keyboard::Key;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevyban_core::{Direction, MoveState, Pos};
-use bevyban_solver::analysis::{Analysis, Corral};
+use bevyban_solver::analysis::{Analysis, Corral, Matching};
 
 pub struct OverlayPlugin;
 
@@ -30,6 +33,8 @@ impl Plugin for OverlayPlugin {
     fn build(&self, app: &mut App) {
         let playing_or_replaying = in_state(Mode::Playing).or_else(in_state(Mode::Replaying));
         app.init_resource::<Layers>()
+            .init_gizmo_group::<MatchLines>()
+            .init_gizmo_group::<MatchRings>()
             .init_state::<Panel>()
             .add_computed_state::<PanelShown>()
             .add_systems(Startup, (setup_hatch, setup_badge))
@@ -55,6 +60,18 @@ impl Plugin for OverlayPlugin {
                                 .or_else(resource_changed::<PositionAnalysis>),
                         ),
                     ),
+                    (fit_match_gizmos, draw_matching).chain().run_if(
+                        resource_exists::<PositionAnalysis>.and_then(layer_on(Layer::Matching)),
+                    ),
+                    show_match_counts.after(analyse).run_if(
+                        resource_exists::<PositionAnalysis>.and_then(
+                            resource_changed::<Layers>
+                                .or_else(resource_changed::<PositionAnalysis>),
+                        ),
+                    ),
+                    place_match_counts
+                        .after(show_match_counts)
+                        .run_if(layer_on(Layer::Matching)),
                     show_frozen_boxes.after(analyse).run_if(
                         resource_exists::<PositionAnalysis>.and_then(
                             resource_changed::<Layers>
@@ -76,11 +93,17 @@ pub enum Layer {
     DeadSquares,
     FrozenBoxes,
     Corral,
+    Matching,
 }
 
 impl Layer {
     /// In panel order; a layer's number is its place here, from 1.
-    pub const ALL: [Layer; 3] = [Layer::DeadSquares, Layer::FrozenBoxes, Layer::Corral];
+    pub const ALL: [Layer; 4] = [
+        Layer::DeadSquares,
+        Layer::FrozenBoxes,
+        Layer::Corral,
+        Layer::Matching,
+    ];
 
     fn index(self) -> usize {
         self as usize
@@ -91,6 +114,7 @@ impl Layer {
             Layer::DeadSquares => "Dead squares",
             Layer::FrozenBoxes => "Freeze deadlocks",
             Layer::Corral => "PI-corrals",
+            Layer::Matching => "Box → goal matching",
         }
     }
 
@@ -100,6 +124,7 @@ impl Layer {
             Layer::DeadSquares => DEAD_COLOR,
             Layer::FrozenBoxes => FREEZE_COLOR,
             Layer::Corral => CORRAL_COLOR,
+            Layer::Matching => MATCH_COLOR,
         }
     }
 }
@@ -116,6 +141,11 @@ impl Layers {
     fn toggle(&mut self, layer: Layer) {
         self.0[layer.index()] ^= true;
     }
+}
+
+/// A run condition: whether `layer` is on.
+fn layer_on(layer: Layer) -> impl Fn(Res<Layers>) -> bool + Clone {
+    move |layers| layers.is_on(layer)
 }
 
 /// Whether the player has the side panel open.
@@ -149,6 +179,8 @@ pub struct PositionAnalysis {
     frozen: Vec<Pos>,
     /// The PI-corral the solver would deal with first, if any.
     corral: Option<Corral>,
+    /// The box-goal matching, `None` if there is none: a deadlock.
+    matching: Option<Matching>,
 }
 
 impl PositionAnalysis {
@@ -156,6 +188,7 @@ impl PositionAnalysis {
         Self {
             frozen: analysis.frozen_boxes(state),
             corral: analysis.pi_corral(state),
+            matching: analysis.matching(state),
         }
     }
 }
@@ -302,6 +335,168 @@ fn show_dead_squares(
             ));
         }
     });
+}
+
+/// The dashed lines from boxes to their matched goals.
+#[derive(Default, Reflect, GizmoConfigGroup)]
+pub struct MatchLines;
+
+/// The small solid rings where those lines end.
+#[derive(Default, Reflect, GizmoConfigGroup)]
+pub struct MatchRings;
+
+/// Line widths follow the tile size, so the lines keep their weight.
+fn fit_match_gizmos(tile_pixels: Res<TilePixels>, mut store: ResMut<GizmoConfigStore>) {
+    if !tile_pixels.is_changed() {
+        return;
+    }
+    let width = (tile_pixels.0 / 24.0).max(1.5);
+    let (lines, _) = store.config_mut::<MatchLines>();
+    lines.line.width = width;
+    lines.line.style = GizmoLineStyle::Dashed {
+        gap_scale: 2.5,
+        line_scale: 3.0,
+    };
+    let (rings, _) = store.config_mut::<MatchRings>();
+    rings.line.width = width;
+}
+
+/// Draws a dashed line from each box off its goal to its matched goal,
+/// from the crate's edge to a ring on the goal. Gizmos last one frame, so
+/// this runs every frame.
+fn draw_matching(
+    position: Res<PositionAnalysis>,
+    static_lvl: Res<StaticLevel>,
+    mut lines: Gizmos<MatchLines>,
+    mut rings: Gizmos<MatchRings>,
+) {
+    let Some(matching) = &position.matching else {
+        return;
+    };
+    let (width, height) = (static_lvl.width, static_lvl.height);
+    let center = |cell: Pos| grid_to_world(cell.0, width, height, 0.0).truncate();
+    let ring = 0.12 * TILE_SIZE;
+    for pair in matching.pairs.iter().filter(|pair| pair.pushes > 0) {
+        let (from, to) = (center(pair.box_at), center(pair.goal));
+        let direction = (to - from).normalize();
+        lines.line_2d(
+            from + direction * 0.34 * TILE_SIZE,
+            to - direction * ring,
+            MATCH_COLOR,
+        );
+        rings.circle_2d(Isometry2d::from_translation(to), ring, MATCH_COLOR);
+    }
+}
+
+/// The UI layer the push counts are drawn on, under the rest of the UI.
+#[derive(Component)]
+struct MatchCountLayer;
+
+/// A push count's box, centered on a point of the board by
+/// `place_match_counts`.
+#[derive(Component)]
+struct MatchCountAt(Vec2);
+
+/// The box a push count is centered in, in UI units.
+const MATCH_COUNT_BOX: Vec2 = Vec2::new(40.0, 24.0);
+
+/// Puts each line's push count, framed, at its middle.
+fn show_match_counts(
+    layers: Res<Layers>,
+    position: Res<PositionAnalysis>,
+    static_lvl: Res<StaticLevel>,
+    count_layers: Query<Entity, With<MatchCountLayer>>,
+    mut commands: Commands,
+) {
+    for layer in &count_layers {
+        commands.entity(layer).despawn();
+    }
+    let Some(matching) = &position.matching else {
+        return;
+    };
+    if !layers.is_on(Layer::Matching) {
+        return;
+    }
+    let (width, height) = (static_lvl.width, static_lvl.height);
+    let center = |cell: Pos| grid_to_world(cell.0, width, height, 0.0).truncate();
+    commands
+        .spawn((
+            MatchCountLayer,
+            Node {
+                position_type: PositionType::Absolute,
+                width: percent(100),
+                height: percent(100),
+                ..default()
+            },
+            // Under the bars, the panel and the chooser.
+            GlobalZIndex(-1),
+        ))
+        .with_children(|count_layer| {
+            for pair in matching.pairs.iter().filter(|pair| pair.pushes > 0) {
+                let middle = (center(pair.box_at) + center(pair.goal)) / 2.0;
+                count_layer
+                    .spawn((
+                        MatchCountAt(middle),
+                        Node {
+                            position_type: PositionType::Absolute,
+                            width: px(MATCH_COUNT_BOX.x),
+                            height: px(MATCH_COUNT_BOX.y),
+                            justify_content: JustifyContent::Center,
+                            align_items: AlignItems::Center,
+                            ..default()
+                        },
+                    ))
+                    .with_children(|count| {
+                        count
+                            .spawn((
+                                Node {
+                                    padding: UiRect::axes(px(4), px(0)),
+                                    border: UiRect::all(px(1)),
+                                    border_radius: BorderRadius::all(px(4)),
+                                    ..default()
+                                },
+                                BorderColor::all(MATCH_FRAME_COLOR),
+                                BackgroundColor(LABEL_COLOR),
+                            ))
+                            .with_child((
+                                Text::new(pair.pushes.to_string()),
+                                TextFont {
+                                    font_size: FontSize::Px(SMALL_FONT_SIZE),
+                                    ..default()
+                                },
+                                TextColor(MATCH_COLOR),
+                                // See `spawn_key_hint`.
+                                Node {
+                                    top: px(SMALL_FONT_SIZE * KEYCAP_TEXT_DROP),
+                                    ..default()
+                                },
+                            ));
+                    });
+            }
+        });
+}
+
+/// Centers each push count on its point, every frame, since the camera
+/// moves the board when the window or the panel changes.
+fn place_match_counts(
+    cursor: Cursor,
+    ui_scale: Res<UiScale>,
+    mut counts: Query<(&MatchCountAt, &mut Node)>,
+) {
+    let Some((_, camera, camera_transform)) = cursor.parts() else {
+        return;
+    };
+    for (MatchCountAt(point), mut node) in &mut counts {
+        let Ok(at) = camera.world_to_viewport(camera_transform, point.extend(0.0)) else {
+            continue;
+        };
+        let corner = at / ui_scale.0 - MATCH_COUNT_BOX / 2.0;
+        let (left, top) = (px(corner.x), px(corner.y));
+        if node.left != left || node.top != top {
+            node.left = left;
+            node.top = top;
+        }
+    }
 }
 
 /// Marks the PI-corral on the board: its area, outline and boxes.
@@ -637,6 +832,21 @@ struct Status {
     color: Color,
 }
 
+fn matching_status(matching: Option<&Matching>) -> Status {
+    match matching {
+        Some(matching) => Status {
+            head: format!("Pushes to go: at least {}", matching.lower_bound),
+            body: "Each box counted to the goal it's matched with, as if the other boxes weren't there.",
+            color: MATCH_COLOR,
+        },
+        None => Status {
+            head: "Deadlock: no matching".to_owned(),
+            body: "The boxes can't all get onto goals of their own. Undo to get out.",
+            color: MATCH_COLOR,
+        },
+    }
+}
+
 fn corral_status(corral: Option<&Corral>) -> Status {
     match corral {
         Some(_) => Status {
@@ -719,6 +929,7 @@ fn update_panel(
             }
             Layer::FrozenBoxes => frozen_boxes_status(&position.frozen),
             Layer::Corral => corral_status(position.corral.as_ref()),
+            Layer::Matching => matching_status(position.matching.as_ref()),
         })
         .collect();
 

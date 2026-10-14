@@ -37,6 +37,10 @@ pub const PLAYER_SIDE_COLOR: Color = Color::srgb_u8(0x4a, 0x68, 0xc2);
 pub const PLAYER_OUTLINE_COLOR: Color = Color::srgb_u8(0x24, 0x38, 0x7a);
 pub const PLAYER_EYE_COLOR: Color = Color::srgb_u8(0x15, 0x1a, 0x2e);
 pub const SHADOW_COLOR: Color = Color::srgba(0.0, 0.0, 0.0, 0.4);
+/// The box-goal matching: its lines, their rings and push counts, and the
+/// counts' frame at 55%.
+pub const MATCH_COLOR: Color = Color::srgb_u8(0xec, 0xe8, 0xdc);
+pub const MATCH_FRAME_COLOR: Color = Color::srgba_u8(0xec, 0xe8, 0xdc, 0x8c);
 /// PI-corrals: their outline and box rings, and the area's tint at 16%.
 pub const CORRAL_COLOR: Color = Color::srgb_u8(0xb4, 0x8c, 0xff);
 pub const CORRAL_TINT_COLOR: Color = Color::srgba_u8(0xb4, 0x8c, 0xff, 0x29);
