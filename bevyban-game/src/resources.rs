@@ -90,7 +90,11 @@ pub enum ReplayKind {
     /// on its own.
     Solution,
     /// A walk or push picked on the board, undone as one move.
-    Move,
+    Move {
+        /// Where a pushed box ends up, to pick it again once the move is
+        /// played to the end: keyboard pushes keep their box picked.
+        then_pick: Option<Pos>,
+    },
 }
 
 impl Solution {
@@ -145,6 +149,17 @@ pub struct PickedBox {
     pub paths: BoxPaths,
     /// The state `paths` were searched in: they're stale once it changes.
     pub state: MoveState,
+}
+
+impl PickedBox {
+    /// Picks the box on `at` in `state`, searching where it can go.
+    pub fn new(level: &StaticLevel, state: MoveState, at: Pos) -> Self {
+        Self {
+            at,
+            paths: BoxPaths::new(level, &state.boxes, state.player, at),
+            state,
+        }
+    }
 }
 
 /// Which steps a replay plays one at a time, kept between replays.

@@ -16,7 +16,7 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use bevyban_core::{Direction, MoveState, Pos};
-use bevyban_solver::pathing::{BoxPaths, player_path};
+use bevyban_solver::pathing::player_path;
 
 /// The cell at `world`, a point in the level's coordinates, which centers
 /// the board on the origin. The inverse of `grid_to_world`.
@@ -173,19 +173,17 @@ impl ClickEffects<'_, '_> {
         // inserted.
         match click {
             Click::Play(path) => {
+                let kind = ReplayKind::Move { then_pick: None };
                 self.commands
-                    .insert_resource(Solution::new(path, ReplayKind::Move, &self.speed));
+                    .insert_resource(Solution::new(path, kind, &self.speed));
                 self.mode.set_if_different(Mode::Replaying);
                 if replaying {
                     self.replay.set_if_different(Replay::Running);
                 }
             }
             Click::Pick(at) => {
-                self.commands.insert_resource(PickedBox {
-                    at,
-                    paths: BoxPaths::new(level, &state.boxes, state.player, at),
-                    state,
-                });
+                self.commands
+                    .insert_resource(PickedBox::new(level, state, at));
                 self.mode.set_if_different(Mode::Playing);
                 self.pick.set_if_different(Pick::Box);
             }
@@ -221,10 +219,12 @@ pub fn click_board(
 
     let replaying = playing.is_some();
     if let Some(mut current) = playing {
-        if current.kind != ReplayKind::Move {
+        let ReplayKind::Move { then_pick } = &mut current.kind else {
             return;
-        }
+        };
         if pressed && cell.is_some() {
+            // The press decides what comes next, not the move it cuts short.
+            *then_pick = None;
             let rest = current.s.len() - current.i;
             play_steps(
                 rest,
@@ -373,7 +373,6 @@ mod tests {
     use crate::resources::{PickedBox, StaticLevel};
     use bevy::math::Vec2;
     use bevyban_core::{Direction, MoveState, Pos, parse_sok};
-    use bevyban_solver::pathing::BoxPaths;
 
     /// Two boxes in a room, the player at the left.
     fn room() -> (StaticLevel, MoveState) {
@@ -392,11 +391,7 @@ mod tests {
     }
 
     fn picked(level: &StaticLevel, state: &MoveState, at: Pos) -> PickedBox {
-        PickedBox {
-            at,
-            paths: BoxPaths::new(level, &state.boxes, state.player, at),
-            state: state.clone(),
-        }
+        PickedBox::new(level, state.clone(), at)
     }
 
     #[test]

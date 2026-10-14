@@ -35,7 +35,7 @@ use bevy::input::keyboard::Key;
 use bevy::prelude::*;
 use bevy::tasks::AsyncComputeTaskPool;
 use bevy::tasks::futures::check_ready;
-use bevyban_core::{Direction, MoveType};
+use bevyban_core::{Direction, MoveType, Pos};
 use bevyban_solver::limits::SearchLimits;
 use bevyban_solver::solver::astar::AStarConfig;
 use bevyban_solver::solver::bfs::BfsConfig;
@@ -109,8 +109,12 @@ fn main() {
                     .after(execute_solution)
                     .after(replay_input)
                     .run_if(in_state(Mode::Playing).or_else(in_state(Mode::Replaying))),
-                // After the moves that make a pick stale.
-                drop_pick.after(player_input).run_if(in_state(Pick::Box)),
+                (
+                    // After the moves that make a pick stale.
+                    drop_pick.after(player_input),
+                    nudge_pick,
+                )
+                    .run_if(in_state(Pick::Box)),
                 show_pick.run_if(resource_exists_and_changed::<PickedBox>),
                 show_drop_target
                     .after(show_pick)
@@ -156,6 +160,7 @@ fn player_input(
     mut target_level: ResMut<TargetLevel>,
     target_pack: Res<TargetLevelPack>,
     mut selection: ResMut<Selection>,
+    pick: Res<State<Pick>>,
     mut commands: Commands,
 ) {
     for (key, list) in [('p', List::Packs), ('g', List::Levels)] {
@@ -234,6 +239,10 @@ fn player_input(
         return;
     }
 
+    // With a box picked, they push the box instead, see `nudge_pick`.
+    if *pick.get() == Pick::Box {
+        return;
+    }
     let Some(direction) = match_input(&keyboard, &keys) else {
         return;
     };
@@ -426,20 +435,73 @@ fn toggle_replay_steps(keys: Res<ButtonInput<Key>>, mut steps: ResMut<ReplayStep
 
 fn end_replaying(
     solution: Res<Solution>,
+    static_lvl: Res<StaticLevel>,
+    dynamic_lvl: Res<DynamicLevel>,
     mut progress_text: Query<&mut Text, With<ProgressText>>,
+    mut pick: ResMut<NextState<Pick>>,
     mut commands: Commands,
 ) {
-    if solution.kind == ReplayKind::Solution
-        && let Ok(mut text) = progress_text.single_mut()
-    {
-        let (played, steps) = (solution.i, solution.s.len());
-        text.0 = if played == steps {
-            format!("Solution: {steps} steps")
-        } else {
-            format!("Replay stopped at {played} / {steps}")
-        };
+    let (played, steps) = (solution.i, solution.s.len());
+    match solution.kind {
+        ReplayKind::Solution => {
+            if let Ok(mut text) = progress_text.single_mut() {
+                text.0 = if played == steps {
+                    format!("Solution: {steps} steps")
+                } else {
+                    format!("Replay stopped at {played} / {steps}")
+                };
+            }
+        }
+        // Stopped early, the box isn't there yet.
+        ReplayKind::Move {
+            then_pick: Some(at),
+        } if played == steps => {
+            let state = dynamic_lvl.current().to_move_state(&static_lvl);
+            commands.insert_resource(PickedBox::new(&static_lvl, state, at));
+            pick.set(Pick::Box);
+        }
+        ReplayKind::Move { .. } => {}
     }
     commands.remove_resource::<Solution>();
+}
+
+/// The moves that push the picked box one cell in `direction`, and the cell,
+/// if a single push gets it there.
+fn nudge(
+    level: &StaticLevel,
+    picked: &PickedBox,
+    direction: Direction,
+) -> Option<(Vec<Direction>, Pos)> {
+    let to = picked
+        .at
+        .add_dir(direction, level.width, level.height)
+        .filter(|&to| matches!(picked.paths.cost(to), Some((1, _))))?;
+    let path = picked.paths.path_to(level, to)?;
+    Some((path, to))
+}
+
+/// Arrows, or `hjkl`, push the picked box one cell, if a single push gets it
+/// there; the player walks around it as needed. The box stays picked.
+fn nudge_pick(
+    keyboard: Res<ButtonInput<KeyCode>>,
+    keys: Res<ButtonInput<Key>>,
+    static_lvl: Res<StaticLevel>,
+    picked: Res<PickedBox>,
+    speed: Res<ReplaySpeed>,
+    mut mode: ResMut<NextState<Mode>>,
+    mut commands: Commands,
+) {
+    let Some(direction) = match_input(&keyboard, &keys) else {
+        return;
+    };
+    let Some((path, to)) = nudge(&static_lvl, &picked, direction) else {
+        return;
+    };
+    let kind = ReplayKind::Move {
+        then_pick: Some(to),
+    };
+    commands.insert_resource(Solution::new(path, kind, &speed));
+    mode.set(Mode::Replaying);
 }
 
 fn try_move(
@@ -567,13 +629,14 @@ fn solver_threads() -> NonZeroUsize {
 
 #[cfg(test)]
 mod tests {
-    use super::play_steps;
+    use super::{nudge, play_steps};
+    use crate::resources::PickedBox;
     use crate::resources::{
         DynamicLevel, MoveEntityState, ReplayKind, ReplaySpeed, ReplaySteps, Solution, StaticLevel,
     };
     use bevy::platform::collections::HashMap;
     use bevy::prelude::Entity;
-    use bevyban_core::{Direction, Pos};
+    use bevyban_core::{Direction, Pos, parse_sok};
 
     /// `#@ $ .#`: walk right once, then push the box twice.
     fn corridor() -> (StaticLevel, DynamicLevel, Solution) {
@@ -595,6 +658,29 @@ mod tests {
     }
 
     #[test]
+    fn nudges_are_single_pushes() {
+        // The box can go right with one push, but not left, since the
+        // player can't get around it, nor up or down.
+        let (level, state) = parse_sok(
+            "\
+#######
+#@ $ .#
+#######
+",
+        )
+        .unwrap()[0]
+            .to_solver_level();
+        let level = StaticLevel(level);
+        let picked = PickedBox::new(&level, state, Pos(10));
+        assert_eq!(
+            nudge(&level, &picked, Direction::Right),
+            Some((vec![Direction::Right; 2], Pos(11)))
+        );
+        assert_eq!(nudge(&level, &picked, Direction::Left), None);
+        assert_eq!(nudge(&level, &picked, Direction::Up), None);
+    }
+
+    #[test]
     fn all_steps_play_one_at_a_time() {
         let (level, mut history, mut solution) = corridor();
         assert!(play_steps(
@@ -610,7 +696,7 @@ mod tests {
     #[test]
     fn a_move_undoes_as_a_whole() {
         let (level, mut history, mut solution) = corridor();
-        solution.kind = ReplayKind::Move;
+        solution.kind = ReplayKind::Move { then_pick: None };
         assert!(!play_steps(
             3,
             ReplaySteps::All,
