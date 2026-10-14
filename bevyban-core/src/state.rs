@@ -40,7 +40,7 @@ impl StaticLevel {
     }
 }
 
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct MoveState {
     pub player: Pos,
     pub boxes: FixedBitSet,

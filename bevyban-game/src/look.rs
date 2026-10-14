@@ -37,12 +37,18 @@ pub const PLAYER_SIDE_COLOR: Color = Color::srgb_u8(0x4a, 0x68, 0xc2);
 pub const PLAYER_OUTLINE_COLOR: Color = Color::srgb_u8(0x24, 0x38, 0x7a);
 pub const PLAYER_EYE_COLOR: Color = Color::srgb_u8(0x15, 0x1a, 0x2e);
 pub const SHADOW_COLOR: Color = Color::srgba(0.0, 0.0, 0.0, 0.4);
+/// The ring around a picked box and the dots where it can be pushed.
+pub const PICK_COLOR: Color = Color::srgb_u8(0x6a, 0xd1, 0xe3);
 
 pub const FLOOR_INSET: Inset = Inset::new(1.0);
 pub const WALL_INSET: Inset = Inset::new(0.0);
 pub const GOAL_INSET: Inset = Inset::new(4.0);
 pub const BOX_INSET: Inset = Inset::new(8.0);
 pub const BOX_FILL_INSET: Inset = Inset::inside(8.0, InsideOf::Rim);
+/// Behind the crate, so a ring as wide as the gap to `BOX_INSET` shows.
+pub const PICK_OUTLINE_INSET: Inset = Inset::new(4.0);
+/// A dot a quarter tile wide.
+pub const PICK_DOT_INSET: Inset = Inset::new(18.0);
 
 /// The player block, in shares of a tile: half its width, its corner radius,
 /// and the height of its side face.

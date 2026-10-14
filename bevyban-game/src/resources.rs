@@ -6,6 +6,7 @@ use bevy::prelude::{Deref, DerefMut, Entity, Resource, Timer, TimerMode};
 use bevy::tasks::Task;
 use bevyban_core::Pos;
 use bevyban_core::{Direction, MoveState, MoveType};
+use bevyban_solver::pathing::BoxPaths;
 use bevyban_solver::progress::ProgressReport;
 use bevyban_solver::solver::{HeuristicKind, SolverResult};
 use crossbeam::channel::Receiver;
@@ -135,6 +136,15 @@ impl Default for ReplaySpeed {
     fn default() -> Self {
         Self { index: 3 }
     }
+}
+
+/// The box picked to be pushed while `Pick::Box`, with where it can go.
+#[derive(Resource)]
+pub struct PickedBox {
+    pub at: Pos,
+    pub paths: BoxPaths,
+    /// The state `paths` were searched in: they're stale once it changes.
+    pub state: MoveState,
 }
 
 /// Which steps a replay plays one at a time, kept between replays.

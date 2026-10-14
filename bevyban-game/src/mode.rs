@@ -47,3 +47,14 @@ pub enum Replay {
     Running,
     Paused,
 }
+
+/// Whether a box is picked to be pushed, only while `Mode::Playing`; see
+/// `PickedBox`.
+#[derive(SubStates, Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[source(Mode = Mode::Playing)]
+pub enum Pick {
+    #[default]
+    Nothing,
+    /// The cells the box can be pushed to are marked on the board.
+    Box,
+}

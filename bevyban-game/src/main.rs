@@ -18,12 +18,12 @@ use crate::components::{BoxTile, Player, ProgressText};
 use crate::input::typed;
 use crate::loader::{LevelPack, SokobanLevelLoader, discover_level_packs_in_dir};
 use crate::look::{color_goals, face_player, fit_player_shape, fit_shapes, setup_player_shape};
-use crate::mode::{Choosing, List, Mode, Replay};
-use crate::pointer::click_to_walk;
+use crate::mode::{Choosing, List, Mode, Pick, Replay};
+use crate::pointer::{click_board, drop_pick, end_pick, show_pick};
 use crate::resources::{
-    CurrentLevelPack, DynamicLevel, LevelPacks, MoveEntityState, ProgressStats, ReplayKind,
-    ReplaySpeed, ReplaySteps, Solution, SolutionTask, SolverKind, SolverSettings, StaticLevel,
-    TargetLevel, TargetLevelPack, TilePixels,
+    CurrentLevelPack, DynamicLevel, LevelPacks, MoveEntityState, PickedBox, ProgressStats,
+    ReplayKind, ReplaySpeed, ReplaySteps, Solution, SolutionTask, SolverKind, SolverSettings,
+    StaticLevel, TargetLevel, TargetLevelPack, TilePixels,
 };
 use crate::solver::ChannelReporter;
 use crate::spawner::{TILE_SIZE, spawn_camera, spawn_hud, spawn_level};
@@ -69,6 +69,7 @@ fn main() {
         .init_resource::<TilePixels>()
         .init_state::<Mode>()
         .add_sub_state::<Replay>()
+        .add_sub_state::<Pick>()
         .add_computed_state::<Choosing>()
         .init_resource::<Selection>()
         .add_systems(
@@ -84,6 +85,7 @@ fn main() {
         .add_systems(OnExit(Mode::Solving), end_solving)
         .add_systems(OnExit(Mode::Replaying), end_replaying)
         .add_systems(OnEnter(Choosing), spawn_chooser)
+        .add_systems(OnExit(Pick::Box), end_pick)
         .add_systems(
             Update,
             (
@@ -103,10 +105,13 @@ fn main() {
                     .run_if(in_state(Mode::Playing).or_else(in_state(Mode::Replaying))),
                 // After the systems that end a replay, so a click that starts
                 // a new move wins over their switch back to playing.
-                click_to_walk
+                click_board
                     .after(execute_solution)
                     .after(replay_input)
                     .run_if(in_state(Mode::Playing).or_else(in_state(Mode::Replaying))),
+                // After the moves that make a pick stale.
+                drop_pick.after(player_input).run_if(in_state(Pick::Box)),
+                show_pick.run_if(resource_exists_and_changed::<PickedBox>),
                 (
                     chooser_input,
                     update_chooser,

@@ -8,6 +8,7 @@ use crate::look::{
     FLOOR_INSET, GOAL_COLOR, GOAL_INSET, GOAL_TINT_COLOR, GoalAt, PlayerShape, Shape, StripHeight,
     WALL_EDGE_COLOR, WALL_FRONT_COLOR, WALL_INSET, WALL_TOP_COLOR, spawn_player_parts,
 };
+use crate::mode::Pick;
 use crate::resources::{CurrentLevelPack, MoveEntityState, TargetLevel};
 use crate::resources::{DynamicLevel, StaticLevel};
 use crate::ui::{
@@ -29,6 +30,7 @@ pub const Z_BOX: f32 = 1.0;
 pub const Z_PLAYER: f32 = 2.0;
 pub const Z_WALL: f32 = 3.0;
 
+#[allow(clippy::too_many_arguments)]
 pub fn spawn_level(
     mut commands: Commands,
     mut target_level: ResMut<TargetLevel>,
@@ -37,6 +39,7 @@ pub fn spawn_level(
     player_shape: Res<PlayerShape>,
     level_entities: Query<Entity, With<LevelRoot>>,
     mut progress_text: Query<&mut Text, With<ProgressText>>,
+    mut pick: ResMut<NextState<Pick>>,
 ) {
     if target_level.spawned {
         return;
@@ -55,6 +58,8 @@ pub fn spawn_level(
             commands.entity(entity).despawn_children().despawn();
         }
         spawn_from_ir(&mut commands, level, &player_shape);
+        // A picked box belonged to the previous level.
+        pick.set_if_different(Pick::Nothing);
         // The last search result belonged to the previous level.
         if let Ok(mut text) = progress_text.single_mut() {
             text.0.clear();
