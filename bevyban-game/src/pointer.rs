@@ -10,7 +10,7 @@ use crate::look::{FLOOR_INSET, PICK_COLOR, PICK_DOT_INSET, PICK_OUTLINE_INSET, P
 use crate::mode::{Mode, Pick, Replay};
 use crate::play_steps;
 use crate::resources::{
-    AfterMove, DynamicLevel, PickedBox, PickedWith, ReplayKind, ReplaySpeed, ReplaySteps, Solution,
+    AfterMove, History, PickedBox, PickedWith, Playback, ReplayKind, ReplaySpeed, ReplaySteps,
     StaticLevel,
 };
 use bevy::ecs::system::SystemParam;
@@ -173,7 +173,7 @@ impl ClickEffects<'_, '_> {
                     then: AfterMove::Nothing,
                 };
                 self.commands
-                    .insert_resource(Solution::new(path, kind, &self.speed));
+                    .insert_resource(Playback::new(path, kind, &self.speed));
                 self.mode.set_if_different(Mode::Replaying);
                 if replaying {
                     self.replay.set_if_different(Replay::Running);
@@ -200,8 +200,8 @@ pub fn click_board(
     mouse: Res<ButtonInput<MouseButton>>,
     cursor: Cursor,
     static_lvl: If<Res<StaticLevel>>,
-    mut dynamic_lvl: If<ResMut<DynamicLevel>>,
-    playing: Option<ResMut<Solution>>,
+    mut history: If<ResMut<History>>,
+    playing: Option<ResMut<Playback>>,
     picked: Option<Res<PickedBox>>,
     dragging: Option<Res<Drag>>,
     drop_marks: Query<Entity, With<DropMark>>,
@@ -223,17 +223,17 @@ pub fn click_board(
         if pressed && cell.is_some() {
             // The press decides what comes next, not the move it cuts short.
             *then = AfterMove::Nothing;
-            let rest = current.s.len() - current.i;
+            let rest = current.steps.len() - current.next;
             play_steps(
                 rest,
                 ReplaySteps::All,
                 &mut current,
                 &static_lvl,
-                &mut dynamic_lvl,
+                &mut history,
             );
         }
     }
-    let state = dynamic_lvl.current().to_move_state(&static_lvl);
+    let state = history.current().to_move_state(&static_lvl);
 
     if pressed {
         drag = None;
@@ -266,13 +266,12 @@ pub fn drop_pick(
     keyboard: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
     static_lvl: Res<StaticLevel>,
-    dynamic_lvl: Res<DynamicLevel>,
+    history: Res<History>,
     picked: Res<PickedBox>,
     mut pick: ResMut<NextState<Pick>>,
 ) {
-    let stale = || {
-        dynamic_lvl.is_changed() && dynamic_lvl.current().to_move_state(&static_lvl) != picked.state
-    };
+    let stale =
+        || history.is_changed() && history.current().to_move_state(&static_lvl) != picked.state;
     if keyboard.just_pressed(KeyCode::Escape) && picked.with == PickedWith::Keyboard {
         pick.set(Pick::Boxes);
     } else if keyboard.just_pressed(KeyCode::Escape)

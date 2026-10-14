@@ -11,7 +11,7 @@ use crate::look::{
 };
 use crate::mode::Pick;
 use crate::resources::{BoxEntities, CurrentLevelPack, Position, TargetLevel};
-use crate::resources::{DynamicLevel, StaticLevel};
+use crate::resources::{History, StaticLevel};
 use crate::ui::{
     BAR_COLOR, BOTTOM_BAR_HEIGHT, FONT_SIZE, HINT_COLOR, KEY_COLOR, KEY_HINT_COLUMNS,
     KEY_HINT_ROW_HEIGHT, KEY_HINT_ROWS, KEYCAP_COLOR, SMALL_FONT_SIZE, TOP_BAR_HEIGHT,
@@ -138,7 +138,7 @@ pub fn spawn_from_ir(commands: &mut Commands, ir: &LevelIR, player_shape: &Playe
 
     commands.insert_resource(static_lvl);
     commands.insert_resource(BoxEntities(box_entities));
-    commands.insert_resource(DynamicLevel::new(Position { player, boxes }));
+    commands.insert_resource(History::new(Position { player, boxes }));
 }
 
 pub fn spawn_camera(mut commands: Commands) {

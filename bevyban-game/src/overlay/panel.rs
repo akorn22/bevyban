@@ -8,7 +8,7 @@ use super::freeze::frozen_boxes_status;
 use super::matching::matching_status;
 use super::{Layer, Layers, LevelAnalysis, PositionAnalysis};
 use crate::components::HudBar;
-use crate::resources::DynamicLevel;
+use crate::resources::History;
 use crate::spawner::KEYCAP_TEXT_DROP;
 use crate::ui::{
     BAR_COLOR, BOTTOM_BAR_HEIGHT, FONT_SIZE, HINT_COLOR, KEY_COLOR, KEYCAP_COLOR, RIGHT_PANEL_GAP,
@@ -148,7 +148,7 @@ pub(super) fn update_panel(
     layers: Res<Layers>,
     analysis: Res<LevelAnalysis>,
     position: Res<PositionAnalysis>,
-    dynamic_lvl: Res<DynamicLevel>,
+    history: Res<History>,
     body: Query<Entity, With<PanelBody>>,
     added: Query<(), Added<PanelBody>>,
     mut commands: Commands,
@@ -159,7 +159,7 @@ pub(super) fn update_panel(
     if !layers.is_changed()
         && !analysis.is_changed()
         && !position.is_changed()
-        && !dynamic_lvl.is_changed()
+        && !history.is_changed()
         && added.is_empty()
     {
         return;
@@ -174,7 +174,7 @@ pub(super) fn update_panel(
         .map(|layer| {
             let status = match layer {
                 Layer::DeadSquares => {
-                    dead_squares_status(&analysis, dynamic_lvl.current().boxes.iter().copied())
+                    dead_squares_status(&analysis, history.current().boxes.iter().copied())
                 }
                 Layer::FrozenBoxes => frozen_boxes_status(&position.frozen),
                 Layer::Corral => corral_status(position.corral.as_ref()),

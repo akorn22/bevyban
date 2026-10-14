@@ -7,7 +7,7 @@ use crate::look::{LABEL_COLOR, LABEL_TYPED_COLOR, PICK_COLOR};
 use crate::mode::{Mode, Pick};
 use crate::pointer::Cursor;
 use crate::resources::{
-    AfterMove, DynamicLevel, PickedBox, PickedWith, ReplayKind, ReplaySpeed, Solution, StaticLevel,
+    AfterMove, History, PickedBox, PickedWith, Playback, ReplayKind, ReplaySpeed, StaticLevel,
     TilePixels,
 };
 use crate::spawner::KEYCAP_TEXT_DROP;
@@ -95,11 +95,11 @@ impl Labels {
 /// the level is solved, there's nothing to choose.
 pub fn label_boxes(
     static_lvl: Res<StaticLevel>,
-    dynamic_lvl: Res<DynamicLevel>,
+    history: Res<History>,
     mut pick: ResMut<NextState<Pick>>,
     mut commands: Commands,
 ) {
-    let state = dynamic_lvl.current().to_move_state(&static_lvl);
+    let state = history.current().to_move_state(&static_lvl);
     let solved = state
         .boxes
         .ones()
@@ -148,7 +148,7 @@ pub fn type_label(
     keyboard: Res<ButtonInput<KeyCode>>,
     keys: Res<ButtonInput<Key>>,
     static_lvl: Res<StaticLevel>,
-    dynamic_lvl: Res<DynamicLevel>,
+    history: Res<History>,
     picking: Res<State<Pick>>,
     picked: Option<Res<PickedBox>>,
     speed: Res<ReplaySpeed>,
@@ -183,7 +183,7 @@ pub fn type_label(
 
     match (picking.get(), picked) {
         (Pick::Boxes, _) => {
-            let state = dynamic_lvl.current().to_move_state(&static_lvl);
+            let state = history.current().to_move_state(&static_lvl);
             commands.insert_resource(PickedBox::new(
                 &static_lvl,
                 state,
@@ -199,7 +199,7 @@ pub fn type_label(
             let kind = ReplayKind::Move {
                 then: AfterMove::LabelBoxes,
             };
-            commands.insert_resource(Solution::new(path, kind, &speed));
+            commands.insert_resource(Playback::new(path, kind, &speed));
             mode.set(Mode::Replaying);
         }
         _ => {}

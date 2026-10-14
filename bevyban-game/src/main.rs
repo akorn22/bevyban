@@ -30,8 +30,8 @@ use crate::mode::{Choosing, List, Mode, Pick, Replay};
 use crate::overlay::OverlayPlugin;
 use crate::pointer::{Drag, click_board, drop_pick, end_pick, show_drop_target, show_pick};
 use crate::resources::{
-    AfterMove, BoxEntities, CurrentLevelPack, DynamicLevel, LevelPacks, PickedBox, ProgressStats,
-    ReplayKind, ReplaySpeed, ReplaySteps, Solution, SolutionTask, SolverKind, SolverSettings,
+    AfterMove, BoxEntities, CurrentLevelPack, History, LevelPacks, PickedBox, Playback,
+    ProgressStats, ReplayKind, ReplaySpeed, ReplaySteps, SolutionTask, SolverKind, SolverSettings,
     StaticLevel, TargetLevel, TargetLevelPack, TilePixels,
 };
 use crate::solver::ChannelReporter;
@@ -68,7 +68,6 @@ fn main() {
         .add_plugins(OverlayPlugin)
         .init_asset::<LevelPack>()
         .init_asset_loader::<SokobanLevelLoader>()
-        // .insert_resource(StaticLevel::default())
         .insert_resource(TargetLevel {
             level: 0,
             spawned: false,
@@ -114,13 +113,13 @@ fn main() {
                     .run_if(in_state(Mode::Solving)),
                 (replay_input, replay_pace_input, update_replay_text)
                     .run_if(in_state(Mode::Replaying)),
-                execute_solution.run_if(in_state(Replay::Running)),
+                play_back.run_if(in_state(Replay::Running)),
                 toggle_replay_steps
                     .run_if(in_state(Mode::Playing).or_else(in_state(Mode::Replaying))),
                 // After the systems that end a replay, so a click that starts
                 // a new move wins over their switch back to playing.
                 click_board
-                    .after(execute_solution)
+                    .after(play_back)
                     .after(replay_input)
                     .run_if(in_state(Mode::Playing).or_else(in_state(Mode::Replaying))),
                 (
@@ -144,7 +143,7 @@ fn main() {
                     .run_if(in_state(Choosing)),
                 update_key_hints,
                 // Moves, undos and new levels all change the position.
-                sync_transforms.run_if(resource_exists_and_changed::<DynamicLevel>),
+                sync_transforms.run_if(resource_exists_and_changed::<History>),
                 update_hud,
                 update_solver_text,
                 scale_ui.before(fit_camera),
@@ -184,11 +183,10 @@ fn main() {
 fn player_input(
     keyboard: Res<ButtonInput<KeyCode>>,
     keys: Res<ButtonInput<Key>>,
-    // Maybe this should be an option?
     static_lvl: If<Res<StaticLevel>>,
     mut settings: ResMut<SolverSettings>,
     mut mode: ResMut<NextState<Mode>>,
-    mut dynamic_lvl: If<ResMut<DynamicLevel>>,
+    mut history: If<ResMut<History>>,
     mut target_level: ResMut<TargetLevel>,
     target_pack: Res<TargetLevelPack>,
     mut selection: ResMut<Selection>,
@@ -235,11 +233,11 @@ fn player_input(
     }
 
     if typed(&keys, 'u') {
-        dynamic_lvl.undo();
+        history.undo();
         return;
     }
 
-    let state = dynamic_lvl.current().to_move_state(&static_lvl);
+    let state = history.current().to_move_state(&static_lvl);
 
     if typed(&keys, 'z') {
         info!("Solving level with {}", settings.label());
@@ -279,8 +277,8 @@ fn player_input(
         return;
     };
 
-    if let Some((kind, next)) = dynamic_lvl.current().step(&static_lvl, direction) {
-        dynamic_lvl.push(kind, next, true);
+    if let Some((kind, next)) = history.current().step(&static_lvl, direction) {
+        history.push(kind, next, true);
     }
 }
 
@@ -289,7 +287,7 @@ fn player_input(
 #[allow(clippy::complexity)]
 fn sync_transforms(
     static_lvl: If<Res<StaticLevel>>,
-    dynamic_lvl: If<Res<DynamicLevel>>,
+    history: If<Res<History>>,
     box_entities: If<Res<BoxEntities>>,
     mut player_query: Query<&mut Transform, (With<Player>, Without<BoxTile>)>,
     mut box_query: Query<&mut Transform, (With<BoxTile>, Without<Player>)>,
@@ -297,7 +295,7 @@ fn sync_transforms(
     let Ok(mut player_transform) = player_query.single_mut() else {
         return;
     };
-    let level = dynamic_lvl.current();
+    let level = history.current();
     let grid = Grid::of(&static_lvl);
 
     player_transform.translation = grid.at(level.player, Z_PLAYER);
@@ -342,7 +340,7 @@ fn check_for_solution(
             }
             SearchOutcome::Solved(solution) => {
                 let status = format!("Solution found: {} steps", solution.len());
-                commands.insert_resource(Solution::new(solution, ReplayKind::Solution, &speed));
+                commands.insert_resource(Playback::new(solution, ReplayKind::Solution, &speed));
                 mode.set(Mode::Replaying);
                 status
             }
@@ -360,18 +358,18 @@ fn end_solving(mut commands: Commands) {
 }
 
 /// Plays the steps due at the replay speed, possibly several per frame.
-fn execute_solution(
+fn play_back(
     time: Res<Time>,
     steps: Res<ReplaySteps>,
     static_lvl: Res<StaticLevel>,
-    mut dynamic_lvl: If<ResMut<DynamicLevel>>,
-    mut solution: If<ResMut<Solution>>,
+    mut history: If<ResMut<History>>,
+    mut playback: If<ResMut<Playback>>,
     mut mode: ResMut<NextState<Mode>>,
 ) {
-    solution.timer.tick(time.delta());
-    let due = solution.timer.times_finished_this_tick() as usize;
+    playback.timer.tick(time.delta());
+    let due = playback.timer.times_finished_this_tick() as usize;
 
-    if !play_steps(due, *steps, &mut solution, &static_lvl, &mut dynamic_lvl) {
+    if !play_steps(due, *steps, &mut playback, &static_lvl, &mut history) {
         mode.set(Mode::Playing);
     }
 }
@@ -381,20 +379,20 @@ fn replay_input(
     keyboard: Res<ButtonInput<KeyCode>>,
     keys: Res<ButtonInput<Key>>,
     static_lvl: Res<StaticLevel>,
-    mut dynamic_lvl: If<ResMut<DynamicLevel>>,
-    mut solution: If<ResMut<Solution>>,
+    mut history: If<ResMut<History>>,
+    mut playback: If<ResMut<Playback>>,
     mut mode: ResMut<NextState<Mode>>,
 ) {
     if keyboard.just_pressed(KeyCode::Escape) {
         mode.set(Mode::Playing);
     } else if typed(&keys, 'f') {
-        let rest = solution.s.len() - solution.i;
+        let rest = playback.steps.len() - playback.next;
         play_steps(
             rest,
             ReplaySteps::All,
-            &mut solution,
+            &mut playback,
             &static_lvl,
-            &mut dynamic_lvl,
+            &mut history,
         );
         mode.set(Mode::Playing);
     }
@@ -404,7 +402,7 @@ fn replay_input(
 fn replay_pace_input(
     keyboard: Res<ButtonInput<KeyCode>>,
     keys: Res<ButtonInput<Key>>,
-    mut solution: If<ResMut<Solution>>,
+    mut playback: If<ResMut<Playback>>,
     mut speed: ResMut<ReplaySpeed>,
     replay: Res<State<Replay>>,
     mut next_replay: ResMut<NextState<Replay>>,
@@ -424,31 +422,30 @@ fn replay_pace_input(
         } else {
             speed.slower();
         }
-        solution.timer.set_duration(speed.step_time());
+        playback.timer.set_duration(speed.step_time());
     }
 }
 
-/// Plays up to `count` steps of the solution, where with
+/// Plays up to `count` steps of the playback, where with
 /// `ReplaySteps::PushesOnly` a step is the walk-up to a push and the push.
 /// Returns false once the replay is over: all steps played, or a step that
 /// can't be played.
 fn play_steps(
     count: usize,
     steps: ReplaySteps,
-    solution: &mut Solution,
+    playback: &mut Playback,
     static_lvl: &StaticLevel,
-    dynamic_lvl: &mut DynamicLevel,
+    history: &mut History,
 ) -> bool {
     for _ in 0..count {
-        while let Some(&direction) = solution.s.get(solution.i) {
-            let Some((kind, next)) = dynamic_lvl.current().step(static_lvl, direction) else {
-                warn!("Solver solution incorrect, can't move player");
-                warn!("Discarding solution...");
+        while let Some(&direction) = playback.steps.get(playback.next) {
+            let Some((kind, next)) = history.current().step(static_lvl, direction) else {
+                warn!("A step can't be played, so the playback stops");
                 return false;
             };
-            let starts_move = solution.kind == ReplayKind::Solution || solution.i == 0;
-            dynamic_lvl.push(kind, next, starts_move);
-            solution.i += 1;
+            let starts_move = playback.kind == ReplayKind::Solution || playback.next == 0;
+            history.push(kind, next, starts_move);
+            playback.next += 1;
 
             if steps == ReplaySteps::All || kind == MoveType::Push {
                 break;
@@ -456,7 +453,7 @@ fn play_steps(
         }
     }
 
-    solution.i < solution.s.len()
+    playback.next < playback.steps.len()
 }
 
 /// Switches between replaying every step and only the pushes.
@@ -468,15 +465,15 @@ fn toggle_replay_steps(keys: Res<ButtonInput<Key>>, mut steps: ResMut<ReplayStep
 }
 
 fn end_replaying(
-    solution: Res<Solution>,
+    playback: Res<Playback>,
     static_lvl: Res<StaticLevel>,
-    dynamic_lvl: Res<DynamicLevel>,
+    history: Res<History>,
     mut progress_text: Query<&mut Text, With<ProgressText>>,
     mut pick: ResMut<NextState<Pick>>,
     mut commands: Commands,
 ) {
-    let (played, steps) = (solution.i, solution.s.len());
-    match solution.kind {
+    let (played, steps) = (playback.next, playback.steps.len());
+    match playback.kind {
         ReplayKind::Solution => {
             if let Ok(mut text) = progress_text.single_mut() {
                 text.0 = if played == steps {
@@ -490,14 +487,14 @@ fn end_replaying(
         ReplayKind::Move { then } => match then {
             AfterMove::Nothing => {}
             AfterMove::Pick(at, with) => {
-                let state = dynamic_lvl.current().to_move_state(&static_lvl);
+                let state = history.current().to_move_state(&static_lvl);
                 commands.insert_resource(PickedBox::new(&static_lvl, state, at, with));
                 pick.set(Pick::Box);
             }
             AfterMove::LabelBoxes => pick.set(Pick::Boxes),
         },
     }
-    commands.remove_resource::<Solution>();
+    commands.remove_resource::<Playback>();
 }
 
 /// The moves that push the picked box one cell in `direction`, and the cell,
@@ -543,7 +540,7 @@ fn nudge_pick(
     let kind = ReplayKind::Move {
         then: AfterMove::Pick(to, picked.with),
     };
-    commands.insert_resource(Solution::new(path, kind, &speed));
+    commands.insert_resource(Playback::new(path, kind, &speed));
     mode.set(Mode::Replaying);
 }
 
@@ -639,29 +636,28 @@ fn solver_threads() -> NonZeroUsize {
 mod tests {
     use super::{nudge, play_steps};
     use crate::resources::{
-        AfterMove, DynamicLevel, Position, ReplayKind, ReplaySpeed, ReplaySteps, Solution,
-        StaticLevel,
+        AfterMove, History, Playback, Position, ReplayKind, ReplaySpeed, ReplaySteps, StaticLevel,
     };
     use crate::resources::{PickedBox, PickedWith};
 
     use bevyban_core::{Direction, Pos, parse_sok};
 
     /// `#@ $ .#`: walk right once, then push the box twice.
-    fn corridor() -> (StaticLevel, DynamicLevel, Solution) {
+    fn corridor() -> (StaticLevel, History, Playback) {
         let mut level = StaticLevel::new(7, 1);
         level.walls.insert(0);
         level.walls.insert(6);
         level.goals.insert(5);
-        let history = DynamicLevel::new(Position {
+        let history = History::new(Position {
             player: Pos(1),
             boxes: vec![Pos(3)],
         });
-        let solution = Solution::new(
+        let playback = Playback::new(
             vec![Direction::Right; 3],
             ReplayKind::Solution,
             &ReplaySpeed::default(),
         );
-        (level, history, solution)
+        (level, history, playback)
     }
 
     #[test]
@@ -689,11 +685,11 @@ mod tests {
 
     #[test]
     fn all_steps_play_one_at_a_time() {
-        let (level, mut history, mut solution) = corridor();
+        let (level, mut history, mut playback) = corridor();
         assert!(play_steps(
             1,
             ReplaySteps::All,
-            &mut solution,
+            &mut playback,
             &level,
             &mut history
         ));
@@ -702,14 +698,14 @@ mod tests {
 
     #[test]
     fn a_move_undoes_as_a_whole() {
-        let (level, mut history, mut solution) = corridor();
-        solution.kind = ReplayKind::Move {
+        let (level, mut history, mut playback) = corridor();
+        playback.kind = ReplayKind::Move {
             then: AfterMove::Nothing,
         };
         assert!(!play_steps(
             3,
             ReplaySteps::All,
-            &mut solution,
+            &mut playback,
             &level,
             &mut history
         ));
@@ -720,11 +716,11 @@ mod tests {
 
     #[test]
     fn pushes_only_plays_the_walk_with_the_push() {
-        let (level, mut history, mut solution) = corridor();
+        let (level, mut history, mut playback) = corridor();
         let steps = ReplaySteps::PushesOnly;
-        assert!(play_steps(1, steps, &mut solution, &level, &mut history));
+        assert!(play_steps(1, steps, &mut playback, &level, &mut history));
         assert_eq!(history.current().player, Pos(3));
-        assert!(!play_steps(1, steps, &mut solution, &level, &mut history));
+        assert!(!play_steps(1, steps, &mut playback, &level, &mut history));
         assert_eq!(history.current().player, Pos(4));
     }
 }

@@ -5,7 +5,7 @@ use super::panel::Status;
 use super::{Drawn, Layer, Layers, LevelAnalysis, Pinned};
 use crate::board::{Grid, TILE_SIZE};
 use crate::look::DISTANCE_COLOR;
-use crate::resources::{DynamicLevel, StaticLevel, TilePixels};
+use crate::resources::{History, StaticLevel, TilePixels};
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
 use bevyban_core::Pos;
@@ -30,7 +30,7 @@ pub(super) fn show_distances(
     layers: Res<Layers>,
     analysis: Res<LevelAnalysis>,
     static_lvl: Res<StaticLevel>,
-    dynamic_lvl: Res<DynamicLevel>,
+    history: Res<History>,
     tile_pixels: Res<TilePixels>,
     window: Query<&Window, With<PrimaryWindow>>,
     ui_scale: Res<UiScale>,
@@ -45,7 +45,7 @@ pub(super) fn show_distances(
     let tile = tile_pixels.0 / window.scale_factor() / ui_scale.0;
     let font_size = (tile * FONT_OF_48 / 48.0).round();
     let grid = Grid::of(&static_lvl);
-    let position = dynamic_lvl.current();
+    let position = history.current();
     let numbers: Vec<(Pos, u32)> = if layers.is_on(Layer::Distances) && font_size >= MIN_FONT_SIZE {
         (0..grid.width * grid.height)
             .map(Pos)

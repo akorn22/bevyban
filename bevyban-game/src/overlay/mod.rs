@@ -15,7 +15,7 @@ use crate::look::{
 };
 use crate::mode::Mode;
 use crate::pointer::Cursor;
-use crate::resources::{DynamicLevel, StaticLevel, TilePixels};
+use crate::resources::{History, StaticLevel, TilePixels};
 use bevy::input::keyboard::Key;
 use bevy::prelude::*;
 use bevyban_core::{MoveState, Pos};
@@ -44,7 +44,7 @@ impl Plugin for OverlayPlugin {
                 Update,
                 (
                     analyse.run_if(
-                        resource_exists::<StaticLevel>.and_then(resource_exists::<DynamicLevel>),
+                        resource_exists::<StaticLevel>.and_then(resource_exists::<History>),
                     ),
                     toggle_panel.run_if(playing_or_replaying.clone()),
                     toggle_layers.run_if(playing_or_replaying.and_then(in_state(Panel::Open))),
@@ -73,7 +73,7 @@ impl Plugin for OverlayPlugin {
                         resource_exists::<LevelAnalysis>.and_then(
                             resource_changed::<Layers>
                                 .or_else(resource_changed::<LevelAnalysis>)
-                                .or_else(resource_changed::<DynamicLevel>)
+                                .or_else(resource_changed::<History>)
                                 .or_else(resource_changed::<TilePixels>),
                         ),
                     ),
@@ -223,13 +223,13 @@ impl PositionAnalysis {
 fn analyse(
     analysis: Option<ResMut<LevelAnalysis>>,
     static_lvl: Res<StaticLevel>,
-    dynamic_lvl: Res<DynamicLevel>,
+    history: Res<History>,
     mut commands: Commands,
 ) {
-    let state = || dynamic_lvl.current().to_move_state(&static_lvl);
+    let state = || history.current().to_move_state(&static_lvl);
     match analysis {
         Some(mut analysis) if analysis.level() == &static_lvl.0 => {
-            if dynamic_lvl.is_changed() {
+            if history.is_changed() {
                 // The analysis only needs `mut` for its buffers, which isn't
                 // a change to show.
                 let analysis = analysis.bypass_change_detection();

@@ -4,8 +4,8 @@ use crate::loader::LevelPack;
 use crate::mode::Mode;
 use crate::mode::{List, Replay};
 use crate::resources::{
-    CurrentLevelPack, DynamicLevel, LevelPacks, ProgressStats, ReplayKind, ReplaySpeed,
-    ReplaySteps, Solution, SolutionTask, SolverSettings, StaticLevel, TargetLevel, TilePixels,
+    CurrentLevelPack, History, LevelPacks, Playback, ProgressStats, ReplayKind, ReplaySpeed,
+    ReplaySteps, SolutionTask, SolverSettings, StaticLevel, TargetLevel, TilePixels,
 };
 use crate::spawner::spawn_key_hint;
 use bevy::asset::Assets;
@@ -189,21 +189,21 @@ pub fn fit_camera(
 
 pub fn update_hud(
     static_lvl: If<Res<StaticLevel>>,
-    dynamic_lvl: If<Res<DynamicLevel>>,
+    history: If<Res<History>>,
     mut query: Query<&mut Text, With<HudText>>,
 ) {
     let Ok(mut text) = query.single_mut() else {
         return;
     };
 
-    let (moves, pushes) = dynamic_lvl
+    let (moves, pushes) = history
         .kinds()
         .fold((0, 0), |(moves, pushes), kind| match kind {
             MoveType::Init => (moves, pushes),
             MoveType::Move => (moves + 1, pushes),
             MoveType::Push => (moves, pushes + 1),
         });
-    let won = dynamic_lvl
+    let won = history
         .current()
         .boxes
         .iter()
@@ -231,11 +231,11 @@ pub fn update_solver_text(
 }
 
 pub fn update_solver_progress(
-    solution: If<Res<SolutionTask>>,
+    task: If<Res<SolutionTask>>,
     mut stats: ResMut<ProgressStats>,
     mut query: Query<&mut Text, With<ProgressText>>,
 ) {
-    let Some(p) = solution.receiver.try_iter().last() else {
+    let Some(p) = task.receiver.try_iter().last() else {
         return;
     };
     let Ok(mut text) = query.single_mut() else {
@@ -331,7 +331,7 @@ pub fn update_level_info(
 }
 
 pub fn update_replay_text(
-    solution: If<Res<Solution>>,
+    playback: If<Res<Playback>>,
     speed: Res<ReplaySpeed>,
     steps: Res<ReplaySteps>,
     replay: Res<State<Replay>>,
@@ -340,14 +340,14 @@ pub fn update_replay_text(
     let Ok(mut text) = query.single_mut() else {
         return;
     };
-    if solution.kind != ReplayKind::Solution {
+    if playback.kind != ReplayKind::Solution {
         return;
     }
 
     text.0 = format!(
         "Replay {} / {}{SEPARATOR}{} {}/s",
-        solution.i,
-        solution.s.len(),
+        playback.next,
+        playback.steps.len(),
         speed.steps_per_second(),
         steps.unit(),
     );

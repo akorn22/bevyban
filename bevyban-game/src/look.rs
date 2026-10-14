@@ -8,7 +8,7 @@
 
 use crate::board::TILE_SIZE;
 use crate::components::{Inset, InsideOf};
-use crate::resources::{DynamicLevel, StaticLevel, TilePixels};
+use crate::resources::{History, StaticLevel, TilePixels};
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
@@ -343,11 +343,11 @@ pub struct GoalAt(pub Pos);
 
 /// Gives goals their colors: green with a box on them, yellow without.
 pub fn color_goals(
-    dynamic_lvl: If<Res<DynamicLevel>>,
+    history: If<Res<History>>,
     mut goals: Query<(&GoalAt, &mut Sprite, &Children)>,
     mut arms: Query<&mut Sprite, Without<GoalAt>>,
 ) {
-    let state = dynamic_lvl.current();
+    let state = history.current();
     for (goal, mut tint, children) in &mut goals {
         let filled = state.has_box(goal.0);
         let (color, tint_color) = if filled {
@@ -471,15 +471,15 @@ pub fn spawn_player_parts(player: &mut ChildSpawnerCommands, shape: &PlayerShape
 /// Turns the player's eyes the way it last moved, down at the start.
 pub fn face_player(
     static_lvl: If<Res<StaticLevel>>,
-    dynamic_lvl: If<Res<DynamicLevel>>,
+    history: If<Res<History>>,
     mut eyes: Query<(&Eye, &mut Transform)>,
 ) {
-    if !dynamic_lvl.is_changed() {
+    if !history.is_changed() {
         return;
     }
     let width = static_lvl.0.width as isize;
-    let moved = dynamic_lvl.previous().map_or(0, |previous| {
-        dynamic_lvl.current().player.0 as isize - previous.player.0 as isize
+    let moved = history.previous().map_or(0, |previous| {
+        history.current().player.0 as isize - previous.player.0 as isize
     });
     // World y points up, so moving down a row is -y.
     let facing = match moved {

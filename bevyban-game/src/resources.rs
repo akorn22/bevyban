@@ -74,9 +74,10 @@ fn next_in<T: Copy + PartialEq>(all: &[T], current: T) -> T {
 
 /// Steps played back while `Mode::Replaying`.
 #[derive(Resource, Debug)]
-pub struct Solution {
-    pub s: Vec<Direction>,
-    pub i: usize,
+pub struct Playback {
+    pub steps: Vec<Direction>,
+    /// The index of the next step to play, `steps.len()` once all are.
+    pub next: usize,
     /// Finishes once per step at the replay speed.
     pub timer: Timer,
     pub kind: ReplayKind,
@@ -104,11 +105,11 @@ pub enum AfterMove {
     LabelBoxes,
 }
 
-impl Solution {
-    pub fn new(s: Vec<Direction>, kind: ReplayKind, speed: &ReplaySpeed) -> Self {
+impl Playback {
+    pub fn new(steps: Vec<Direction>, kind: ReplayKind, speed: &ReplaySpeed) -> Self {
         Self {
-            s,
-            i: 0,
+            steps,
+            next: 0,
             timer: Timer::new(speed.step_time(), TimerMode::Repeating),
             kind,
         }
@@ -210,7 +211,7 @@ impl ReplaySteps {
 /// Steps are grouped into moves, which undo as a whole: a key press is one
 /// step, a walk or push picked with the mouse is a move of many.
 #[derive(Resource, Debug)]
-pub struct DynamicLevel {
+pub struct History {
     /// Never empty: the first entry is the start, of `MoveType::Init`.
     entries: Vec<Entry>,
 }
@@ -223,7 +224,7 @@ struct Entry {
     starts_move: bool,
 }
 
-impl DynamicLevel {
+impl History {
     pub fn new(start: Position) -> Self {
         Self {
             entries: vec![Entry {
@@ -374,7 +375,7 @@ pub struct TilePixels(pub f32);
 
 #[cfg(test)]
 mod tests {
-    use super::{DynamicLevel, Position};
+    use super::{History, Position};
     use bevyban_core::{Direction, MoveType, Pos, StaticLevel};
 
     fn at(cell: usize) -> Position {
@@ -417,7 +418,7 @@ mod tests {
 
     #[test]
     fn undo_takes_back_a_whole_move() {
-        let mut level = DynamicLevel::new(at(0));
+        let mut level = History::new(at(0));
         level.push(MoveType::Move, at(1), true);
         level.push(MoveType::Move, at(2), true);
         level.push(MoveType::Push, at(3), false);
@@ -431,7 +432,7 @@ mod tests {
 
     #[test]
     fn undo_keeps_the_start() {
-        let mut level = DynamicLevel::new(at(0));
+        let mut level = History::new(at(0));
         level.push(MoveType::Move, at(1), false);
         level.undo();
         level.undo();

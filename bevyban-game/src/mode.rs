@@ -10,7 +10,7 @@ pub enum Mode {
     Playing,
     /// A search runs in the background, see `SolutionTask`.
     Solving,
-    /// A found solution is played back step by step, see `Solution`.
+    /// A found solution is played back step by step, see `Playback`.
     Replaying,
     /// The overlay lists packs or levels to pick from, see `Selection`.
     Choosing(List),
