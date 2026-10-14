@@ -21,7 +21,7 @@ use bevy::image::ImageSampler;
 use bevy::input::keyboard::Key;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-use bevyban_core::Pos;
+use bevyban_core::{MoveState, Pos};
 use bevyban_solver::analysis::Analysis;
 
 pub struct OverlayPlugin;
@@ -38,22 +38,18 @@ impl Plugin for OverlayPlugin {
             .add_systems(
                 Update,
                 (
-                    analyse_level.run_if(resource_exists_and_changed::<StaticLevel>),
+                    analyse.run_if(
+                        resource_exists::<StaticLevel>.and_then(resource_exists::<DynamicLevel>),
+                    ),
                     toggle_panel.run_if(playing_or_replaying.clone()),
                     toggle_layers.run_if(playing_or_replaying.and_then(in_state(Panel::Open))),
                     fit_hatch,
-                    // After the level is analysed, with the commands that
-                    // insert the analysis applied: in the frame a new level
-                    // arrives, the old analysis must not meet its position.
-                    show_dead_squares.after(analyse_level).run_if(
+                    show_dead_squares.after(analyse).run_if(
                         resource_exists::<LevelAnalysis>.and_then(
                             resource_changed::<Layers>.or_else(resource_changed::<LevelAnalysis>),
                         ),
                     ),
-                    analyse_position
-                        .after(analyse_level)
-                        .run_if(resource_exists::<LevelAnalysis>),
-                    show_frozen_boxes.after(analyse_position).run_if(
+                    show_frozen_boxes.after(analyse).run_if(
                         resource_exists::<PositionAnalysis>.and_then(
                             resource_changed::<Layers>
                                 .or_else(resource_changed::<PositionAnalysis>),
@@ -61,7 +57,7 @@ impl Plugin for OverlayPlugin {
                     ),
                     update_panel
                         .after(toggle_layers)
-                        .after(analyse_position)
+                        .after(analyse)
                         .run_if(resource_exists::<PositionAnalysis>.and_then(in_state(PanelShown))),
                 ),
             );
@@ -137,10 +133,6 @@ impl ComputedStates for PanelShown {
 #[derive(Resource, Deref, DerefMut)]
 pub struct LevelAnalysis(pub Analysis);
 
-fn analyse_level(static_lvl: Res<StaticLevel>, mut commands: Commands) {
-    commands.insert_resource(LevelAnalysis(Analysis::new(&static_lvl)));
-}
-
 /// What the solver finds in the current position, kept until it changes.
 #[derive(Resource, Debug, Default)]
 pub struct PositionAnalysis {
@@ -148,22 +140,39 @@ pub struct PositionAnalysis {
     frozen: Vec<Pos>,
 }
 
-/// Analyses each new position, and the first of each level.
-fn analyse_position(
-    mut analysis: ResMut<LevelAnalysis>,
+impl PositionAnalysis {
+    fn new(analysis: &mut Analysis, state: &MoveState) -> Self {
+        Self {
+            frozen: analysis.frozen_boxes(state),
+        }
+    }
+}
+
+/// Analyses each new level and each new position. The analysis knows its
+/// level, so a position is never analysed with another level's analysis,
+/// whenever in a frame a new level's resources arrive.
+fn analyse(
+    analysis: Option<ResMut<LevelAnalysis>>,
     static_lvl: Res<StaticLevel>,
     dynamic_lvl: Res<DynamicLevel>,
     mut commands: Commands,
 ) {
-    if !dynamic_lvl.is_changed() && !analysis.is_changed() {
-        return;
+    let state = || dynamic_lvl.current().to_move_state(&static_lvl);
+    match analysis {
+        Some(mut analysis) if analysis.level() == &static_lvl.0 => {
+            if dynamic_lvl.is_changed() {
+                // The analysis only needs `mut` for its buffers, which isn't
+                // a change to show.
+                let analysis = analysis.bypass_change_detection();
+                commands.insert_resource(PositionAnalysis::new(analysis, &state()));
+            }
+        }
+        _ => {
+            let mut analysis = Analysis::new(&static_lvl);
+            commands.insert_resource(PositionAnalysis::new(&mut analysis, &state()));
+            commands.insert_resource(LevelAnalysis(analysis));
+        }
     }
-    let state = dynamic_lvl.current().to_move_state(&static_lvl);
-    // The analysis only needs `mut` for its buffers; this isn't a change.
-    let analysis = analysis.bypass_change_detection();
-    commands.insert_resource(PositionAnalysis {
-        frozen: analysis.frozen_boxes(&state),
-    });
 }
 
 fn toggle_panel(

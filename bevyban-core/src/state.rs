@@ -21,7 +21,7 @@ impl Pos {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StaticLevel {
     pub walls: FixedBitSet,
     pub goals: FixedBitSet,

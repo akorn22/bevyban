@@ -62,6 +62,11 @@ impl Analysis {
         }
     }
 
+    /// The level this is the analysis of.
+    pub fn level(&self) -> &StaticLevel {
+        &self.data.level
+    }
+
     /// The fewest pushes that get a box from `cell` onto the nearest goal,
     /// with no other boxes in the way, or `None` for walls and dead squares.
     pub fn goal_distance(&self, cell: Pos) -> Option<u32> {
