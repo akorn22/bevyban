@@ -10,7 +10,9 @@ mod matching;
 mod panel;
 
 use crate::input::typed;
-use crate::look::{CORRAL_COLOR, DEAD_COLOR, DISTANCE_COLOR, FREEZE_COLOR, MATCH_COLOR};
+use crate::look::{
+    CORRAL_COLOR, DEAD_COLOR, DISTANCE_COLOR, FREEZE_COLOR, MATCH_COLOR, fit_shapes,
+};
 use crate::mode::Mode;
 use crate::pointer::Cursor;
 use crate::resources::{DynamicLevel, StaticLevel, TilePixels};
@@ -47,12 +49,12 @@ impl Plugin for OverlayPlugin {
                     toggle_panel.run_if(playing_or_replaying.clone()),
                     toggle_layers.run_if(playing_or_replaying.and_then(in_state(Panel::Open))),
                     fit_hatch,
-                    show_dead_squares.after(analyse).run_if(
+                    show_dead_squares.after(analyse).before(fit_shapes).run_if(
                         resource_exists::<LevelAnalysis>.and_then(
                             resource_changed::<Layers>.or_else(resource_changed::<LevelAnalysis>),
                         ),
                     ),
-                    show_corral.after(analyse).run_if(
+                    show_corral.after(analyse).before(fit_shapes).run_if(
                         resource_exists::<PositionAnalysis>.and_then(
                             resource_changed::<Layers>
                                 .or_else(resource_changed::<PositionAnalysis>),
@@ -76,7 +78,7 @@ impl Plugin for OverlayPlugin {
                         ),
                     ),
                     place_pinned.after(show_match_counts).after(show_distances),
-                    show_frozen_boxes.after(analyse).run_if(
+                    show_frozen_boxes.after(analyse).before(fit_shapes).run_if(
                         resource_exists::<PositionAnalysis>.and_then(
                             resource_changed::<Layers>
                                 .or_else(resource_changed::<PositionAnalysis>),
@@ -262,6 +264,26 @@ fn toggle_layers(keys: Res<ButtonInput<Key>>, mut layers: ResMut<Layers>) {
         if typed(&keys, key) {
             layers.toggle(layer);
         }
+    }
+}
+
+/// What a layer last drew, so it only redraws when that changes. Moves that
+/// change nothing for a layer, or other layers being toggled, then leave
+/// its marks alone instead of replacing them, which flickered.
+pub(super) struct Drawn<T>(Option<T>);
+
+impl<T> Default for Drawn<T> {
+    fn default() -> Self {
+        Self(None)
+    }
+}
+
+impl<T: PartialEq> Drawn<T> {
+    /// Records that `now` is drawn, returning whether it wasn't already.
+    pub(super) fn update(&mut self, now: T) -> bool {
+        let changed = self.0.as_ref() != Some(&now);
+        self.0 = Some(now);
+        changed
     }
 }
 

@@ -2,7 +2,7 @@
 //! as small numbers in the squares' corners.
 
 use super::panel::Status;
-use super::{Layer, Layers, LevelAnalysis, Pinned};
+use super::{Drawn, Layer, Layers, LevelAnalysis, Pinned};
 use crate::grid_to_world;
 use crate::look::DISTANCE_COLOR;
 use crate::resources::{DynamicLevel, StaticLevel, TilePixels};
@@ -20,6 +20,9 @@ pub(super) struct DistanceLayer;
 const FONT_OF_48: f32 = 10.0;
 const MIN_FONT_SIZE: f32 = 7.0;
 
+/// The font size and the squares' distances that are drawn.
+type Numbers = (f32, Vec<(Pos, u32)>);
+
 /// Writes the distance in the top left corner of every square a box can get
 /// to a goal from, except goals and squares under boxes. The font follows
 /// the tile size, so the numbers are rebuilt when it changes.
@@ -33,6 +36,7 @@ pub(super) fn show_distances(
     window: Query<&Window, With<PrimaryWindow>>,
     ui_scale: Res<UiScale>,
     distance_layers: Query<Entity, With<DistanceLayer>>,
+    mut drawn: Local<Drawn<Numbers>>,
     mut commands: Commands,
 ) {
     let Ok(window) = window.single() else {
@@ -53,6 +57,11 @@ pub(super) fn show_distances(
     } else {
         Vec::new()
     };
+    // The numbers aren't on the board, so they don't go with the level's
+    // root.
+    if !drawn.update((font_size, numbers.clone())) {
+        return;
+    }
     for layer in &distance_layers {
         commands.entity(layer).despawn();
     }

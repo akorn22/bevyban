@@ -2,7 +2,7 @@
 //! and its boxes ringed.
 
 use super::panel::Status;
-use super::{Layer, Layers, PositionAnalysis};
+use super::{Drawn, Layer, Layers, PositionAnalysis};
 use crate::components::LevelRoot;
 use crate::grid_to_world;
 use crate::look::{
@@ -26,8 +26,16 @@ pub(super) fn show_corral(
     static_lvl: Res<StaticLevel>,
     marks: Query<Entity, With<CorralMark>>,
     root: Query<Entity, With<LevelRoot>>,
+    mut drawn: Local<Drawn<(Option<Entity>, Option<Corral>)>>,
     mut commands: Commands,
 ) {
+    let corral = position
+        .corral
+        .clone()
+        .filter(|_| layers.is_on(Layer::Corral));
+    if !drawn.update((root.single().ok(), corral)) {
+        return;
+    }
     for mark in &marks {
         commands.entity(mark).despawn();
     }

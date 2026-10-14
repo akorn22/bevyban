@@ -1,7 +1,7 @@
 //! Dead squares: floor a box can never get from onto a goal, hatched.
 
 use super::panel::Status;
-use super::{Layer, Layers, LevelAnalysis};
+use super::{Drawn, Layer, Layers, LevelAnalysis};
 use crate::components::LevelRoot;
 use crate::grid_to_world;
 use crate::look::{DEAD_COLOR, DEAD_HATCH_COLOR, FLOOR_INSET, Shape, square};
@@ -76,6 +76,7 @@ fn hatch_image(size: u32) -> Image {
 #[derive(Component)]
 pub(super) struct DeadMark;
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn show_dead_squares(
     layers: Res<Layers>,
     analysis: Res<LevelAnalysis>,
@@ -83,8 +84,14 @@ pub(super) fn show_dead_squares(
     hatch: Res<Hatch>,
     marks: Query<Entity, With<DeadMark>>,
     root: Query<Entity, With<LevelRoot>>,
+    mut drawn: Local<Drawn<(Option<Entity>, bool)>>,
     mut commands: Commands,
 ) {
+    // A new level has a new root, whose marks are drawn anew.
+    let on = layers.is_on(Layer::DeadSquares);
+    if !drawn.update((root.single().ok(), on)) {
+        return;
+    }
     for mark in &marks {
         commands.entity(mark).despawn();
     }

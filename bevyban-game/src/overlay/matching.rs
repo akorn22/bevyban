@@ -2,7 +2,7 @@
 //! the lower bound they add up to.
 
 use super::panel::Status;
-use super::{Layer, Layers, Pinned, PositionAnalysis};
+use super::{Drawn, Layer, Layers, Pinned, PositionAnalysis};
 use crate::grid_to_world;
 use crate::look::{LABEL_COLOR, MATCH_COLOR, MATCH_FRAME_COLOR};
 use crate::resources::{StaticLevel, TilePixels};
@@ -77,8 +77,17 @@ pub(super) fn show_match_counts(
     position: Res<PositionAnalysis>,
     static_lvl: Res<StaticLevel>,
     count_layers: Query<Entity, With<MatchCountLayer>>,
+    mut drawn: Local<Drawn<Option<Matching>>>,
     mut commands: Commands,
 ) {
+    // The counts aren't on the board, so they don't go with the level's root.
+    let shown = position
+        .matching
+        .clone()
+        .filter(|_| layers.is_on(Layer::Matching));
+    if !drawn.update(shown) {
+        return;
+    }
     for layer in &count_layers {
         commands.entity(layer).despawn();
     }

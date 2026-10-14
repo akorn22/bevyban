@@ -2,7 +2,7 @@
 //! badged.
 
 use super::panel::Status;
-use super::{Layer, Layers, PositionAnalysis};
+use super::{Drawn, Layer, Layers, PositionAnalysis};
 use crate::components::LevelRoot;
 use crate::grid_to_world;
 use crate::look::{FREEZE_COLOR, FREEZE_RING_INSET, LABEL_COLOR, Shape, Toward};
@@ -42,6 +42,7 @@ pub(super) fn setup_badge(
 
 /// Rings the frozen boxes, links neighbouring ones and puts a badge on the
 /// last box of each group.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn show_frozen_boxes(
     layers: Res<Layers>,
     position: Res<PositionAnalysis>,
@@ -49,8 +50,17 @@ pub(super) fn show_frozen_boxes(
     badge: Res<Badge>,
     marks: Query<Entity, With<FreezeMark>>,
     root: Query<Entity, With<LevelRoot>>,
+    mut drawn: Local<Drawn<(Option<Entity>, Vec<Pos>)>>,
     mut commands: Commands,
 ) {
+    let frozen = if layers.is_on(Layer::FrozenBoxes) {
+        position.frozen.clone()
+    } else {
+        Vec::new()
+    };
+    if !drawn.update((root.single().ok(), frozen)) {
+        return;
+    }
     for mark in &marks {
         commands.entity(mark).despawn();
     }
