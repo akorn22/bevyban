@@ -37,6 +37,10 @@ pub const PLAYER_SIDE_COLOR: Color = Color::srgb_u8(0x4a, 0x68, 0xc2);
 pub const PLAYER_OUTLINE_COLOR: Color = Color::srgb_u8(0x24, 0x38, 0x7a);
 pub const PLAYER_EYE_COLOR: Color = Color::srgb_u8(0x15, 0x1a, 0x2e);
 pub const SHADOW_COLOR: Color = Color::srgba(0.0, 0.0, 0.0, 0.4);
+/// Frozen boxes: their rings, the links between them and their badge.
+pub const FREEZE_COLOR: Color = Color::srgb_u8(0xff, 0x5a, 0x5a);
+/// Behind the crate like the pick outline, but a little wider.
+pub const FREEZE_RING_INSET: Inset = Inset::new(3.0);
 /// Dead squares: the color of their layer, and its hatching at 55%.
 pub const DEAD_COLOR: Color = Color::srgb_u8(0xeb, 0x57, 0x57);
 pub const DEAD_HATCH_COLOR: Color = Color::srgba_u8(0xeb, 0x57, 0x57, 0x8c);
@@ -186,6 +190,38 @@ pub enum Shape {
     },
     /// One of a goal's bracket arms, see `bracket_arms`, as a child of it.
     BracketArm(usize),
+    /// A bar from the cell's center to the next cell's, as a child of the
+    /// cell, see `link`.
+    Link(Toward),
+}
+
+/// The neighbouring cell a `Shape::Link` reaches.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Toward {
+    Right,
+    Down,
+}
+
+/// A bar `tile / 12` thick from the center of a cell to the center of the
+/// next one `toward`, in whole pixels.
+pub fn link(tile: f32, toward: Toward) -> PixelRect {
+    let thickness = (tile / 12.0).round().max(2.0);
+    let center = (tile / 2.0).floor();
+    let across = ((tile - thickness) / 2.0).floor();
+    match toward {
+        Toward::Right => PixelRect {
+            x: center,
+            y: across,
+            width: tile,
+            height: thickness,
+        },
+        Toward::Down => PixelRect {
+            x: across,
+            y: center,
+            width: thickness,
+            height: tile,
+        },
+    }
 }
 
 impl Shape {
@@ -198,6 +234,7 @@ impl Shape {
                 height,
             } => strip(tile, inset, edge, height),
             Shape::BracketArm(index) => bracket_arms(tile)[index],
+            Shape::Link(toward) => link(tile, toward),
         }
     }
 }
@@ -444,13 +481,32 @@ fn rounded_square(half: f32, corner: f32) -> Mesh {
 
 #[cfg(test)]
 mod tests {
-    use super::{BOX_FILL_INSET, Edge, PixelRect, StripHeight, WALL_INSET, bracket_arms, strip};
+    use super::{
+        BOX_FILL_INSET, Edge, PixelRect, StripHeight, Toward, WALL_INSET, bracket_arms, link, strip,
+    };
 
     fn inside(rect: PixelRect, tile: f32) -> bool {
         rect.x >= 0.0
             && rect.y >= 0.0
             && rect.x + rect.width <= tile
             && rect.y + rect.height <= tile
+    }
+
+    #[test]
+    fn links_are_whole_pixels_from_center_to_center() {
+        for tile in [8.0, 23.0, 48.0, 61.0] {
+            for toward in [Toward::Right, Toward::Down] {
+                let bar = link(tile, toward);
+                for value in [bar.x, bar.y, bar.width, bar.height] {
+                    assert_eq!(value.fract(), 0.0, "{bar:?} at {tile} px");
+                }
+                let (start, length) = match toward {
+                    Toward::Right => (bar.x, bar.width),
+                    Toward::Down => (bar.y, bar.height),
+                };
+                assert_eq!((start, length), ((tile / 2.0).floor(), tile));
+            }
+        }
     }
 
     #[test]
