@@ -234,7 +234,7 @@ pub fn spawn_hud(mut commands: Commands) {
 
 /// How far keycap text moves down, in ems, to center capitals on the cap:
 /// measured as 1.5 px at 13 px in a screenshot (2026-10-13).
-const KEYCAP_TEXT_DROP: f32 = 0.11;
+pub const KEYCAP_TEXT_DROP: f32 = 0.11;
 
 /// One cell of the key hints: a keycap and its action.
 pub fn spawn_key_hint(grid: &mut RelatedSpawnerCommands<ChildOf>, key: &str, action: &str) {

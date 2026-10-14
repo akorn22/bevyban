@@ -8,7 +8,8 @@ use crate::look::Shape;
 use crate::look::{FLOOR_INSET, PICK_COLOR, PICK_DOT_INSET, PICK_OUTLINE_INSET, PICK_TARGET_COLOR};
 use crate::mode::{Mode, Pick, Replay};
 use crate::resources::{
-    DynamicLevel, PickedBox, ReplayKind, ReplaySpeed, ReplaySteps, Solution, StaticLevel,
+    AfterMove, DynamicLevel, PickedBox, PickedWith, ReplayKind, ReplaySpeed, ReplaySteps, Solution,
+    StaticLevel,
 };
 use crate::spawner::{TILE_SIZE, Z_BOX, Z_GOAL};
 use crate::{grid_to_world, play_steps};
@@ -141,13 +142,19 @@ pub struct Cursor<'w, 's> {
 }
 
 impl Cursor<'_, '_> {
-    /// The cell of `level` under the cursor, if any.
-    fn cell(&self, level: &StaticLevel) -> Option<Pos> {
+    /// The window and the board's camera, once both exist.
+    pub fn parts(&self) -> Option<(&Window, &Camera, &GlobalTransform)> {
         let (Ok(window), Ok((camera, camera_transform))) =
             (self.window.single(), self.camera.single())
         else {
             return None;
         };
+        Some((window, camera, camera_transform))
+    }
+
+    /// The cell of `level` under the cursor, if any.
+    fn cell(&self, level: &StaticLevel) -> Option<Pos> {
+        let (window, camera, camera_transform) = self.parts()?;
         window
             .cursor_position()
             .and_then(|cursor| camera.viewport_to_world_2d(camera_transform, cursor).ok())
@@ -173,7 +180,9 @@ impl ClickEffects<'_, '_> {
         // inserted.
         match click {
             Click::Play(path) => {
-                let kind = ReplayKind::Move { then_pick: None };
+                let kind = ReplayKind::Move {
+                    then: AfterMove::Nothing,
+                };
                 self.commands
                     .insert_resource(Solution::new(path, kind, &self.speed));
                 self.mode.set_if_different(Mode::Replaying);
@@ -183,7 +192,7 @@ impl ClickEffects<'_, '_> {
             }
             Click::Pick(at) => {
                 self.commands
-                    .insert_resource(PickedBox::new(level, state, at));
+                    .insert_resource(PickedBox::new(level, state, at, PickedWith::Mouse));
                 self.mode.set_if_different(Mode::Playing);
                 self.pick.set_if_different(Pick::Box);
             }
@@ -219,12 +228,12 @@ pub fn click_board(
 
     let replaying = playing.is_some();
     if let Some(mut current) = playing {
-        let ReplayKind::Move { then_pick } = &mut current.kind else {
+        let ReplayKind::Move { then } = &mut current.kind else {
             return;
         };
         if pressed && cell.is_some() {
             // The press decides what comes next, not the move it cuts short.
-            *then_pick = None;
+            *then = AfterMove::Nothing;
             let rest = current.s.len() - current.i;
             play_steps(
                 rest,
@@ -262,7 +271,8 @@ pub fn click_board(
 }
 
 /// Esc or a right click puts the picked box down, and so does any change to
-/// the level, which makes its paths stale.
+/// the level, which makes its paths stale. Esc after picking by label goes
+/// back to the box labels instead.
 pub fn drop_pick(
     keyboard: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
@@ -274,7 +284,12 @@ pub fn drop_pick(
     let stale = || {
         dynamic_lvl.is_changed() && dynamic_lvl.current().to_move_state(&static_lvl) != picked.state
     };
-    if keyboard.just_pressed(KeyCode::Escape) || mouse.just_pressed(MouseButton::Right) || stale() {
+    if keyboard.just_pressed(KeyCode::Escape) && picked.with == PickedWith::Keyboard {
+        pick.set(Pick::Boxes);
+    } else if keyboard.just_pressed(KeyCode::Escape)
+        || mouse.just_pressed(MouseButton::Right)
+        || stale()
+    {
         pick.set(Pick::Nothing);
     }
 }
@@ -370,7 +385,7 @@ pub fn end_pick(marks: Query<Entity, With<PickMark>>, mut commands: Commands) {
 mod tests {
     use super::{Click, Drag, click, press, release, world_to_grid};
     use crate::grid_to_world;
-    use crate::resources::{PickedBox, StaticLevel};
+    use crate::resources::{PickedBox, PickedWith, StaticLevel};
     use bevy::math::Vec2;
     use bevyban_core::{Direction, MoveState, Pos, parse_sok};
 
@@ -391,7 +406,7 @@ mod tests {
     }
 
     fn picked(level: &StaticLevel, state: &MoveState, at: Pos) -> PickedBox {
-        PickedBox::new(level, state.clone(), at)
+        PickedBox::new(level, state.clone(), at, PickedWith::Mouse)
     }
 
     #[test]

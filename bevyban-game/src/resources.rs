@@ -90,11 +90,19 @@ pub enum ReplayKind {
     /// on its own.
     Solution,
     /// A walk or push picked on the board, undone as one move.
-    Move {
-        /// Where a pushed box ends up, to pick it again once the move is
-        /// played to the end: keyboard pushes keep their box picked.
-        then_pick: Option<Pos>,
-    },
+    Move { then: AfterMove },
+}
+
+/// What comes after a move that is played to the end; a move stopped early
+/// leaves the box where it isn't meant to be, so nothing follows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AfterMove {
+    Nothing,
+    /// Pick the pushed box again where it ends up, as a nudge does, so it
+    /// can be nudged on.
+    Pick(Pos, PickedWith),
+    /// Label the boxes again, to choose the next one by keyboard.
+    LabelBoxes,
 }
 
 impl Solution {
@@ -149,15 +157,26 @@ pub struct PickedBox {
     pub paths: BoxPaths,
     /// The state `paths` were searched in: they're stale once it changes.
     pub state: MoveState,
+    pub with: PickedWith,
+}
+
+/// How a box was picked, which decides how its targets are chosen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PickedWith {
+    /// With a click or a drag: click a target.
+    Mouse,
+    /// With a label: type a target's label, see `hints`.
+    Keyboard,
 }
 
 impl PickedBox {
     /// Picks the box on `at` in `state`, searching where it can go.
-    pub fn new(level: &StaticLevel, state: MoveState, at: Pos) -> Self {
+    pub fn new(level: &StaticLevel, state: MoveState, at: Pos, with: PickedWith) -> Self {
         Self {
             at,
             paths: BoxPaths::new(level, &state.boxes, state.player, at),
             state,
+            with,
         }
     }
 }

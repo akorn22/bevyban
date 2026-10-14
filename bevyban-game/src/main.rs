@@ -1,5 +1,6 @@
 pub mod chooser;
 pub mod components;
+pub mod hints;
 pub mod input;
 pub mod loader;
 pub mod look;
@@ -15,15 +16,19 @@ use crate::chooser::{
     update_preview,
 };
 use crate::components::{BoxTile, Player, ProgressText};
+use crate::hints::{
+    Labels, hide_labels, label_boxes, label_targets, place_labels, remove_labels, show_labels,
+    start_hints, type_label,
+};
 use crate::input::typed;
 use crate::loader::{LevelPack, SokobanLevelLoader, discover_level_packs_in_dir};
 use crate::look::{color_goals, face_player, fit_player_shape, fit_shapes, setup_player_shape};
 use crate::mode::{Choosing, List, Mode, Pick, Replay};
 use crate::pointer::{Drag, click_board, drop_pick, end_pick, show_drop_target, show_pick};
 use crate::resources::{
-    CurrentLevelPack, DynamicLevel, LevelPacks, MoveEntityState, PickedBox, ProgressStats,
-    ReplayKind, ReplaySpeed, ReplaySteps, Solution, SolutionTask, SolverKind, SolverSettings,
-    StaticLevel, TargetLevel, TargetLevelPack, TilePixels,
+    AfterMove, CurrentLevelPack, DynamicLevel, LevelPacks, MoveEntityState, PickedBox,
+    ProgressStats, ReplayKind, ReplaySpeed, ReplaySteps, Solution, SolutionTask, SolverKind,
+    SolverSettings, StaticLevel, TargetLevel, TargetLevelPack, TilePixels,
 };
 use crate::solver::ChannelReporter;
 use crate::spawner::{TILE_SIZE, spawn_camera, spawn_hud, spawn_level};
@@ -85,11 +90,15 @@ fn main() {
         .add_systems(OnExit(Mode::Solving), end_solving)
         .add_systems(OnExit(Mode::Replaying), end_replaying)
         .add_systems(OnEnter(Choosing), spawn_chooser)
-        .add_systems(OnExit(Pick::Box), end_pick)
+        .add_systems(OnExit(Pick::Box), (end_pick, remove_labels))
+        .add_systems(OnEnter(Pick::Boxes), label_boxes)
+        .add_systems(OnExit(Pick::Boxes), remove_labels)
         .add_systems(
             Update,
             (
-                player_input.run_if(in_state(Mode::Playing)),
+                // While labels are shown, letters type them.
+                (player_input, start_hints)
+                    .run_if(in_state(Mode::Playing).and_then(not(resource_exists::<Labels>))),
                 (
                     cancel_solver,
                     // Before the result check, so the final status isn't
@@ -143,6 +152,23 @@ fn main() {
                     .after(player_input)
                     .after(chooser_input),
                 update_level_info,
+            ),
+        )
+        // Pushing by keyboard, see `hints`.
+        .add_systems(
+            Update,
+            (
+                label_targets
+                    .before(player_input)
+                    .before(type_label)
+                    .run_if(resource_exists_and_changed::<PickedBox>),
+                type_label.run_if(in_state(Mode::Playing).and_then(resource_exists::<Labels>)),
+                show_labels.run_if(resource_exists_and_changed::<Labels>),
+                place_labels
+                    .after(show_labels)
+                    .after(fit_camera)
+                    .run_if(resource_exists::<Labels>),
+                hide_labels.run_if(resource_removed::<Labels>),
             ),
         )
         .run();
@@ -452,15 +478,16 @@ fn end_replaying(
                 };
             }
         }
-        // Stopped early, the box isn't there yet.
-        ReplayKind::Move {
-            then_pick: Some(at),
-        } if played == steps => {
-            let state = dynamic_lvl.current().to_move_state(&static_lvl);
-            commands.insert_resource(PickedBox::new(&static_lvl, state, at));
-            pick.set(Pick::Box);
-        }
-        ReplayKind::Move { .. } => {}
+        ReplayKind::Move { .. } if played < steps => {}
+        ReplayKind::Move { then } => match then {
+            AfterMove::Nothing => {}
+            AfterMove::Pick(at, with) => {
+                let state = dynamic_lvl.current().to_move_state(&static_lvl);
+                commands.insert_resource(PickedBox::new(&static_lvl, state, at, with));
+                pick.set(Pick::Box);
+            }
+            AfterMove::LabelBoxes => pick.set(Pick::Boxes),
+        },
     }
     commands.remove_resource::<Solution>();
 }
@@ -480,25 +507,33 @@ fn nudge(
     Some((path, to))
 }
 
-/// Arrows, or `hjkl`, push the picked box one cell, if a single push gets it
-/// there; the player walks around it as needed. The box stays picked.
+/// Arrows, or `hjkl` unless labels are shown, push the picked box one cell,
+/// if a single push gets it there; the player walks around it as needed. The
+/// box stays picked.
+#[allow(clippy::too_many_arguments)]
 fn nudge_pick(
     keyboard: Res<ButtonInput<KeyCode>>,
     keys: Res<ButtonInput<Key>>,
     static_lvl: Res<StaticLevel>,
     picked: Res<PickedBox>,
+    labels: Option<Res<Labels>>,
     speed: Res<ReplaySpeed>,
     mut mode: ResMut<NextState<Mode>>,
     mut commands: Commands,
 ) {
-    let Some(direction) = match_input(&keyboard, &keys) else {
+    let direction = if labels.is_some() {
+        arrow_input(&keyboard)
+    } else {
+        match_input(&keyboard, &keys)
+    };
+    let Some(direction) = direction else {
         return;
     };
     let Some((path, to)) = nudge(&static_lvl, &picked, direction) else {
         return;
     };
     let kind = ReplayKind::Move {
-        then_pick: Some(to),
+        then: AfterMove::Pick(to, picked.with),
     };
     commands.insert_resource(Solution::new(path, kind, &speed));
     mode.set(Mode::Replaying);
@@ -539,17 +574,28 @@ fn try_move(
 
 /// Arrows, or `hjkl` as in vim.
 fn match_input(keyboard: &ButtonInput<KeyCode>, keys: &ButtonInput<Key>) -> Option<Direction> {
-    if keyboard.just_pressed(KeyCode::ArrowUp) || typed(keys, 'k') {
-        Some(Direction::Up)
-    } else if keyboard.just_pressed(KeyCode::ArrowDown) || typed(keys, 'j') {
-        Some(Direction::Down)
-    } else if keyboard.just_pressed(KeyCode::ArrowLeft) || typed(keys, 'h') {
-        Some(Direction::Left)
-    } else if keyboard.just_pressed(KeyCode::ArrowRight) || typed(keys, 'l') {
-        Some(Direction::Right)
-    } else {
-        None
-    }
+    arrow_input(keyboard).or_else(|| {
+        [
+            ('k', Direction::Up),
+            ('j', Direction::Down),
+            ('h', Direction::Left),
+            ('l', Direction::Right),
+        ]
+        .into_iter()
+        .find_map(|(key, direction)| typed(keys, key).then_some(direction))
+    })
+}
+
+/// Arrows only, for when letters type labels.
+fn arrow_input(keyboard: &ButtonInput<KeyCode>) -> Option<Direction> {
+    [
+        (KeyCode::ArrowUp, Direction::Up),
+        (KeyCode::ArrowDown, Direction::Down),
+        (KeyCode::ArrowLeft, Direction::Left),
+        (KeyCode::ArrowRight, Direction::Right),
+    ]
+    .into_iter()
+    .find_map(|(key, direction)| keyboard.just_pressed(key).then_some(direction))
 }
 
 fn grid_to_world(pos: usize, width: usize, height: usize, z: f32) -> Vec3 {
@@ -630,10 +676,11 @@ fn solver_threads() -> NonZeroUsize {
 #[cfg(test)]
 mod tests {
     use super::{nudge, play_steps};
-    use crate::resources::PickedBox;
     use crate::resources::{
-        DynamicLevel, MoveEntityState, ReplayKind, ReplaySpeed, ReplaySteps, Solution, StaticLevel,
+        AfterMove, DynamicLevel, MoveEntityState, ReplayKind, ReplaySpeed, ReplaySteps, Solution,
+        StaticLevel,
     };
+    use crate::resources::{PickedBox, PickedWith};
     use bevy::platform::collections::HashMap;
     use bevy::prelude::Entity;
     use bevyban_core::{Direction, Pos, parse_sok};
@@ -671,7 +718,7 @@ mod tests {
         .unwrap()[0]
             .to_solver_level();
         let level = StaticLevel(level);
-        let picked = PickedBox::new(&level, state, Pos(10));
+        let picked = PickedBox::new(&level, state, Pos(10), PickedWith::Mouse);
         assert_eq!(
             nudge(&level, &picked, Direction::Right),
             Some((vec![Direction::Right; 2], Pos(11)))
@@ -696,7 +743,9 @@ mod tests {
     #[test]
     fn a_move_undoes_as_a_whole() {
         let (level, mut history, mut solution) = corridor();
-        solution.kind = ReplayKind::Move { then_pick: None };
+        solution.kind = ReplayKind::Move {
+            then: AfterMove::Nothing,
+        };
         assert!(!play_steps(
             3,
             ReplaySteps::All,
