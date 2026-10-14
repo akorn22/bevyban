@@ -143,7 +143,8 @@ fn main() {
                     .chain()
                     .run_if(in_state(Choosing)),
                 update_key_hints,
-                sync_transforms,
+                // Moves, undos and new levels all change the position.
+                sync_transforms.run_if(resource_exists_and_changed::<DynamicLevel>),
                 update_hud,
                 update_solver_text,
                 scale_ui.before(fit_camera),
@@ -283,6 +284,8 @@ fn player_input(
     }
 }
 
+/// Puts the player and the boxes on their cells, whenever the position
+/// changes.
 #[allow(clippy::complexity)]
 fn sync_transforms(
     static_lvl: If<Res<StaticLevel>>,
