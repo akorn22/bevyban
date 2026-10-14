@@ -12,6 +12,8 @@ pub(crate) struct PlayerPathfinder {
     parent: Vec<Pos>,
     parent_dir: Vec<Direction>,
     visited: Stamps,
+    /// Moves from the start, for cells marked in `visited` by `distances`.
+    distance: Vec<u32>,
 
     path: Vec<Direction>,
 }
@@ -25,6 +27,7 @@ impl PlayerPathfinder {
             parent: vec![Pos::default(); size],
             parent_dir: vec![Direction::Up; size],
             visited: Stamps::new(size),
+            distance: vec![0; size],
             path: Vec::with_capacity(size),
         }
     }
@@ -35,14 +38,14 @@ impl PlayerPathfinder {
         boxes: &FixedBitSet,
         start: Pos,
         goal: Pos,
-    ) -> PlayerPath<'_> {
+    ) -> Option<PlayerPath<'_>> {
         self.path.clear();
 
         if start == goal {
-            return PlayerPath {
+            return Some(PlayerPath {
                 path: &self.path,
                 index: 0,
-            };
+            });
         }
 
         self.visited.next();
@@ -77,17 +80,62 @@ impl PlayerPathfinder {
                 if next == goal {
                     self.build_path(start, goal);
 
-                    return PlayerPath {
+                    return Some(PlayerPath {
                         path: &self.path,
                         index: 0,
-                    };
+                    });
                 }
 
                 self.queue.push(next);
             }
         }
 
-        panic!("player cannot reach required position");
+        None
+    }
+
+    /// Walking distances from `start` to every cell the player can reach with
+    /// the boxes fixed, by the same breadth-first search as `find`.
+    pub(crate) fn distances(
+        &mut self,
+        map: &StaticLevel,
+        boxes: &FixedBitSet,
+        start: Pos,
+    ) -> Distances<'_> {
+        self.visited.next();
+
+        self.queue.clear();
+        self.queue.push(start);
+        self.visited.mark(start.0);
+        self.distance[start.0] = 0;
+
+        let mut head = 0;
+
+        while head < self.queue.len() {
+            let pos = self.queue[head];
+            head += 1;
+
+            for dir in Direction::DIRS {
+                let Some(next) = pos.add_dir(dir, map.width, map.height) else {
+                    continue;
+                };
+
+                if self.visited.is_marked(next.0)
+                    || map.walls.contains(next.0)
+                    || boxes.contains(next.0)
+                {
+                    continue;
+                }
+
+                self.visited.mark(next.0);
+                self.distance[next.0] = self.distance[pos.0] + 1;
+                self.queue.push(next);
+            }
+        }
+
+        Distances {
+            distance: &self.distance,
+            visited: &self.visited,
+        }
     }
 
     fn build_path(&mut self, start: Pos, goal: Pos) {
@@ -99,6 +147,22 @@ impl PlayerPathfinder {
         }
 
         self.path.reverse();
+    }
+}
+
+/// The result of `PlayerPathfinder::distances`.
+pub(crate) struct Distances<'a> {
+    distance: &'a [u32],
+    visited: &'a Stamps,
+}
+
+impl Distances<'_> {
+    /// Moves to walk to `cell`, or `None` if the player can't get there.
+    #[inline]
+    pub(crate) fn to(&self, cell: Pos) -> Option<u32> {
+        self.visited
+            .is_marked(cell.0)
+            .then(|| self.distance[cell.0])
     }
 }
 
@@ -183,7 +247,11 @@ pub(crate) fn reconstruct_path<T>(
             None => initial_player_pos,
         };
 
-        path.extend(pathfinder.find(map, &boxes, player, goal));
+        path.extend(
+            pathfinder
+                .find(map, &boxes, player, goal)
+                .expect("the player reached the parent's position before"),
+        );
 
         match node.parent() {
             Some(parent_id) => {
