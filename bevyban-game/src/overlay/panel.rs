@@ -51,6 +51,9 @@ pub(super) fn spawn_panel(mut commands: Commands) {
                     HudBar::Right,
                     Node {
                         width: px(PANEL_WIDTH),
+                        // Never over the bars, whatever the window's height.
+                        max_height: percent(100),
+                        overflow: Overflow::clip_y(),
                         flex_direction: FlexDirection::Column,
                         row_gap: px(12),
                         padding: UiRect::axes(px(12), px(14)),
@@ -135,6 +138,9 @@ pub(super) struct Status {
     pub(super) head: String,
     pub(super) body: &'static str,
     pub(super) color: Color,
+    /// A deadlock is always explained, since the explanation says how to
+    /// get out; other statuses only for the layer turned on last.
+    pub(super) deadlock: bool,
 }
 
 /// Rebuilds the layer rows and the status of the enabled layers.
@@ -162,17 +168,20 @@ pub(super) fn update_panel(
         font_size: FontSize::Px(SMALL_FONT_SIZE),
         ..default()
     };
-    let statuses: Vec<Status> = Layer::ALL
+    let statuses: Vec<(Layer, Status)> = Layer::ALL
         .into_iter()
         .filter(|&layer| layers.is_on(layer))
-        .map(|layer| match layer {
-            Layer::DeadSquares => {
-                dead_squares_status(&analysis, dynamic_lvl.current().boxes.keys().copied())
-            }
-            Layer::FrozenBoxes => frozen_boxes_status(&position.frozen),
-            Layer::Corral => corral_status(position.corral.as_ref()),
-            Layer::Matching => matching_status(position.matching.as_ref()),
-            Layer::Distances => distances_status(),
+        .map(|layer| {
+            let status = match layer {
+                Layer::DeadSquares => {
+                    dead_squares_status(&analysis, dynamic_lvl.current().boxes.keys().copied())
+                }
+                Layer::FrozenBoxes => frozen_boxes_status(&position.frozen),
+                Layer::Corral => corral_status(position.corral.as_ref()),
+                Layer::Matching => matching_status(position.matching.as_ref()),
+                Layer::Distances => distances_status(),
+            };
+            (layer, status)
         })
         .collect();
 
@@ -224,7 +233,8 @@ pub(super) fn update_panel(
                 },
                 BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.08)),
             ));
-            for status in statuses {
+            for (layer, status) in statuses {
+                let explain = status.deadlock || layers.explains(layer);
                 body.spawn(Node {
                     flex_direction: FlexDirection::Column,
                     row_gap: px(2),
@@ -232,7 +242,9 @@ pub(super) fn update_panel(
                 })
                 .with_children(|status_node| {
                     status_node.spawn((Text::new(status.head), small(), TextColor(status.color)));
-                    status_node.spawn((Text::new(status.body), small(), TextColor(HINT_COLOR)));
+                    if explain {
+                        status_node.spawn((Text::new(status.body), small(), TextColor(HINT_COLOR)));
+                    }
                 });
             }
         });

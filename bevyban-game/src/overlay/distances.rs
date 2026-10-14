@@ -101,5 +101,6 @@ pub(super) fn distances_status() -> Status {
         head: "Push distances".to_owned(),
         body: "Each number is the fewest pushes from its square onto the nearest goal, with no other boxes in the way.",
         color: DISTANCE_COLOR,
+        deadlock: false,
     }
 }

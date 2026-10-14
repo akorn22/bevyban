@@ -156,11 +156,13 @@ pub(super) fn matching_status(matching: Option<&Matching>) -> Status {
             head: format!("Pushes to go: at least {}", matching.lower_bound),
             body: "Each box counted to the goal it's matched with, as if the other boxes weren't there.",
             color: MATCH_COLOR,
+            deadlock: false,
         },
         None => Status {
             head: "Deadlock: no matching".to_owned(),
             body: "The boxes can't all get onto goals of their own. Undo to get out.",
             color: MATCH_COLOR,
+            deadlock: true,
         },
     }
 }

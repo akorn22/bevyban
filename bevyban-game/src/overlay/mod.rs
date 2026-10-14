@@ -139,15 +139,29 @@ impl Layer {
 
 /// The layers turned on, kept across levels.
 #[derive(Resource, Debug, Default, PartialEq, Eq)]
-pub struct Layers([bool; Layer::ALL.len()]);
+pub struct Layers {
+    on: [bool; Layer::ALL.len()],
+    /// The layer turned on last, whose status the panel explains.
+    explained: Option<Layer>,
+}
 
 impl Layers {
     pub fn is_on(&self, layer: Layer) -> bool {
-        self.0[layer.index()]
+        self.on[layer.index()]
     }
 
     fn toggle(&mut self, layer: Layer) {
-        self.0[layer.index()] ^= true;
+        self.on[layer.index()] ^= true;
+        if self.is_on(layer) {
+            self.explained = Some(layer);
+        } else if self.explained == Some(layer) {
+            self.explained = None;
+        }
+    }
+
+    /// Whether the panel explains `layer`'s status, see `Status::deadlock`.
+    fn explains(&self, layer: Layer) -> bool {
+        self.explained == Some(layer)
     }
 }
 
@@ -275,5 +289,25 @@ fn place_pinned(cursor: Cursor, ui_scale: Res<UiScale>, mut nodes: Query<(&Pinne
             node.left = left;
             node.top = top;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Layer, Layers};
+
+    #[test]
+    fn the_layer_turned_on_last_is_explained() {
+        let mut layers = Layers::default();
+        layers.toggle(Layer::DeadSquares);
+        layers.toggle(Layer::Corral);
+        assert!(layers.explains(Layer::Corral));
+        assert!(!layers.explains(Layer::DeadSquares));
+        // Turning another layer off keeps the explanation.
+        layers.toggle(Layer::DeadSquares);
+        assert!(layers.explains(Layer::Corral));
+        // Turning the explained one off drops it.
+        layers.toggle(Layer::Corral);
+        assert!(!layers.explains(Layer::Corral));
     }
 }

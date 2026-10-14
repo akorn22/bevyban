@@ -151,12 +151,14 @@ pub(super) fn frozen_boxes_status(frozen: &[Pos]) -> Status {
             head: "No frozen boxes".to_owned(),
             body: "Boxes that walls and other boxes hold for good show up here.",
             color: FREEZE_COLOR,
+            deadlock: false,
         }
     } else {
         Status {
             head: "Deadlock: frozen boxes".to_owned(),
             body: "Boxes ringed in red can never get out. Undo to free them.",
             color: FREEZE_COLOR,
+            deadlock: true,
         }
     }
 }

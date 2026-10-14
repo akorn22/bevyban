@@ -98,11 +98,13 @@ pub(super) fn corral_status(corral: Option<&Corral>) -> Status {
             head: "PI-corral: boxes to push first".to_owned(),
             body: "One of the boxes ringed in violet has to go into the closed area some time. Doing it first loses nothing.",
             color: CORRAL_COLOR,
+            deadlock: false,
         },
         None => Status {
             head: "No PI-corral".to_owned(),
             body: "Areas the player can't reach, closed off by boxes that can only be pushed in, show up here.",
             color: CORRAL_COLOR,
+            deadlock: false,
         },
     }
 }
