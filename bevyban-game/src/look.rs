@@ -349,7 +349,7 @@ pub fn color_goals(
 ) {
     let state = dynamic_lvl.current();
     for (goal, mut tint, children) in &mut goals {
-        let filled = state.boxes.contains_key(&goal.0);
+        let filled = state.has_box(goal.0);
         let (color, tint_color) = if filled {
             (FILLED_GOAL_COLOR, FILLED_GOAL_TINT_COLOR)
         } else {

@@ -30,9 +30,9 @@ use crate::mode::{Choosing, List, Mode, Pick, Replay};
 use crate::overlay::OverlayPlugin;
 use crate::pointer::{Drag, click_board, drop_pick, end_pick, show_drop_target, show_pick};
 use crate::resources::{
-    AfterMove, CurrentLevelPack, DynamicLevel, LevelPacks, MoveEntityState, PickedBox,
-    ProgressStats, ReplayKind, ReplaySpeed, ReplaySteps, Solution, SolutionTask, SolverKind,
-    SolverSettings, StaticLevel, TargetLevel, TargetLevelPack, TilePixels,
+    AfterMove, BoxEntities, CurrentLevelPack, DynamicLevel, LevelPacks, PickedBox, ProgressStats,
+    ReplayKind, ReplaySpeed, ReplaySteps, Solution, SolutionTask, SolverKind, SolverSettings,
+    StaticLevel, TargetLevel, TargetLevelPack, TilePixels,
 };
 use crate::solver::ChannelReporter;
 use crate::spawner::{spawn_camera, spawn_hud, spawn_level};
@@ -278,7 +278,7 @@ fn player_input(
         return;
     };
 
-    if let Some((kind, next)) = try_move(&static_lvl, dynamic_lvl.current(), direction) {
+    if let Some((kind, next)) = dynamic_lvl.current().step(&static_lvl, direction) {
         dynamic_lvl.push(kind, next, true);
     }
 }
@@ -287,8 +287,9 @@ fn player_input(
 fn sync_transforms(
     static_lvl: If<Res<StaticLevel>>,
     dynamic_lvl: If<Res<DynamicLevel>>,
+    box_entities: If<Res<BoxEntities>>,
     mut player_query: Query<&mut Transform, (With<Player>, Without<BoxTile>)>,
-    mut box_query: Query<(Entity, &mut Transform), (With<BoxTile>, Without<Player>)>,
+    mut box_query: Query<&mut Transform, (With<BoxTile>, Without<Player>)>,
 ) {
     let Ok(mut player_transform) = player_query.single_mut() else {
         return;
@@ -298,9 +299,9 @@ fn sync_transforms(
 
     player_transform.translation = grid.at(level.player, Z_PLAYER);
 
-    for (entity, mut transform) in &mut box_query {
-        if let Some((grid_pos, _)) = level.boxes.iter().find(|(_, e)| **e == entity) {
-            transform.translation = grid.at(*grid_pos, Z_BOX);
+    for (&cell, &entity) in level.boxes.iter().zip(box_entities.iter()) {
+        if let Ok(mut transform) = box_query.get_mut(entity) {
+            transform.translation = grid.at(cell, Z_BOX);
         }
     }
 }
@@ -437,7 +438,7 @@ fn play_steps(
 ) -> bool {
     for _ in 0..count {
         while let Some(&direction) = solution.s.get(solution.i) {
-            let Some((kind, next)) = try_move(static_lvl, dynamic_lvl.current(), direction) else {
+            let Some((kind, next)) = dynamic_lvl.current().step(static_lvl, direction) else {
                 warn!("Solver solution incorrect, can't move player");
                 warn!("Discarding solution...");
                 return false;
@@ -543,39 +544,6 @@ fn nudge_pick(
     mode.set(Mode::Replaying);
 }
 
-fn try_move(
-    map: &StaticLevel,
-    state: &MoveEntityState,
-    direction: Direction,
-) -> Option<(MoveType, MoveEntityState)> {
-    let moving_to = state
-        .player
-        .add_dir(direction, map.0.width, map.0.height)
-        .unwrap();
-
-    if map.0.walls.contains(moving_to.0) {
-        return None;
-    }
-
-    let mut next_state = state.clone();
-
-    let Some(box_moved) = next_state.boxes.remove(&moving_to) else {
-        next_state.player = moving_to;
-        return Some((MoveType::Move, next_state));
-    };
-
-    let next_over = moving_to.add_dir(direction, map.0.width, map.0.height)?;
-
-    if map.0.walls.contains(next_over.0) || next_state.boxes.contains_key(&next_over) {
-        return None;
-    }
-
-    next_state.player = moving_to;
-    next_state.boxes.insert(next_over, box_moved);
-
-    Some((MoveType::Push, next_state))
-}
-
 /// Arrows, or `hjkl` as in vim.
 fn match_input(keyboard: &ButtonInput<KeyCode>, keys: &ButtonInput<Key>) -> Option<Direction> {
     arrow_input(keyboard).or_else(|| {
@@ -668,12 +636,11 @@ fn solver_threads() -> NonZeroUsize {
 mod tests {
     use super::{nudge, play_steps};
     use crate::resources::{
-        AfterMove, DynamicLevel, MoveEntityState, ReplayKind, ReplaySpeed, ReplaySteps, Solution,
+        AfterMove, DynamicLevel, Position, ReplayKind, ReplaySpeed, ReplaySteps, Solution,
         StaticLevel,
     };
     use crate::resources::{PickedBox, PickedWith};
-    use bevy::platform::collections::HashMap;
-    use bevy::prelude::Entity;
+
     use bevyban_core::{Direction, Pos, parse_sok};
 
     /// `#@ $ .#`: walk right once, then push the box twice.
@@ -682,10 +649,9 @@ mod tests {
         level.walls.insert(0);
         level.walls.insert(6);
         level.goals.insert(5);
-        let boxes = HashMap::from([(Pos(3), Entity::PLACEHOLDER)]);
-        let history = DynamicLevel::new(MoveEntityState {
+        let history = DynamicLevel::new(Position {
             player: Pos(1),
-            boxes,
+            boxes: vec![Pos(3)],
         });
         let solution = Solution::new(
             vec![Direction::Right; 3],

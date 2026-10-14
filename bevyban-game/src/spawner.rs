@@ -10,14 +10,13 @@ use crate::look::{
     WALL_EDGE_COLOR, WALL_FRONT_COLOR, WALL_INSET, WALL_TOP_COLOR, spawn_player_parts,
 };
 use crate::mode::Pick;
-use crate::resources::{CurrentLevelPack, MoveEntityState, TargetLevel};
+use crate::resources::{BoxEntities, CurrentLevelPack, Position, TargetLevel};
 use crate::resources::{DynamicLevel, StaticLevel};
 use crate::ui::{
     BAR_COLOR, BOTTOM_BAR_HEIGHT, FONT_SIZE, HINT_COLOR, KEY_COLOR, KEY_HINT_COLUMNS,
     KEY_HINT_ROW_HEIGHT, KEY_HINT_ROWS, KEYCAP_COLOR, SMALL_FONT_SIZE, TOP_BAR_HEIGHT,
 };
 use bevy::ecs::relationship::RelatedSpawnerCommands;
-use bevy::platform::collections::HashMap;
 use bevy::prelude::Visibility::Visible;
 use bevy::prelude::*;
 use bevyban_core::level::{Occupant, Tile};
@@ -68,7 +67,9 @@ pub fn spawn_level(
 
 pub fn spawn_from_ir(commands: &mut Commands, ir: &LevelIR, player_shape: &PlayerShape) {
     let mut static_lvl = StaticLevel::new(ir.width, ir.height);
-    let mut boxes = HashMap::new();
+    // Box `i` in the position is drawn by entity `i`.
+    let mut boxes = Vec::new();
+    let mut box_entities = Vec::new();
     let mut player = Pos(0);
 
     let level_root = commands
@@ -105,7 +106,8 @@ pub fn spawn_from_ir(commands: &mut Commands, ir: &LevelIR, player_shape: &Playe
                         match e {
                             Occupant::Box => {
                                 let e = spawn_box(parent, grid, Pos(idx));
-                                boxes.insert(Pos(idx), e);
+                                boxes.push(Pos(idx));
+                                box_entities.push(e);
                             }
                             Occupant::Player => {
                                 spawn_player(parent, grid, Pos(idx), player_shape);
@@ -120,7 +122,8 @@ pub fn spawn_from_ir(commands: &mut Commands, ir: &LevelIR, player_shape: &Playe
                     Tile::Floor(e) => match e {
                         Occupant::Box => {
                             let e = spawn_box(parent, grid, Pos(idx));
-                            boxes.insert(Pos(idx), e);
+                            boxes.push(Pos(idx));
+                            box_entities.push(e);
                         }
                         Occupant::Player => {
                             spawn_player(parent, grid, Pos(idx), player_shape);
@@ -134,7 +137,8 @@ pub fn spawn_from_ir(commands: &mut Commands, ir: &LevelIR, player_shape: &Playe
     });
 
     commands.insert_resource(static_lvl);
-    commands.insert_resource(DynamicLevel::new(MoveEntityState { player, boxes }));
+    commands.insert_resource(BoxEntities(box_entities));
+    commands.insert_resource(DynamicLevel::new(Position { player, boxes }));
 }
 
 pub fn spawn_camera(mut commands: Commands) {

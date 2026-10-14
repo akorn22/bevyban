@@ -1,7 +1,6 @@
 use crate::loader::{LevelPack, LevelPackInfo};
 use bevy::asset::Handle;
 use bevy::ecs::schedule::FixedBitSet;
-use bevy::platform::collections::HashMap;
 use bevy::prelude::{Deref, DerefMut, Entity, Resource, Timer, TimerMode};
 use bevy::tasks::Task;
 use bevyban_core::Pos;
@@ -219,13 +218,13 @@ pub struct DynamicLevel {
 #[derive(Debug)]
 struct Entry {
     kind: MoveType,
-    state: MoveEntityState,
+    state: Position,
     /// Whether undo stops after taking this entry back.
     starts_move: bool,
 }
 
 impl DynamicLevel {
-    pub fn new(start: MoveEntityState) -> Self {
+    pub fn new(start: Position) -> Self {
         Self {
             entries: vec![Entry {
                 kind: MoveType::Init,
@@ -235,7 +234,7 @@ impl DynamicLevel {
         }
     }
 
-    pub fn current(&self) -> &MoveEntityState {
+    pub fn current(&self) -> &Position {
         &self
             .entries
             .last()
@@ -244,7 +243,7 @@ impl DynamicLevel {
     }
 
     /// The state before the last step, if there was a step.
-    pub fn previous(&self) -> Option<&MoveEntityState> {
+    pub fn previous(&self) -> Option<&Position> {
         let n = self.entries.len();
         (n > 1).then(|| &self.entries[n - 2].state)
     }
@@ -255,7 +254,7 @@ impl DynamicLevel {
     }
 
     /// Adds a step, either as a move of its own or as part of the last one.
-    pub fn push(&mut self, kind: MoveType, state: MoveEntityState, starts_move: bool) {
+    pub fn push(&mut self, kind: MoveType, state: Position, starts_move: bool) {
         self.entries.push(Entry {
             kind,
             state,
@@ -283,25 +282,62 @@ impl StaticLevel {
     }
 }
 
-#[derive(Debug, Default, Clone)]
-pub struct MoveEntityState {
+/// Where the player and the boxes are. Boxes keep their place in `boxes`
+/// as they move, so box `i` is always the one drawn by entity `i` of
+/// `BoxEntities`.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Position {
     pub player: Pos,
-    pub boxes: HashMap<Pos, Entity>,
+    pub boxes: Vec<Pos>,
 }
 
-impl MoveEntityState {
-    /// The state without entities, as the solver takes it.
-    pub fn to_move_state(&self, level: &StaticLevel) -> MoveState {
+impl Position {
+    pub fn has_box(&self, cell: Pos) -> bool {
+        self.boxes.contains(&cell)
+    }
+
+    /// The position as the solver and core's rules take it.
+    pub fn to_move_state(&self, level: &bevyban_core::StaticLevel) -> MoveState {
         let mut boxes = FixedBitSet::with_capacity(level.width * level.height);
-        for pos in self.boxes.keys() {
-            boxes.insert(pos.0);
+        for cell in &self.boxes {
+            boxes.insert(cell.0);
         }
         MoveState {
             player: self.player,
             boxes,
         }
     }
+
+    /// The player's step in `direction` by core's rules: a walk, or a push
+    /// of the box in front, or `None` if a wall or a second box blocks it.
+    pub fn step(
+        &self,
+        level: &bevyban_core::StaticLevel,
+        direction: Direction,
+    ) -> Option<(MoveType, Position)> {
+        let mut state = self.to_move_state(level);
+        let kind = state.move_player(direction, level)?;
+        let mut next = self.clone();
+        next.player = state.player;
+        if kind == MoveType::Push {
+            // The pushed box was where the player is now.
+            let pushed = self
+                .boxes
+                .iter()
+                .position(|&cell| cell == state.player)
+                .expect("a push moves a box");
+            next.boxes[pushed] = state
+                .player
+                .add_dir(direction, level.width, level.height)
+                .expect("the box moved within the level");
+        }
+        Some((kind, next))
+    }
 }
+
+/// The entities drawing the boxes, in the order of `Position::boxes`.
+#[derive(Resource, Debug, Deref)]
+pub struct BoxEntities(pub Vec<Entity>);
 
 #[derive(Resource)]
 pub struct ProgressStats {
@@ -338,14 +374,45 @@ pub struct TilePixels(pub f32);
 
 #[cfg(test)]
 mod tests {
-    use super::{DynamicLevel, MoveEntityState};
-    use bevyban_core::{MoveType, Pos};
+    use super::{DynamicLevel, Position};
+    use bevyban_core::{Direction, MoveType, Pos, StaticLevel};
 
-    fn at(cell: usize) -> MoveEntityState {
-        MoveEntityState {
+    fn at(cell: usize) -> Position {
+        Position {
             player: Pos(cell),
             ..Default::default()
         }
+    }
+
+    /// `#.$ $@#`: two boxes in a corridor, the player at the right.
+    fn corridor() -> (StaticLevel, Position) {
+        let mut level = StaticLevel::new(7, 1);
+        level.walls.insert(0);
+        level.walls.insert(6);
+        level.goals.insert(1);
+        let position = Position {
+            player: Pos(5),
+            boxes: vec![Pos(2), Pos(4)],
+        };
+        (level, position)
+    }
+
+    #[test]
+    fn steps_walk_and_push_by_the_rules() {
+        let (level, position) = corridor();
+        // Pushing the near box keeps it in its place in the list.
+        let (kind, pushed) = position.step(&level, Direction::Left).unwrap();
+        assert_eq!(kind, MoveType::Push);
+        assert_eq!(pushed.player, Pos(4));
+        assert_eq!(pushed.boxes, vec![Pos(2), Pos(3)]);
+        // Two boxes in a row don't move.
+        assert_eq!(pushed.step(&level, Direction::Left), None);
+        // Walking back.
+        let (kind, walked) = pushed.step(&level, Direction::Right).unwrap();
+        assert_eq!(kind, MoveType::Move);
+        assert_eq!(walked.boxes, pushed.boxes);
+        // Into the wall.
+        assert_eq!(walked.step(&level, Direction::Right), None);
     }
 
     #[test]

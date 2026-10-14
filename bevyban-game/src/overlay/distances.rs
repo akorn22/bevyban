@@ -45,11 +45,11 @@ pub(super) fn show_distances(
     let tile = tile_pixels.0 / window.scale_factor() / ui_scale.0;
     let font_size = (tile * FONT_OF_48 / 48.0).round();
     let grid = Grid::of(&static_lvl);
-    let boxes = &dynamic_lvl.current().boxes;
+    let position = dynamic_lvl.current();
     let numbers: Vec<(Pos, u32)> = if layers.is_on(Layer::Distances) && font_size >= MIN_FONT_SIZE {
         (0..grid.width * grid.height)
             .map(Pos)
-            .filter(|cell| !boxes.contains_key(cell))
+            .filter(|&cell| !position.has_box(cell))
             .filter_map(|cell| Some((cell, analysis.goal_distance(cell)?)))
             .filter(|&(_, distance)| distance > 0)
             .collect()

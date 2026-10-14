@@ -206,8 +206,8 @@ pub fn update_hud(
     let won = dynamic_lvl
         .current()
         .boxes
-        .keys()
-        .all(|pos| static_lvl.0.goals.contains(pos.0));
+        .iter()
+        .all(|cell| static_lvl.goals.contains(cell.0));
 
     text.0 = format!("Moves {moves}{SEPARATOR}Pushes {pushes}");
     if won {
