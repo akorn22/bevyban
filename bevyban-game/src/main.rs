@@ -4,6 +4,7 @@ pub mod input;
 pub mod loader;
 pub mod look;
 pub mod mode;
+pub mod pointer;
 pub mod resources;
 pub mod solver;
 pub mod spawner;
@@ -18,10 +19,11 @@ use crate::input::typed;
 use crate::loader::{LevelPack, SokobanLevelLoader, discover_level_packs_in_dir};
 use crate::look::{color_goals, face_player, fit_player_shape, fit_shapes, setup_player_shape};
 use crate::mode::{Choosing, List, Mode, Replay};
+use crate::pointer::click_to_walk;
 use crate::resources::{
-    CurrentLevelPack, DynamicLevel, LevelPacks, MoveEntityState, ProgressStats, ReplaySpeed,
-    ReplaySteps, Solution, SolutionTask, SolverKind, SolverSettings, StaticLevel, TargetLevel,
-    TargetLevelPack, TilePixels,
+    CurrentLevelPack, DynamicLevel, LevelPacks, MoveEntityState, ProgressStats, ReplayKind,
+    ReplaySpeed, ReplaySteps, Solution, SolutionTask, SolverKind, SolverSettings, StaticLevel,
+    TargetLevel, TargetLevelPack, TilePixels,
 };
 use crate::solver::ChannelReporter;
 use crate::spawner::{TILE_SIZE, spawn_camera, spawn_hud, spawn_level};
@@ -29,12 +31,11 @@ use crate::ui::{
     fit_camera, scale_ui, update_hud, update_key_hints, update_level_info, update_replay_text,
     update_solver_progress, update_solver_text,
 };
-use bevy::ecs::schedule::FixedBitSet;
 use bevy::input::keyboard::Key;
 use bevy::prelude::*;
 use bevy::tasks::AsyncComputeTaskPool;
 use bevy::tasks::futures::check_ready;
-use bevyban_core::{Direction, MoveState, MoveType};
+use bevyban_core::{Direction, MoveType};
 use bevyban_solver::limits::SearchLimits;
 use bevyban_solver::solver::astar::AStarConfig;
 use bevyban_solver::solver::bfs::BfsConfig;
@@ -99,6 +100,12 @@ fn main() {
                     .run_if(in_state(Mode::Replaying)),
                 execute_solution.run_if(in_state(Replay::Running)),
                 toggle_replay_steps
+                    .run_if(in_state(Mode::Playing).or_else(in_state(Mode::Replaying))),
+                // After the systems that end a replay, so a click that starts
+                // a new move wins over their switch back to playing.
+                click_to_walk
+                    .after(execute_solution)
+                    .after(replay_input)
                     .run_if(in_state(Mode::Playing).or_else(in_state(Mode::Replaying))),
                 (
                     chooser_input,
@@ -187,17 +194,7 @@ fn player_input(
         return;
     }
 
-    let current_state = dynamic_lvl.current();
-    let mut boxes = FixedBitSet::with_capacity(static_lvl.width * static_lvl.height);
-
-    for pos in current_state.boxes.keys() {
-        boxes.insert(pos.0);
-    }
-
-    let state = MoveState {
-        player: current_state.player,
-        boxes,
-    };
+    let state = dynamic_lvl.current().to_move_state(&static_lvl);
 
     if typed(&keys, 'z') {
         info!("Solving level with {}", settings.label());
@@ -294,11 +291,7 @@ fn check_for_solution(
             }
             SearchOutcome::Solved(solution) => {
                 let status = format!("Solution found: {} steps", solution.len());
-                commands.insert_resource(Solution {
-                    s: solution,
-                    i: 0,
-                    timer: Timer::new(speed.step_time(), TimerMode::Repeating),
-                });
+                commands.insert_resource(Solution::new(solution, ReplayKind::Solution, &speed));
                 mode.set(Mode::Replaying);
                 status
             }
@@ -385,7 +378,7 @@ fn replay_pace_input(
 }
 
 /// Plays up to `count` steps of the solution, where with
-/// `ReplaySteps::PushesOnly` a step is the walk up to a push and the push.
+/// `ReplaySteps::PushesOnly` a step is the walk-up to a push and the push.
 /// Returns false once the replay is over: all steps played, or a step that
 /// can't be played.
 fn play_steps(
@@ -402,7 +395,8 @@ fn play_steps(
                 warn!("Discarding solution...");
                 return false;
             };
-            dynamic_lvl.push(kind, next, true);
+            let starts_move = solution.kind == ReplayKind::Solution || solution.i == 0;
+            dynamic_lvl.push(kind, next, starts_move);
             solution.i += 1;
 
             if steps == ReplaySteps::All || kind == MoveType::Push {
@@ -427,7 +421,9 @@ fn end_replaying(
     mut progress_text: Query<&mut Text, With<ProgressText>>,
     mut commands: Commands,
 ) {
-    if let Ok(mut text) = progress_text.single_mut() {
+    if solution.kind == ReplayKind::Solution
+        && let Ok(mut text) = progress_text.single_mut()
+    {
         let (played, steps) = (solution.i, solution.s.len());
         text.0 = if played == steps {
             format!("Solution: {steps} steps")
@@ -564,9 +560,11 @@ fn solver_threads() -> NonZeroUsize {
 #[cfg(test)]
 mod tests {
     use super::play_steps;
-    use crate::resources::{DynamicLevel, MoveEntityState, ReplaySteps, Solution, StaticLevel};
+    use crate::resources::{
+        DynamicLevel, MoveEntityState, ReplayKind, ReplaySpeed, ReplaySteps, Solution, StaticLevel,
+    };
     use bevy::platform::collections::HashMap;
-    use bevy::prelude::{Entity, Timer};
+    use bevy::prelude::Entity;
     use bevyban_core::{Direction, Pos};
 
     /// `#@ $ .#`: walk right once, then push the box twice.
@@ -580,11 +578,11 @@ mod tests {
             player: Pos(1),
             boxes,
         });
-        let solution = Solution {
-            s: vec![Direction::Right; 3],
-            i: 0,
-            timer: Timer::default(),
-        };
+        let solution = Solution::new(
+            vec![Direction::Right; 3],
+            ReplayKind::Solution,
+            &ReplaySpeed::default(),
+        );
         (level, history, solution)
     }
 
@@ -599,6 +597,22 @@ mod tests {
             &mut history
         ));
         assert_eq!(history.current().player, Pos(2));
+    }
+
+    #[test]
+    fn a_move_undoes_as_a_whole() {
+        let (level, mut history, mut solution) = corridor();
+        solution.kind = ReplayKind::Move;
+        assert!(!play_steps(
+            3,
+            ReplaySteps::All,
+            &mut solution,
+            &level,
+            &mut history
+        ));
+        assert_eq!(history.current().player, Pos(4));
+        history.undo();
+        assert_eq!(history.current().player, Pos(1));
     }
 
     #[test]

@@ -1,10 +1,11 @@
 use crate::loader::{LevelPack, LevelPackInfo};
 use bevy::asset::Handle;
+use bevy::ecs::schedule::FixedBitSet;
 use bevy::platform::collections::HashMap;
-use bevy::prelude::{Deref, DerefMut, Entity, Resource, Timer};
+use bevy::prelude::{Deref, DerefMut, Entity, Resource, Timer, TimerMode};
 use bevy::tasks::Task;
 use bevyban_core::Pos;
-use bevyban_core::{Direction, MoveType};
+use bevyban_core::{Direction, MoveState, MoveType};
 use bevyban_solver::progress::ProgressReport;
 use bevyban_solver::solver::{HeuristicKind, SolverResult};
 use crossbeam::channel::Receiver;
@@ -71,12 +72,35 @@ fn next_in<T: Copy + PartialEq>(all: &[T], current: T) -> T {
     all[(index + 1) % all.len()]
 }
 
+/// Steps played back while `Mode::Replaying`.
 #[derive(Resource, Debug)]
 pub struct Solution {
     pub s: Vec<Direction>,
     pub i: usize,
     /// Finishes once per step at the replay speed.
     pub timer: Timer,
+    pub kind: ReplayKind,
+}
+
+/// Where the steps of a replay come from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReplayKind {
+    /// A solver's solution: shown with its progress, and every step undoes
+    /// on its own.
+    Solution,
+    /// A walk or push picked on the board, undone as one move.
+    Move,
+}
+
+impl Solution {
+    pub fn new(s: Vec<Direction>, kind: ReplayKind, speed: &ReplaySpeed) -> Self {
+        Self {
+            s,
+            i: 0,
+            timer: Timer::new(speed.step_time(), TimerMode::Repeating),
+            kind,
+        }
+    }
 }
 
 /// How fast solutions replay, kept between replays.
@@ -219,6 +243,20 @@ impl StaticLevel {
 pub struct MoveEntityState {
     pub player: Pos,
     pub boxes: HashMap<Pos, Entity>,
+}
+
+impl MoveEntityState {
+    /// The state without entities, as the solver takes it.
+    pub fn to_move_state(&self, level: &StaticLevel) -> MoveState {
+        let mut boxes = FixedBitSet::with_capacity(level.width * level.height);
+        for pos in self.boxes.keys() {
+            boxes.insert(pos.0);
+        }
+        MoveState {
+            player: self.player,
+            boxes,
+        }
+    }
 }
 
 #[derive(Resource)]

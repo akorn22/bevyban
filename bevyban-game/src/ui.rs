@@ -3,8 +3,8 @@ use crate::loader::LevelPack;
 use crate::mode::Mode;
 use crate::mode::{List, Replay};
 use crate::resources::{
-    CurrentLevelPack, DynamicLevel, LevelPacks, ProgressStats, ReplaySpeed, ReplaySteps, Solution,
-    SolutionTask, SolverSettings, StaticLevel, TargetLevel, TilePixels,
+    CurrentLevelPack, DynamicLevel, LevelPacks, ProgressStats, ReplayKind, ReplaySpeed,
+    ReplaySteps, Solution, SolutionTask, SolverSettings, StaticLevel, TargetLevel, TilePixels,
 };
 use crate::spawner::TILE_SIZE;
 use crate::spawner::spawn_key_hint;
@@ -331,6 +331,9 @@ pub fn update_replay_text(
     let Ok(mut text) = query.single_mut() else {
         return;
     };
+    if solution.kind != ReplayKind::Solution {
+        return;
+    }
 
     text.0 = format!(
         "Replay {} / {}{SEPARATOR}{} {}/s",
