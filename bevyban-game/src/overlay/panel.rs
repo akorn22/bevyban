@@ -12,6 +12,7 @@ use crate::hud::{
     BAR_COLOR, BOTTOM_BAR_HEIGHT, FONT_SIZE, HINT_COLOR, HudBar, RIGHT_PANEL_GAP, SMALL_FONT_SIZE,
     TOP_BAR_HEIGHT,
 };
+use crate::keymap::{Keymap, OverlayKey};
 use crate::level::History;
 use bevy::prelude::*;
 
@@ -25,7 +26,7 @@ pub(super) struct PanelBody;
 
 const PANEL_WIDTH: f32 = 250.0;
 
-pub(super) fn spawn_panel(mut commands: Commands) {
+pub(super) fn spawn_panel(keymap: Res<Keymap<OverlayKey>>, mut commands: Commands) {
     let font = |size: f32| TextFont {
         font_size: FontSize::Px(size),
         ..default()
@@ -81,7 +82,7 @@ pub(super) fn spawn_panel(mut commands: Commands) {
                                     ..default()
                                 })
                                 .with_children(|hint| {
-                                    spawn_keycap(hint, "Tab");
+                                    spawn_keycap(hint, &keymap.label(OverlayKey::Panel));
                                     hint.spawn((
                                         Text::new("close"),
                                         font(SMALL_FONT_SIZE),
@@ -143,7 +144,9 @@ pub(super) struct Status {
 }
 
 /// Rebuilds the layer rows and the status of the enabled layers.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn update_panel(
+    keymap: Res<Keymap<OverlayKey>>,
     layers: Res<Layers>,
     analysis: Res<LevelAnalysis>,
     position: Res<PositionAnalysis>,
@@ -194,7 +197,7 @@ pub(super) fn update_panel(
                 ..default()
             })
             .with_children(|rows| {
-                for (number, layer) in (1..).zip(Layer::ALL) {
+                for layer in Layer::ALL {
                     let on = layers.is_on(layer);
                     rows.spawn(Node {
                         column_gap: px(8),
@@ -202,7 +205,7 @@ pub(super) fn update_panel(
                         ..default()
                     })
                     .with_children(|row| {
-                        spawn_keycap(row, &number.to_string());
+                        spawn_keycap(row, &keymap.label(OverlayKey::Layer(layer)));
                         row.spawn((
                             Node {
                                 width: px(12),

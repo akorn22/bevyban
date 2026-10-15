@@ -2,12 +2,10 @@
 //! move picked on the board.
 
 use crate::hud::ProgressText;
-use crate::input::typed;
-use crate::keymap::{Keys, ReplayingKey};
+use crate::keymap::{Keys, PlayingKey, ReplayingKey};
 use crate::level::{History, StaticLevel};
 use crate::mode::{Mode, Pick, Replay};
 use crate::pick::{AfterMove, PickedBox};
-use bevy::input::keyboard::Key;
 use bevy::prelude::*;
 use bevyban_core::{Direction, MoveType};
 use std::time::Duration;
@@ -221,17 +219,16 @@ pub fn play_steps(
     playback.next < playback.steps.len()
 }
 
-/// Switches between replaying every step and only the pushes. While
-/// playing, `W` does the same until the playing keys get a keymap.
+/// Switches between replaying every step and only the pushes.
 fn toggle_replay_steps(
     mode: Res<State<Mode>>,
+    playing: Keys<PlayingKey>,
     replaying: Keys<ReplayingKey>,
-    keys: Res<ButtonInput<Key>>,
     mut steps: ResMut<ReplaySteps>,
 ) {
     let toggle = match mode.get() {
         Mode::Replaying => replaying.just(ReplayingKey::PushesOnly),
-        _ => typed(&keys, 'w'),
+        _ => playing.just(PlayingKey::PushesOnly),
     };
     if toggle {
         steps.toggle();

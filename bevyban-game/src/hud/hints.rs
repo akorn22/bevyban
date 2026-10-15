@@ -2,7 +2,7 @@
 //! each on a keycap.
 
 use super::{HINT_COLOR, SMALL_FONT_SIZE};
-use crate::keymap::{Keymap, ReplayingKey, SolvingKey};
+use crate::keymap::Keymaps;
 use crate::mode::{List, Mode};
 use bevy::ecs::relationship::RelatedSpawnerCommands;
 use bevy::prelude::*;
@@ -16,20 +16,8 @@ pub struct KeyHints;
 /// own, see `chooser_key_hints`.
 pub fn key_hints(mode: Mode) -> &'static [(&'static str, &'static str)] {
     match mode {
-        Mode::Playing => &[
-            ("Z", "solve"),
-            ("S", "solver"),
-            ("E", "heuristic"),
-            ("U", "undo"),
-            ("R", "reset"),
-            ("F", "push"),
-            ("N/M", "level"),
-            ("P", "packs"),
-            ("G", "levels"),
-            ("Tab", "analysis"),
-        ],
         // From their keymaps, see `update_key_hints`.
-        Mode::Solving | Mode::Replaying => &[],
+        Mode::Playing | Mode::Solving | Mode::Replaying => &[],
         Mode::Choosing(_) => &[],
     }
 }
@@ -70,15 +58,15 @@ pub const KEYCAP_COLOR: Color = Color::srgb(0.25, 0.25, 0.3);
 /// Shows the keys of the current mode in the bottom bar.
 pub fn update_key_hints(
     mode: Res<State<Mode>>,
-    solving: Res<Keymap<SolvingKey>>,
-    replaying: Res<Keymap<ReplayingKey>>,
+    keymaps: Keymaps,
     mut shown: Local<Option<Vec<(String, &'static str)>>>,
     grid: Query<Entity, With<KeyHints>>,
     mut commands: Commands,
 ) {
     let hints = match *mode.get() {
-        Mode::Solving => solving.hints(),
-        Mode::Replaying => replaying.hints(),
+        Mode::Playing => [keymaps.playing.hints(), keymaps.overlay.hints()].concat(),
+        Mode::Solving => keymaps.solving.hints(),
+        Mode::Replaying => keymaps.replaying.hints(),
         mode => key_hints(mode)
             .iter()
             .map(|&(key, action)| (key.to_string(), action))
@@ -102,8 +90,7 @@ pub fn update_key_hints(
     *shown = Some(hints);
 }
 
-/// How far keycap text moves down, in ems, to center capitals on the cap:
-/// measured as 1.5 px at 13 px in a screenshot (2026-10-13).
+/// How far keycap text moves down, in ems, to center capitals on the cap
 pub const KEYCAP_TEXT_DROP: f32 = 0.11;
 
 /// One cell of the key hints: a keycap and its action.

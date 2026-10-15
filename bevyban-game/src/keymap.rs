@@ -5,16 +5,20 @@
 //! change at run time; hint labels are made from whatever keys are bound.
 
 use crate::input::typed;
+use crate::overlay::Layer;
 use bevy::ecs::system::SystemParam;
 use bevy::input::keyboard::Key;
 use bevy::prelude::*;
+use bevyban_core::Direction;
 
 pub struct KeymapPlugin;
 
 impl Plugin for KeymapPlugin {
     fn build(&self, app: &mut App) {
         let preset = Preset::default();
-        app.insert_resource(Keymap::<SolvingKey>::new(preset))
+        app.insert_resource(Keymap::<PlayingKey>::new(preset))
+            .insert_resource(Keymap::<OverlayKey>::new(preset))
+            .insert_resource(Keymap::<SolvingKey>::new(preset))
             .insert_resource(Keymap::<ReplayingKey>::new(preset));
     }
 }
@@ -104,17 +108,38 @@ impl<A: Actions> Keymap<A> {
         A::ROWS
             .iter()
             .filter_map(|row| {
-                let mut labels: Vec<String> = Vec::new();
-                for binding in &self.bindings {
-                    let label = binding.key.label();
-                    if row.actions.contains(&binding.action) && !labels.contains(&label) {
-                        labels.push(label);
-                    }
-                }
-                (!labels.is_empty()).then(|| (join_labels(&labels), row.text))
+                let keys = self.labels(|action| row.actions.contains(&action));
+                (!keys.is_empty()).then_some((keys, row.text))
             })
             .collect()
     }
+
+    /// The keys bound to `action` as a keycap shows them, e.g. `Tab`; empty
+    /// if none is.
+    pub fn label(&self, action: A) -> String {
+        self.labels(|bound| bound == action)
+    }
+
+    /// The labels of the keys bound to the actions in `of`, joined.
+    fn labels(&self, of: impl Fn(A) -> bool) -> String {
+        let mut labels: Vec<String> = Vec::new();
+        for binding in &self.bindings {
+            let label = binding.key.label();
+            if of(binding.action) && !labels.contains(&label) {
+                labels.push(label);
+            }
+        }
+        join_labels(&labels)
+    }
+}
+
+/// The keymaps of all contexts, e.g. for the hint bar.
+#[derive(SystemParam)]
+pub struct Keymaps<'w> {
+    pub playing: Res<'w, Keymap<PlayingKey>>,
+    pub overlay: Res<'w, Keymap<OverlayKey>>,
+    pub solving: Res<'w, Keymap<SolvingKey>>,
+    pub replaying: Res<'w, Keymap<ReplayingKey>>,
 }
 
 /// Labels joined by `/`, with a run of three or more digits as a range,
@@ -150,14 +175,139 @@ impl<A: Actions> Keys<'_, A> {
         self.keymap
             .bindings
             .iter()
-            .any(|binding| binding.action == action && self.pressed(binding.key))
+            .any(|binding| binding.action == action && self.struck(binding.key))
     }
 
-    fn pressed(&self, key: Keystroke) -> bool {
+    /// The actions whose keys were just pressed, in the order of their
+    /// bindings.
+    pub fn pressed(&self) -> impl Iterator<Item = A> + '_ {
+        self.keymap
+            .bindings
+            .iter()
+            .filter(|binding| self.struck(binding.key))
+            .map(|binding| binding.action)
+    }
+
+    fn struck(&self, key: Keystroke) -> bool {
         match key {
             Keystroke::Char(c) => typed(&self.typed, c),
             Keystroke::Code(code) => self.codes.just_pressed(code),
         }
+    }
+}
+
+/// While playing, unless labels are shown: then letters type them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlayingKey {
+    Solve,
+    NextSolver,
+    NextHeuristic,
+    Undo,
+    Reset,
+    /// Label the boxes that can be pushed, to pick one by keyboard.
+    Push,
+    NextLevel,
+    PrevLevel,
+    Packs,
+    Levels,
+    /// Switch between replaying every step and only the pushes.
+    PushesOnly,
+    Move(Direction),
+}
+
+impl Actions for PlayingKey {
+    // Moves and `PushesOnly` aren't shown: the bar has room for ten.
+    const ROWS: &'static [Row<Self>] = &[
+        Row {
+            text: "solve",
+            actions: &[Self::Solve],
+        },
+        Row {
+            text: "solver",
+            actions: &[Self::NextSolver],
+        },
+        Row {
+            text: "heuristic",
+            actions: &[Self::NextHeuristic],
+        },
+        Row {
+            text: "undo",
+            actions: &[Self::Undo],
+        },
+        Row {
+            text: "reset",
+            actions: &[Self::Reset],
+        },
+        Row {
+            text: "push",
+            actions: &[Self::Push],
+        },
+        Row {
+            text: "level",
+            actions: &[Self::NextLevel, Self::PrevLevel],
+        },
+        Row {
+            text: "packs",
+            actions: &[Self::Packs],
+        },
+        Row {
+            text: "levels",
+            actions: &[Self::Levels],
+        },
+    ];
+
+    fn bindings(Preset::Standard: Preset) -> Vec<Binding<Self>> {
+        use Direction::{Down, Left, Right, Up};
+        use Keystroke::{Char, Code};
+        vec![
+            bind(Char('z'), Self::Solve),
+            bind(Char('s'), Self::NextSolver),
+            bind(Char('e'), Self::NextHeuristic),
+            bind(Char('u'), Self::Undo),
+            bind(Char('r'), Self::Reset),
+            bind(Char('f'), Self::Push),
+            bind(Char('n'), Self::NextLevel),
+            bind(Char('m'), Self::PrevLevel),
+            bind(Char('p'), Self::Packs),
+            bind(Char('g'), Self::Levels),
+            bind(Char('w'), Self::PushesOnly),
+            bind(Code(KeyCode::ArrowUp), Self::Move(Up)),
+            bind(Code(KeyCode::ArrowDown), Self::Move(Down)),
+            bind(Code(KeyCode::ArrowLeft), Self::Move(Left)),
+            bind(Code(KeyCode::ArrowRight), Self::Move(Right)),
+            // As in vim.
+            bind(Char('k'), Self::Move(Up)),
+            bind(Char('j'), Self::Move(Down)),
+            bind(Char('h'), Self::Move(Left)),
+            bind(Char('l'), Self::Move(Right)),
+        ]
+    }
+}
+
+/// The analysis overlay's keys, while playing or replaying.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OverlayKey {
+    /// Open or close the panel.
+    Panel,
+    /// Turn a layer on or off, while the panel is open. The panel shows
+    /// these keys itself.
+    Layer(Layer),
+}
+
+impl Actions for OverlayKey {
+    const ROWS: &'static [Row<Self>] = &[Row {
+        text: "analysis",
+        actions: &[Self::Panel],
+    }];
+
+    fn bindings(Preset::Standard: Preset) -> Vec<Binding<Self>> {
+        use Keystroke::{Char, Code};
+        let mut bindings = vec![bind(Code(KeyCode::Tab), Self::Panel)];
+        // A layer's number is its place in the panel, from 1.
+        for (digit, layer) in ('1'..).zip(Layer::ALL) {
+            bindings.push(bind(Char(digit), Self::Layer(layer)));
+        }
+        bindings
     }
 }
 
@@ -236,7 +386,10 @@ impl Actions for ReplayingKey {
 
 #[cfg(test)]
 mod tests {
-    use super::{Actions, Keymap, Preset, ReplayingKey, SolvingKey, join_labels};
+    use super::{
+        Actions, Keymap, OverlayKey, PlayingKey, Preset, ReplayingKey, SolvingKey, join_labels,
+    };
+    use crate::overlay::Layer;
 
     /// No key does two things in one context.
     fn assert_no_key_twice<A: Actions + std::fmt::Debug>() {
@@ -244,7 +397,7 @@ mod tests {
             let bindings = A::bindings(preset);
             for (i, a) in bindings.iter().enumerate() {
                 for b in &bindings[i + 1..] {
-                    assert!(a.key != b.key, "{:?} is bound twice in {preset:?}", a.key);
+                    assert_ne!(a.key, b.key, "{:?} is bound twice in {preset:?}", a.key);
                 }
             }
         }
@@ -252,6 +405,8 @@ mod tests {
 
     #[test]
     fn no_key_is_bound_twice() {
+        assert_no_key_twice::<PlayingKey>();
+        assert_no_key_twice::<OverlayKey>();
         assert_no_key_twice::<SolvingKey>();
         assert_no_key_twice::<ReplayingKey>();
     }
@@ -262,6 +417,24 @@ mod tests {
         assert_eq!(hints[0], ("Esc".to_string(), "stop"));
         assert_eq!(hints[3], ("+/-".to_string(), "speed"));
         assert_eq!(hints[4], ("W".to_string(), "pushes only"));
+    }
+
+    #[test]
+    fn playing_hints_keep_their_order() {
+        let keys: Vec<String> = Keymap::<PlayingKey>::new(Preset::Standard)
+            .hints()
+            .into_iter()
+            .map(|(keys, _)| keys)
+            .collect();
+        assert_eq!(keys, ["Z", "S", "E", "U", "R", "F", "N/M", "P", "G"]);
+    }
+
+    #[test]
+    fn layers_are_numbered_from_one() {
+        let keymap = Keymap::<OverlayKey>::new(Preset::Standard);
+        assert_eq!(keymap.label(OverlayKey::Panel), "Tab");
+        assert_eq!(keymap.label(OverlayKey::Layer(Layer::ALL[0])), "1");
+        assert_eq!(keymap.label(OverlayKey::Layer(Layer::ALL[4])), "5");
     }
 
     #[test]

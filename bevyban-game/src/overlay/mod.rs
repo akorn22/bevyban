@@ -10,13 +10,12 @@ mod matching;
 mod panel;
 
 use crate::hud::camera::TilePixels;
-use crate::input::typed;
+use crate::keymap::{Keys, OverlayKey};
 use crate::level::{History, StaticLevel};
 use crate::look::palette::{CORRAL_COLOR, DEAD_COLOR, DISTANCE_COLOR, FREEZE_COLOR, MATCH_COLOR};
 use crate::look::shapes::fit_shapes;
 use crate::mode::Mode;
 use crate::pick::mouse::Cursor;
-use bevy::input::keyboard::Key;
 use bevy::prelude::*;
 use bevyban_core::{MoveState, Pos};
 use bevyban_solver::analysis::{Analysis, Corral, Matching};
@@ -245,11 +244,11 @@ fn analyse(
 }
 
 fn toggle_panel(
-    keyboard: Res<ButtonInput<KeyCode>>,
+    keys: Keys<OverlayKey>,
     panel: Res<State<Panel>>,
     mut next: ResMut<NextState<Panel>>,
 ) {
-    if keyboard.just_pressed(KeyCode::Tab) {
+    if keys.just(OverlayKey::Panel) {
         next.set(match panel.get() {
             Panel::Closed => Panel::Open,
             Panel::Open => Panel::Closed,
@@ -257,11 +256,10 @@ fn toggle_panel(
     }
 }
 
-/// A layer's number toggles it while the panel is open.
-fn toggle_layers(keys: Res<ButtonInput<Key>>, mut layers: ResMut<Layers>) {
-    for (number, layer) in (1..).zip(Layer::ALL) {
-        let key = char::from_digit(number, 10).expect("fewer than ten layers");
-        if typed(&keys, key) {
+/// A layer's key toggles it while the panel is open.
+fn toggle_layers(keys: Keys<OverlayKey>, mut layers: ResMut<Layers>) {
+    for action in keys.pressed() {
+        if let OverlayKey::Layer(layer) = action {
             layers.toggle(layer);
         }
     }

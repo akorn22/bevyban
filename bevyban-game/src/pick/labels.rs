@@ -6,6 +6,7 @@ use crate::board::{Grid, TILE_SIZE};
 use crate::hud::FONT_SIZE;
 use crate::hud::camera::TilePixels;
 use crate::hud::hints::KEYCAP_TEXT_DROP;
+use crate::keymap::{Keys, PlayingKey};
 use crate::level::{History, StaticLevel};
 use crate::look::palette::{LABEL_COLOR, LABEL_TYPED_COLOR, PICK_COLOR};
 use crate::mode::{Mode, Pick};
@@ -134,8 +135,8 @@ pub fn remove_labels(mut commands: Commands) {
 }
 
 /// `F` starts choosing a box by keyboard.
-pub fn start_hints(keys: Res<ButtonInput<Key>>, mut pick: ResMut<NextState<Pick>>) {
-    if crate::input::typed(&keys, 'f') {
+pub fn start_hints(keys: Keys<PlayingKey>, mut pick: ResMut<NextState<Pick>>) {
+    if keys.just(PlayingKey::Push) {
         pick.set(Pick::Boxes);
     }
 }
