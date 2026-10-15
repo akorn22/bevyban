@@ -10,7 +10,7 @@ pub mod overlay;
 pub mod pointer;
 pub mod replay;
 pub mod resources;
-pub mod solver;
+pub mod solving;
 pub mod spawner;
 pub mod ui;
 
@@ -18,7 +18,6 @@ use crate::chooser::{
     Selection, chooser_input, fit_chooser, spawn_chooser, update_chooser, update_chooser_key_hints,
     update_preview,
 };
-use crate::components::ProgressText;
 use crate::hints::{
     Labels, hide_labels, label_boxes, label_targets, place_labels, remove_labels, show_labels,
     start_hints, type_label,
@@ -30,10 +29,8 @@ use crate::mode::{Choosing, List, Mode, Pick};
 use crate::overlay::OverlayPlugin;
 use crate::pointer::{Drag, click_board, drop_pick, end_pick, show_drop_target, show_pick};
 use crate::replay::{Playback, ReplayKind, ReplayPlugin, ReplaySpeed, play_back, replay_input};
-use crate::resources::{
-    AfterMove, PickedBox, ProgressStats, SolutionTask, SolverKind, SolverSettings, TilePixels,
-};
-use crate::solver::ChannelReporter;
+use crate::resources::{AfterMove, PickedBox, TilePixels};
+use crate::solving::{SolverSettings, SolvingPlugin, check_for_solution, start_solving};
 use crate::spawner::{spawn_camera, spawn_hud};
 use crate::ui::{
     fit_camera, scale_ui, update_hud, update_key_hints, update_level_info, update_replay_text,
@@ -41,17 +38,7 @@ use crate::ui::{
 };
 use bevy::input::keyboard::Key;
 use bevy::prelude::*;
-use bevy::tasks::AsyncComputeTaskPool;
-use bevy::tasks::futures::check_ready;
 use bevyban_core::{Direction, Pos};
-use bevyban_solver::limits::SearchLimits;
-use bevyban_solver::solver::astar::AStarConfig;
-use bevyban_solver::solver::bfs::BfsConfig;
-use bevyban_solver::solver::{SearchOutcome, SolverConfig};
-use std::collections::VecDeque;
-use std::num::NonZeroUsize;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 fn main() {
     App::new()
@@ -66,7 +53,7 @@ fn main() {
         .add_plugins(OverlayPlugin)
         .add_plugins(LevelPlugin)
         .add_plugins(ReplayPlugin)
-        .init_resource::<SolverSettings>()
+        .add_plugins(SolvingPlugin)
         .init_resource::<TilePixels>()
         .init_state::<Mode>()
         .add_sub_state::<Pick>()
@@ -76,7 +63,6 @@ fn main() {
             Startup,
             (use_full_font, spawn_hud, spawn_camera, setup_player_shape),
         )
-        .add_systems(OnExit(Mode::Solving), end_solving)
         .add_systems(OnEnter(Choosing), spawn_chooser)
         .add_systems(OnExit(Pick::Box), (end_pick, remove_labels))
         .add_systems(OnEnter(Pick::Boxes), label_boxes)
@@ -88,13 +74,10 @@ fn main() {
                 // Before the level they ask for loads.
                 (player_input.before(load_level), start_hints)
                     .run_if(in_state(Mode::Playing).and_then(not(resource_exists::<Labels>))),
-                (
-                    cancel_solver,
-                    // Before the result check, so the final status isn't
-                    // overwritten by the last progress report.
-                    update_solver_progress.before(check_for_solution),
-                    check_for_solution,
-                )
+                // Before the result check, so the final status isn't
+                // overwritten by the last progress report.
+                update_solver_progress
+                    .before(check_for_solution)
                     .run_if(in_state(Mode::Solving)),
                 update_replay_text.run_if(in_state(Mode::Replaying)),
                 // After the systems that end a replay, so a click that starts
@@ -207,31 +190,7 @@ fn player_input(
     let state = history.current().to_move_state(&static_lvl);
 
     if typed(&keys, 'z') {
-        info!("Solving level with {}", settings.label());
-        let thread_pool = AsyncComputeTaskPool::get();
-        let static_lvl = static_lvl.0.clone();
-        let (sender, receiver) = crossbeam::channel::unbounded();
-        let cancel = Arc::new(AtomicBool::new(false));
-        let mut solver = match settings.solver {
-            SolverKind::Bfs => SolverConfig::Bfs(BfsConfig::new(&static_lvl)),
-            SolverKind::AStar => SolverConfig::AStar(
-                AStarConfig::new(&static_lvl)
-                    .with_heuristic(settings.heuristic)
-                    .with_threads(solver_threads()),
-            ),
-        }
-        .create();
-        let mut reporter = ChannelReporter::new(sender, cancel.clone());
-        let task = thread_pool
-            .spawn(async move { solver.solve(&state, &SearchLimits::default(), &mut reporter) });
-        commands.insert_resource(SolutionTask {
-            task,
-            receiver,
-            cancel,
-        });
-        commands.insert_resource(ProgressStats {
-            samples: VecDeque::new(),
-        });
+        start_solving(&settings, &static_lvl, state, &mut commands);
         mode.set(Mode::Solving);
         return;
     }
@@ -247,56 +206,6 @@ fn player_input(
     if let Some((kind, next)) = history.current().step(&static_lvl, direction) {
         history.push(kind, next, true);
     }
-}
-
-/// Escape (or the solve key again) stops a running search.
-fn cancel_solver(
-    keyboard: Res<ButtonInput<KeyCode>>,
-    keys: Res<ButtonInput<Key>>,
-    solution_task: If<Res<SolutionTask>>,
-) {
-    if keyboard.just_pressed(KeyCode::Escape) || typed(&keys, 'z') {
-        info!("Cancelling solver");
-        solution_task.cancel.store(true, Ordering::Relaxed);
-    }
-}
-
-fn check_for_solution(
-    mut solution_task: If<ResMut<SolutionTask>>,
-    speed: Res<ReplaySpeed>,
-    mut progress_text: Query<&mut Text, With<ProgressText>>,
-    mut mode: ResMut<NextState<Mode>>,
-    mut commands: Commands,
-) {
-    if let Some(t) = check_ready(&mut solution_task.task) {
-        info!("Finished solving");
-
-        let status = match t.outcome {
-            SearchOutcome::Unsolvable => {
-                mode.set(Mode::Playing);
-                "No solution exists".to_string()
-            }
-            SearchOutcome::Stopped(reason) => {
-                mode.set(Mode::Playing);
-                format!("Solver stopped: {reason}")
-            }
-            SearchOutcome::Solved(solution) => {
-                let status = format!("Solution found: {} steps", solution.len());
-                commands.insert_resource(Playback::new(solution, ReplayKind::Solution, &speed));
-                mode.set(Mode::Replaying);
-                status
-            }
-        };
-        info!("{status}");
-        if let Ok(mut text) = progress_text.single_mut() {
-            text.0 = status;
-        }
-    }
-}
-
-fn end_solving(mut commands: Commands) {
-    commands.remove_resource::<SolutionTask>();
-    commands.remove_resource::<ProgressStats>();
 }
 
 /// The moves that push the picked box one cell in `direction`, and the cell,
@@ -382,13 +291,6 @@ fn use_full_font(mut fonts: ResMut<Assets<Font>>) {
     fonts
         .insert(AssetId::default(), Font::from_bytes(FONT.to_vec()))
         .expect("the default font handle can be replaced");
-}
-
-/// Threads for the solver: all cores but one, which stays free for the game
-/// and whatever else runs on the machine.
-fn solver_threads() -> NonZeroUsize {
-    let cores = std::thread::available_parallelism().map_or(1, NonZeroUsize::get);
-    NonZeroUsize::new(cores - 1).unwrap_or(NonZeroUsize::MIN)
 }
 
 #[cfg(test)]
