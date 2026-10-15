@@ -7,9 +7,8 @@ use crate::level::{History, StaticLevel};
 use crate::look::{LABEL_COLOR, LABEL_TYPED_COLOR, PICK_COLOR};
 use crate::mode::{Mode, Pick};
 use crate::pointer::Cursor;
-use crate::resources::{
-    AfterMove, PickedBox, PickedWith, Playback, ReplayKind, ReplaySpeed, TilePixels,
-};
+use crate::replay::{Playback, ReplayKind, ReplaySpeed};
+use crate::resources::{AfterMove, PickedBox, PickedWith, TilePixels};
 use crate::spawner::KEYCAP_TEXT_DROP;
 use crate::ui::FONT_SIZE;
 use bevy::input::keyboard::Key;

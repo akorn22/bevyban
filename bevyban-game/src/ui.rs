@@ -3,10 +3,8 @@ use crate::components::{HudBar, HudText, KeyHints, LevelInfoText, ProgressText, 
 use crate::level::{CurrentLevel, History, LevelPack, LevelPacks, StaticLevel};
 use crate::mode::Mode;
 use crate::mode::{List, Replay};
-use crate::resources::{
-    Playback, ProgressStats, ReplayKind, ReplaySpeed, ReplaySteps, SolutionTask, SolverSettings,
-    TilePixels,
-};
+use crate::replay::{Playback, ReplayKind, ReplaySpeed, ReplaySteps};
+use crate::resources::{ProgressStats, SolutionTask, SolverSettings, TilePixels};
 use crate::spawner::spawn_key_hint;
 use bevy::asset::Assets;
 use bevy::prelude::*;

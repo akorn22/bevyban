@@ -9,10 +9,8 @@ use crate::level::{History, StaticLevel};
 use crate::look::Shape;
 use crate::look::{FLOOR_INSET, PICK_COLOR, PICK_DOT_INSET, PICK_OUTLINE_INSET, PICK_TARGET_COLOR};
 use crate::mode::{Mode, Pick, Replay};
-use crate::play_steps;
-use crate::resources::{
-    AfterMove, PickedBox, PickedWith, Playback, ReplayKind, ReplaySpeed, ReplaySteps,
-};
+use crate::replay::{Playback, ReplayKind, ReplaySpeed, ReplaySteps, play_steps};
+use crate::resources::{AfterMove, PickedBox, PickedWith};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;

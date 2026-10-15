@@ -8,6 +8,7 @@ pub mod look;
 pub mod mode;
 pub mod overlay;
 pub mod pointer;
+pub mod replay;
 pub mod resources;
 pub mod solver;
 pub mod spawner;
@@ -25,12 +26,12 @@ use crate::hints::{
 use crate::input::typed;
 use crate::level::{CurrentLevel, History, LevelPlugin, StaticLevel, load_level};
 use crate::look::{color_goals, face_player, fit_player_shape, fit_shapes, setup_player_shape};
-use crate::mode::{Choosing, List, Mode, Pick, Replay};
+use crate::mode::{Choosing, List, Mode, Pick};
 use crate::overlay::OverlayPlugin;
 use crate::pointer::{Drag, click_board, drop_pick, end_pick, show_drop_target, show_pick};
+use crate::replay::{Playback, ReplayKind, ReplayPlugin, ReplaySpeed, play_back, replay_input};
 use crate::resources::{
-    AfterMove, PickedBox, Playback, ProgressStats, ReplayKind, ReplaySpeed, ReplaySteps,
-    SolutionTask, SolverKind, SolverSettings, TilePixels,
+    AfterMove, PickedBox, ProgressStats, SolutionTask, SolverKind, SolverSettings, TilePixels,
 };
 use crate::solver::ChannelReporter;
 use crate::spawner::{spawn_camera, spawn_hud};
@@ -42,7 +43,7 @@ use bevy::input::keyboard::Key;
 use bevy::prelude::*;
 use bevy::tasks::AsyncComputeTaskPool;
 use bevy::tasks::futures::check_ready;
-use bevyban_core::{Direction, MoveType, Pos};
+use bevyban_core::{Direction, Pos};
 use bevyban_solver::limits::SearchLimits;
 use bevyban_solver::solver::astar::AStarConfig;
 use bevyban_solver::solver::bfs::BfsConfig;
@@ -64,12 +65,10 @@ fn main() {
         }))
         .add_plugins(OverlayPlugin)
         .add_plugins(LevelPlugin)
+        .add_plugins(ReplayPlugin)
         .init_resource::<SolverSettings>()
-        .init_resource::<ReplaySpeed>()
-        .init_resource::<ReplaySteps>()
         .init_resource::<TilePixels>()
         .init_state::<Mode>()
-        .add_sub_state::<Replay>()
         .add_sub_state::<Pick>()
         .add_computed_state::<Choosing>()
         .init_resource::<Selection>()
@@ -78,7 +77,6 @@ fn main() {
             (use_full_font, spawn_hud, spawn_camera, setup_player_shape),
         )
         .add_systems(OnExit(Mode::Solving), end_solving)
-        .add_systems(OnExit(Mode::Replaying), end_replaying)
         .add_systems(OnEnter(Choosing), spawn_chooser)
         .add_systems(OnExit(Pick::Box), (end_pick, remove_labels))
         .add_systems(OnEnter(Pick::Boxes), label_boxes)
@@ -98,11 +96,7 @@ fn main() {
                     check_for_solution,
                 )
                     .run_if(in_state(Mode::Solving)),
-                (replay_input, replay_pace_input, update_replay_text)
-                    .run_if(in_state(Mode::Replaying)),
-                play_back.run_if(in_state(Replay::Running)),
-                toggle_replay_steps
-                    .run_if(in_state(Mode::Playing).or_else(in_state(Mode::Replaying))),
+                update_replay_text.run_if(in_state(Mode::Replaying)),
                 // After the systems that end a replay, so a click that starts
                 // a new move wins over their switch back to playing.
                 click_board
@@ -305,146 +299,6 @@ fn end_solving(mut commands: Commands) {
     commands.remove_resource::<ProgressStats>();
 }
 
-/// Plays the steps due at the replay speed, possibly several per frame.
-fn play_back(
-    time: Res<Time>,
-    steps: Res<ReplaySteps>,
-    static_lvl: Res<StaticLevel>,
-    mut history: If<ResMut<History>>,
-    mut playback: If<ResMut<Playback>>,
-    mut mode: ResMut<NextState<Mode>>,
-) {
-    playback.timer.tick(time.delta());
-    let due = playback.timer.times_finished_this_tick() as usize;
-
-    if !play_steps(due, *steps, &mut playback, &static_lvl, &mut history) {
-        mode.set(Mode::Playing);
-    }
-}
-
-/// Keys that end a replay: stop where it is, or finish it at once.
-fn replay_input(
-    keyboard: Res<ButtonInput<KeyCode>>,
-    keys: Res<ButtonInput<Key>>,
-    static_lvl: Res<StaticLevel>,
-    mut history: If<ResMut<History>>,
-    mut playback: If<ResMut<Playback>>,
-    mut mode: ResMut<NextState<Mode>>,
-) {
-    if keyboard.just_pressed(KeyCode::Escape) {
-        mode.set(Mode::Playing);
-    } else if typed(&keys, 'f') {
-        let rest = playback.steps.len() - playback.next;
-        play_steps(
-            rest,
-            ReplaySteps::All,
-            &mut playback,
-            &static_lvl,
-            &mut history,
-        );
-        mode.set(Mode::Playing);
-    }
-}
-
-/// Keys that pace a replay: pause, faster, slower.
-fn replay_pace_input(
-    keyboard: Res<ButtonInput<KeyCode>>,
-    keys: Res<ButtonInput<Key>>,
-    mut playback: If<ResMut<Playback>>,
-    mut speed: ResMut<ReplaySpeed>,
-    replay: Res<State<Replay>>,
-    mut next_replay: ResMut<NextState<Replay>>,
-) {
-    if keyboard.just_pressed(KeyCode::Space) {
-        next_replay.set(match replay.get() {
-            Replay::Running => Replay::Paused,
-            Replay::Paused => Replay::Running,
-        });
-    }
-
-    let faster = typed(&keys, '+');
-    let slower = typed(&keys, '-');
-    if faster || slower {
-        if faster {
-            speed.faster();
-        } else {
-            speed.slower();
-        }
-        playback.timer.set_duration(speed.step_time());
-    }
-}
-
-/// Plays up to `count` steps of the playback, where with
-/// `ReplaySteps::PushesOnly` a step is the walk-up to a push and the push.
-/// Returns false once the replay is over: all steps played, or a step that
-/// can't be played.
-fn play_steps(
-    count: usize,
-    steps: ReplaySteps,
-    playback: &mut Playback,
-    static_lvl: &StaticLevel,
-    history: &mut History,
-) -> bool {
-    for _ in 0..count {
-        while let Some(&direction) = playback.steps.get(playback.next) {
-            let Some((kind, next)) = history.current().step(static_lvl, direction) else {
-                warn!("A step can't be played, so the playback stops");
-                return false;
-            };
-            let starts_move = playback.kind == ReplayKind::Solution || playback.next == 0;
-            history.push(kind, next, starts_move);
-            playback.next += 1;
-
-            if steps == ReplaySteps::All || kind == MoveType::Push {
-                break;
-            }
-        }
-    }
-
-    playback.next < playback.steps.len()
-}
-
-/// Switches between replaying every step and only the pushes.
-fn toggle_replay_steps(keys: Res<ButtonInput<Key>>, mut steps: ResMut<ReplaySteps>) {
-    if typed(&keys, 'w') {
-        steps.toggle();
-        info!("Replaying {}", steps.unit());
-    }
-}
-
-fn end_replaying(
-    playback: Res<Playback>,
-    static_lvl: Res<StaticLevel>,
-    history: Res<History>,
-    mut progress_text: Query<&mut Text, With<ProgressText>>,
-    mut pick: ResMut<NextState<Pick>>,
-    mut commands: Commands,
-) {
-    let (played, steps) = (playback.next, playback.steps.len());
-    match playback.kind {
-        ReplayKind::Solution => {
-            if let Ok(mut text) = progress_text.single_mut() {
-                text.0 = if played == steps {
-                    format!("Solution: {steps} steps")
-                } else {
-                    format!("Replay stopped at {played} / {steps}")
-                };
-            }
-        }
-        ReplayKind::Move { .. } if played < steps => {}
-        ReplayKind::Move { then } => match then {
-            AfterMove::Nothing => {}
-            AfterMove::Pick(at, with) => {
-                let state = history.current().to_move_state(&static_lvl);
-                commands.insert_resource(PickedBox::new(&static_lvl, state, at, with));
-                pick.set(Pick::Box);
-            }
-            AfterMove::LabelBoxes => pick.set(Pick::Boxes),
-        },
-    }
-    commands.remove_resource::<Playback>();
-}
-
 /// The moves that push the picked box one cell in `direction`, and the cell,
 /// if a single push gets it there.
 fn nudge(
@@ -539,30 +393,11 @@ fn solver_threads() -> NonZeroUsize {
 
 #[cfg(test)]
 mod tests {
-    use super::{nudge, play_steps};
-    use crate::level::{History, Position, StaticLevel};
-    use crate::resources::{AfterMove, Playback, ReplayKind, ReplaySpeed, ReplaySteps};
+    use super::nudge;
+    use crate::level::StaticLevel;
     use crate::resources::{PickedBox, PickedWith};
 
     use bevyban_core::{Direction, Pos, parse_sok};
-
-    /// `#@ $ .#`: walk right once, then push the box twice.
-    fn corridor() -> (StaticLevel, History, Playback) {
-        let mut level = StaticLevel::new(7, 1);
-        level.walls.insert(0);
-        level.walls.insert(6);
-        level.goals.insert(5);
-        let history = History::new(Position {
-            player: Pos(1),
-            boxes: vec![Pos(3)],
-        });
-        let playback = Playback::new(
-            vec![Direction::Right; 3],
-            ReplayKind::Solution,
-            &ReplaySpeed::default(),
-        );
-        (level, history, playback)
-    }
 
     #[test]
     fn nudges_are_single_pushes() {
@@ -585,46 +420,5 @@ mod tests {
         );
         assert_eq!(nudge(&level, &picked, Direction::Left), None);
         assert_eq!(nudge(&level, &picked, Direction::Up), None);
-    }
-
-    #[test]
-    fn all_steps_play_one_at_a_time() {
-        let (level, mut history, mut playback) = corridor();
-        assert!(play_steps(
-            1,
-            ReplaySteps::All,
-            &mut playback,
-            &level,
-            &mut history
-        ));
-        assert_eq!(history.current().player, Pos(2));
-    }
-
-    #[test]
-    fn a_move_undoes_as_a_whole() {
-        let (level, mut history, mut playback) = corridor();
-        playback.kind = ReplayKind::Move {
-            then: AfterMove::Nothing,
-        };
-        assert!(!play_steps(
-            3,
-            ReplaySteps::All,
-            &mut playback,
-            &level,
-            &mut history
-        ));
-        assert_eq!(history.current().player, Pos(4));
-        history.undo();
-        assert_eq!(history.current().player, Pos(1));
-    }
-
-    #[test]
-    fn pushes_only_plays_the_walk_with_the_push() {
-        let (level, mut history, mut playback) = corridor();
-        let steps = ReplaySteps::PushesOnly;
-        assert!(play_steps(1, steps, &mut playback, &level, &mut history));
-        assert_eq!(history.current().player, Pos(3));
-        assert!(!play_steps(1, steps, &mut playback, &level, &mut history));
-        assert_eq!(history.current().player, Pos(4));
     }
 }
