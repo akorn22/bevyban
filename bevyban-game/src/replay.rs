@@ -5,7 +5,7 @@ use crate::components::ProgressText;
 use crate::input::typed;
 use crate::level::{History, StaticLevel};
 use crate::mode::{Mode, Pick, Replay};
-use crate::resources::{AfterMove, PickedBox};
+use crate::pick::{AfterMove, PickedBox};
 use bevy::input::keyboard::Key;
 use bevy::prelude::*;
 use bevyban_core::{Direction, MoveType};
@@ -267,7 +267,7 @@ fn end_replaying(
 mod tests {
     use super::{Playback, ReplayKind, ReplaySpeed, ReplaySteps, play_steps};
     use crate::level::{History, Position, StaticLevel};
-    use crate::resources::AfterMove;
+    use crate::pick::AfterMove;
     use bevyban_core::{Direction, Pos};
 
     /// `#@ $ .#`: walk right once, then push the box twice.

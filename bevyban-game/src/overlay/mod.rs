@@ -15,7 +15,7 @@ use crate::look::{
     CORRAL_COLOR, DEAD_COLOR, DISTANCE_COLOR, FREEZE_COLOR, MATCH_COLOR, fit_shapes,
 };
 use crate::mode::Mode;
-use crate::pointer::Cursor;
+use crate::pick::mouse::Cursor;
 use crate::resources::TilePixels;
 use bevy::input::keyboard::Key;
 use bevy::prelude::*;

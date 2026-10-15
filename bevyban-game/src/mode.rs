@@ -55,7 +55,7 @@ pub enum Replay {
 pub enum Pick {
     #[default]
     Nothing,
-    /// Every box that can be pushed has a label to type, see `hints`.
+    /// Every box that can be pushed has a label to type, see `labels`.
     Boxes,
     /// The cells the box can be pushed to are marked on the board.
     Box,

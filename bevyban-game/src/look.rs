@@ -58,7 +58,7 @@ pub const DEAD_COLOR: Color = Color::srgb_u8(0xeb, 0x57, 0x57);
 pub const DEAD_HATCH_COLOR: Color = Color::srgba_u8(0xeb, 0x57, 0x57, 0x8c);
 /// The ring around a picked box and the dots where it can be pushed.
 pub const PICK_COLOR: Color = Color::srgb_u8(0x6a, 0xd1, 0xe3);
-/// Labels to type, see `hints`: dark letters on a `PICK_COLOR` keycap, so
+/// Labels to type, see `labels`: dark letters on a `PICK_COLOR` keycap, so
 /// they read as the dots they cover. The typed part is faded.
 pub const LABEL_COLOR: Color = Color::srgb_u8(0x15, 0x1a, 0x2e);
 pub const LABEL_TYPED_COLOR: Color = Color::srgba_u8(0x15, 0x1a, 0x2e, 0x73);

@@ -3,14 +3,14 @@
 //! click on one of those pushes it there. A box can also be dragged onto
 //! one of them.
 
-use crate::board::{Grid, TILE_SIZE, Z_BOX, Z_GOAL};
+use crate::board::{Grid, TILE_SIZE, Z_GOAL};
 use crate::components::LevelRoot;
 use crate::level::{History, StaticLevel};
 use crate::look::Shape;
-use crate::look::{FLOOR_INSET, PICK_COLOR, PICK_DOT_INSET, PICK_OUTLINE_INSET, PICK_TARGET_COLOR};
+use crate::look::{FLOOR_INSET, PICK_TARGET_COLOR};
 use crate::mode::{Mode, Pick, Replay};
+use crate::pick::{AfterMove, PickMark, PickedBox, PickedWith};
 use crate::replay::{Playback, ReplayKind, ReplaySpeed, ReplaySteps, play_steps};
-use crate::resources::{AfterMove, PickedBox, PickedWith};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
@@ -257,66 +257,6 @@ pub fn click_board(
     }
 }
 
-/// Esc or a right click puts the picked box down, and so does any change to
-/// the level, which makes its paths stale. Esc after picking by label goes
-/// back to the box labels instead.
-pub fn drop_pick(
-    keyboard: Res<ButtonInput<KeyCode>>,
-    mouse: Res<ButtonInput<MouseButton>>,
-    static_lvl: Res<StaticLevel>,
-    history: Res<History>,
-    picked: Res<PickedBox>,
-    mut pick: ResMut<NextState<Pick>>,
-) {
-    let stale =
-        || history.is_changed() && history.current().to_move_state(&static_lvl) != picked.state;
-    if keyboard.just_pressed(KeyCode::Escape) && picked.with == PickedWith::Keyboard {
-        pick.set(Pick::Boxes);
-    } else if keyboard.just_pressed(KeyCode::Escape)
-        || mouse.just_pressed(MouseButton::Right)
-        || stale()
-    {
-        pick.set(Pick::Nothing);
-    }
-}
-
-/// Marks on the board for the picked box: an outline around it and a dot on
-/// every cell it can be pushed to.
-#[derive(Component)]
-pub struct PickMark;
-
-/// Redraws the marks when another box is picked.
-pub fn show_pick(
-    static_lvl: Res<StaticLevel>,
-    picked: Res<PickedBox>,
-    marks: Query<Entity, With<PickMark>>,
-    root: Query<Entity, With<LevelRoot>>,
-    mut commands: Commands,
-) {
-    for mark in &marks {
-        commands.entity(mark).despawn();
-    }
-    let Ok(root) = root.single() else {
-        return;
-    };
-    let grid = Grid::of(&static_lvl);
-    let mark = |cell: Pos, z: f32, inset| {
-        (
-            PickMark,
-            Sprite::from_color(PICK_COLOR, Vec2::splat(TILE_SIZE)),
-            Shape::Square(inset),
-            Transform::from_translation(grid.at(cell, z)),
-        )
-    };
-    commands.entity(root).with_children(|board| {
-        // Behind the crate, which covers all but a ring.
-        board.spawn(mark(picked.at, Z_BOX - 0.1, PICK_OUTLINE_INSET));
-        for cell in picked.paths.targets().filter(|&cell| cell != picked.at) {
-            board.spawn(mark(cell, Z_GOAL + 0.1, PICK_DOT_INSET));
-        }
-    });
-}
-
 /// The cell a dragged box would be dropped on, also a `PickMark`.
 #[derive(Component)]
 pub struct DropMark;
@@ -359,20 +299,12 @@ pub fn show_drop_target(
     }
 }
 
-/// Removes the picked box and its marks.
-pub fn end_pick(marks: Query<Entity, With<PickMark>>, mut commands: Commands) {
-    for mark in &marks {
-        commands.entity(mark).despawn();
-    }
-    commands.remove_resource::<PickedBox>();
-}
-
 #[cfg(test)]
 mod tests {
     use super::{Click, Drag, click, press, release};
 
     use crate::level::StaticLevel;
-    use crate::resources::{PickedBox, PickedWith};
+    use crate::pick::{PickedBox, PickedWith};
 
     use bevyban_core::{Direction, MoveState, Pos, parse_sok};
 
