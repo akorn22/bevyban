@@ -2,6 +2,7 @@ pub mod board;
 pub mod chooser;
 pub mod hud;
 pub mod input;
+pub mod keymap;
 pub mod level;
 pub mod look;
 pub mod mode;
@@ -13,6 +14,7 @@ pub mod solving;
 
 use crate::chooser::ChooserPlugin;
 use crate::hud::HudPlugin;
+use crate::keymap::KeymapPlugin;
 use crate::level::LevelPlugin;
 use crate::look::LookPlugin;
 use crate::mode::Mode;
@@ -34,6 +36,7 @@ fn main() {
             ..default()
         }))
         .add_plugins((
+            KeymapPlugin,
             OverlayPlugin,
             LevelPlugin,
             ReplayPlugin,

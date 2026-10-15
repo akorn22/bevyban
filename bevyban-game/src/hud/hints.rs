@@ -2,6 +2,7 @@
 //! each on a keycap.
 
 use super::{HINT_COLOR, SMALL_FONT_SIZE};
+use crate::keymap::{Keymap, ReplayingKey, SolvingKey};
 use crate::mode::{List, Mode};
 use bevy::ecs::relationship::RelatedSpawnerCommands;
 use bevy::prelude::*;
@@ -27,14 +28,8 @@ pub fn key_hints(mode: Mode) -> &'static [(&'static str, &'static str)] {
             ("G", "levels"),
             ("Tab", "analysis"),
         ],
-        Mode::Solving => &[("Esc", "cancel")],
-        Mode::Replaying => &[
-            ("Esc", "stop"),
-            ("F", "finish"),
-            ("Space", "pause"),
-            ("+/-", "speed"),
-            ("W", "pushes only"),
-        ],
+        // From their keymaps, see `update_key_hints`.
+        Mode::Solving | Mode::Replaying => &[],
         Mode::Choosing(_) => &[],
     }
 }
@@ -75,12 +70,21 @@ pub const KEYCAP_COLOR: Color = Color::srgb(0.25, 0.25, 0.3);
 /// Shows the keys of the current mode in the bottom bar.
 pub fn update_key_hints(
     mode: Res<State<Mode>>,
-    mut shown: Local<Option<Mode>>,
+    solving: Res<Keymap<SolvingKey>>,
+    replaying: Res<Keymap<ReplayingKey>>,
+    mut shown: Local<Option<Vec<(String, &'static str)>>>,
     grid: Query<Entity, With<KeyHints>>,
     mut commands: Commands,
 ) {
-    let mode = *mode.get();
-    if *shown == Some(mode) {
+    let hints = match *mode.get() {
+        Mode::Solving => solving.hints(),
+        Mode::Replaying => replaying.hints(),
+        mode => key_hints(mode)
+            .iter()
+            .map(|&(key, action)| (key.to_string(), action))
+            .collect(),
+    };
+    if shown.as_ref() == Some(&hints) {
         return;
     }
     let Ok(grid) = grid.single() else {
@@ -91,11 +95,11 @@ pub fn update_key_hints(
         .entity(grid)
         .despawn_children()
         .with_children(|grid| {
-            for &(key, action) in key_hints(mode) {
+            for (key, action) in &hints {
                 spawn_key_hint(grid, key, action);
             }
         });
-    *shown = Some(mode);
+    *shown = Some(hints);
 }
 
 /// How far keycap text moves down, in ems, to center capitals on the cap:

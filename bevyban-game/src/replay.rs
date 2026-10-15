@@ -3,6 +3,7 @@
 
 use crate::hud::ProgressText;
 use crate::input::typed;
+use crate::keymap::{Keys, ReplayingKey};
 use crate::level::{History, StaticLevel};
 use crate::mode::{Mode, Pick, Replay};
 use crate::pick::{AfterMove, PickedBox};
@@ -142,16 +143,15 @@ pub fn play_back(
 
 /// Keys that end a replay: stop where it is, or finish it at once.
 pub fn replay_input(
-    keyboard: Res<ButtonInput<KeyCode>>,
-    keys: Res<ButtonInput<Key>>,
+    keys: Keys<ReplayingKey>,
     static_lvl: Res<StaticLevel>,
     mut history: If<ResMut<History>>,
     mut playback: If<ResMut<Playback>>,
     mut mode: ResMut<NextState<Mode>>,
 ) {
-    if keyboard.just_pressed(KeyCode::Escape) {
+    if keys.just(ReplayingKey::Stop) {
         mode.set(Mode::Playing);
-    } else if typed(&keys, 'f') {
+    } else if keys.just(ReplayingKey::Finish) {
         let rest = playback.steps.len() - playback.next;
         play_steps(
             rest,
@@ -166,22 +166,21 @@ pub fn replay_input(
 
 /// Keys that pace a replay: pause, faster, slower.
 fn replay_pace_input(
-    keyboard: Res<ButtonInput<KeyCode>>,
-    keys: Res<ButtonInput<Key>>,
+    keys: Keys<ReplayingKey>,
     mut playback: If<ResMut<Playback>>,
     mut speed: ResMut<ReplaySpeed>,
     replay: Res<State<Replay>>,
     mut next_replay: ResMut<NextState<Replay>>,
 ) {
-    if keyboard.just_pressed(KeyCode::Space) {
+    if keys.just(ReplayingKey::Pause) {
         next_replay.set(match replay.get() {
             Replay::Running => Replay::Paused,
             Replay::Paused => Replay::Running,
         });
     }
 
-    let faster = typed(&keys, '+');
-    let slower = typed(&keys, '-');
+    let faster = keys.just(ReplayingKey::Faster);
+    let slower = keys.just(ReplayingKey::Slower);
     if faster || slower {
         if faster {
             speed.faster();
@@ -222,9 +221,19 @@ pub fn play_steps(
     playback.next < playback.steps.len()
 }
 
-/// Switches between replaying every step and only the pushes.
-fn toggle_replay_steps(keys: Res<ButtonInput<Key>>, mut steps: ResMut<ReplaySteps>) {
-    if typed(&keys, 'w') {
+/// Switches between replaying every step and only the pushes. While
+/// playing, `W` does the same until the playing keys get a keymap.
+fn toggle_replay_steps(
+    mode: Res<State<Mode>>,
+    replaying: Keys<ReplayingKey>,
+    keys: Res<ButtonInput<Key>>,
+    mut steps: ResMut<ReplaySteps>,
+) {
+    let toggle = match mode.get() {
+        Mode::Replaying => replaying.just(ReplayingKey::PushesOnly),
+        _ => typed(&keys, 'w'),
+    };
+    if toggle {
         steps.toggle();
         info!("Replaying {}", steps.unit());
     }

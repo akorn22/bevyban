@@ -2,11 +2,10 @@
 //! background while `Mode::Solving`, then replayed.
 
 use crate::hud::ProgressText;
-use crate::input::typed;
+use crate::keymap::{Keys, SolvingKey};
 use crate::level::StaticLevel;
 use crate::mode::Mode;
 use crate::replay::{Playback, ReplayKind, ReplaySpeed};
-use bevy::input::keyboard::Key;
 use bevy::prelude::*;
 use bevy::tasks::futures::check_ready;
 use bevy::tasks::{AsyncComputeTaskPool, Task};
@@ -137,12 +136,8 @@ pub fn start_solving(
 }
 
 /// Escape (or the solve key again) stops a running search.
-fn cancel_solver(
-    keyboard: Res<ButtonInput<KeyCode>>,
-    keys: Res<ButtonInput<Key>>,
-    solution_task: If<Res<SolutionTask>>,
-) {
-    if keyboard.just_pressed(KeyCode::Escape) || typed(&keys, 'z') {
+fn cancel_solver(keys: Keys<SolvingKey>, solution_task: If<Res<SolutionTask>>) {
+    if keys.just(SolvingKey::Cancel) {
         info!("Cancelling solver");
         solution_task.cancel.store(true, Ordering::Relaxed);
     }
