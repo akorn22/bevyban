@@ -11,15 +11,12 @@ pub mod pick;
 pub mod replay;
 pub mod solving;
 
-use crate::chooser::{
-    Selection, chooser_input, fit_chooser, spawn_chooser, update_chooser, update_chooser_key_hints,
-    update_preview,
-};
+use crate::chooser::{ChooserPlugin, Selection};
 use crate::hud::HudPlugin;
 use crate::input::{match_input, typed};
 use crate::level::{CurrentLevel, History, LevelPlugin, StaticLevel, load_level};
 use crate::look::LookPlugin;
-use crate::mode::{Choosing, List, Mode, Pick};
+use crate::mode::{List, Mode, Pick};
 use crate::overlay::OverlayPlugin;
 use crate::pick::labels::{Labels, label_targets};
 use crate::pick::{PickPlugin, drop_pick};
@@ -45,10 +42,8 @@ fn main() {
         .add_plugins(PickPlugin)
         .add_plugins(LookPlugin)
         .add_plugins(HudPlugin)
+        .add_plugins(ChooserPlugin)
         .init_state::<Mode>()
-        .add_computed_state::<Choosing>()
-        .init_resource::<Selection>()
-        .add_systems(OnEnter(Choosing), spawn_chooser)
         .add_systems(
             Update,
             (
@@ -60,15 +55,6 @@ fn main() {
                     .before(drop_pick)
                     .after(label_targets)
                     .run_if(in_state(Mode::Playing).and_then(not(resource_exists::<Labels>))),
-                (
-                    chooser_input.before(load_level),
-                    update_chooser,
-                    update_preview,
-                    update_chooser_key_hints,
-                    fit_chooser,
-                )
-                    .chain()
-                    .run_if(in_state(Choosing)),
             ),
         )
         .run();
