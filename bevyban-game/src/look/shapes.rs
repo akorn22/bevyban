@@ -12,7 +12,7 @@ use bevy::prelude::*;
 
 /// How far a board shape stays inside its cell on each side: `of_48` 48ths
 /// of a tile (`TILE_SIZE`, the board's design size), rounded to whole pixels
-/// at the current zoom, plus the width of the line it sits inside of, if any
+/// at the current zoom, plus the width of the line it sits inside, if any
 /// (a crate's rim). See `square`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Inset {
@@ -20,7 +20,7 @@ pub struct Inset {
     pub inside: InsideOf,
 }
 
-/// The line a shape is drawn inside of, which it leaves visible.
+/// The line a shape is drawn inside, which it leaves visible.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum InsideOf {
     Nothing,
@@ -203,7 +203,7 @@ pub enum Shape {
     },
     /// One of a goal's bracket arms, see `bracket_arms`, as a child of it.
     BracketArm(usize),
-    /// A bar from the cell's center to the next cell's, as a child of the
+    /// A bar from the cell's centre to the next cell's, as a child of the
     /// cell, see `link`.
     Link(Toward),
     /// One of the dashes along a side of a square, as a child of the cell,
@@ -269,7 +269,7 @@ pub enum Toward {
     Down,
 }
 
-/// A bar `tile / 12` thick from the center of a cell to the center of the
+/// A bar `tile / 12` thick from the centre of a cell to the centre of the
 /// next one `toward`, in whole pixels.
 pub fn link(tile: f32, toward: Toward) -> PixelRect {
     let thickness = (tile / 12.0).round().max(2.0);
@@ -308,7 +308,7 @@ impl Shape {
 }
 
 /// Sizes and places every `Shape` for the tile size in `TilePixels`. World
-/// units are `TILE_SIZE` per tile, with y up and the cell's center at 0.
+/// units are `TILE_SIZE` per tile, with y up and the cell's centre at 0.
 pub fn fit_shapes(
     tile_pixels: Res<TilePixels>,
     mut shapes: Query<(Ref<Shape>, &mut Sprite, &mut Transform)>,

@@ -56,7 +56,7 @@ pub(super) fn level_caption(index: usize, level: &LevelIR) -> String {
 }
 
 /// Draws the highlighted level (the first level of a highlighted pack) in
-/// the game's colors, scaled to the preview area. Redrawn only when the
+/// the game's colours, scaled to the preview area. Redrawn only when the
 /// level or the area changes.
 pub fn update_preview(
     mode: Res<State<Mode>>,

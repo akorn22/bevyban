@@ -1,4 +1,4 @@
-//! The colors of the board, its pieces and the marks on it.
+//! The colours of the board, its pieces and the marks on it.
 
 use bevy::prelude::Color;
 
@@ -34,7 +34,7 @@ pub const CORRAL_COLOR: Color = Color::srgb_u8(0xb4, 0x8c, 0xff);
 pub const CORRAL_TINT_COLOR: Color = Color::srgba_u8(0xb4, 0x8c, 0xff, 0x29);
 /// Frozen boxes: their rings, the links between them and their badge.
 pub const FREEZE_COLOR: Color = Color::srgb_u8(0xff, 0x5a, 0x5a);
-/// Dead squares: the color of their layer, and its hatching at 55%.
+/// Dead squares: the colour of their layer, and its hatching at 55%.
 pub const DEAD_COLOR: Color = Color::srgb_u8(0xeb, 0x57, 0x57);
 pub const DEAD_HATCH_COLOR: Color = Color::srgba_u8(0xeb, 0x57, 0x57, 0x8c);
 /// The ring around a picked box and the dots where it can be pushed.

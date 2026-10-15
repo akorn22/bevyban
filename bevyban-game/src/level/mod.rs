@@ -28,7 +28,7 @@ impl Plugin for LevelPlugin {
                 Update,
                 (
                     load_level.run_if(resource_exists::<LoadLevel>),
-                    // Moves, undos and new levels all change the position.
+                    // Moves, undoes and new levels all change the position.
                     history::sync_transforms.run_if(resource_exists_and_changed::<History>),
                 ),
             );

@@ -289,7 +289,7 @@ fn highlighted<'a>(
     (index < pack.levels.len()).then_some((pack, index))
 }
 
-/// A level's title, unless it's just its number, as in many packs.
+/// A level's title, unless it's just the number, as in many packs.
 fn level_title(index: usize, level: &LevelIR) -> Option<&str> {
     level
         .title

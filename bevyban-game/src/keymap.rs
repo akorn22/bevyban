@@ -62,7 +62,7 @@ impl Keystroke {
 ///
 /// `KeyCode` is the physical key, named after its place on a US keyboard, so
 /// on other layouts it doesn't match the printed key: on a German one, `+`
-/// is `KeyCode::BracketRight`. Hence `Keystroke::Char` for keys that type.
+/// is `KeyCode::BracketRight`. Hence, `Keystroke::Char` for keys that type.
 fn types(key: &Key, c: char) -> bool {
     let Key::Character(text) = key else {
         return false;

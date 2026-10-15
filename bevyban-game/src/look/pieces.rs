@@ -26,7 +26,7 @@ const PLAYER_HEIGHT: f32 = 0.14;
 #[derive(Component)]
 pub struct GoalAt(pub Pos);
 
-/// Gives goals their colors: green with a box on them, yellow without.
+/// Gives goals their colours: green with a box on them, yellow without.
 pub fn color_goals(
     history: If<Res<History>>,
     mut goals: Query<(&GoalAt, &mut Sprite, &Children)>,
@@ -121,7 +121,7 @@ pub fn fit_player_shape(
         .expect("the player's mesh handle is valid");
 }
 
-/// The player's parts, as children of the player at its cell's center: the
+/// The player's parts, as children of the player at its cell's centre: the
 /// shadow, the side face (outline, fill), the top face (outline, fill) and
 /// the eyes, back to front.
 pub fn spawn_player_parts(player: &mut ChildSpawnerCommands, shape: &PlayerShape) {
@@ -184,8 +184,8 @@ pub fn face_player(
     }
 }
 
-/// A square with rounded corners, `half` from its center to each side, as a
-/// fan around its center.
+/// A square with rounded corners, `half` from its centre to each side, as a
+/// fan around its centre.
 fn rounded_square(half: f32, corner: f32) -> Mesh {
     const STEPS: usize = 8;
     let corner = corner.min(half);

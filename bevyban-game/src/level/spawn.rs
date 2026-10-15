@@ -168,7 +168,7 @@ fn spawn_player(
         .with_children(|player| spawn_player_parts(player, shape));
 }
 
-/// A painted spot: a tinted square with corner brackets, which `color_goals`
+/// A painted spot: a tinted square with corner brackets, which `colour_goals`
 /// turns green while a box stands on it.
 fn spawn_goal(commands: &mut RelatedSpawnerCommands<ChildOf>, grid: Grid, cell: Pos) {
     commands

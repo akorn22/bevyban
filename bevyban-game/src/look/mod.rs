@@ -1,4 +1,4 @@
-//! How the board looks: its colors, see `palette`, the shapes it is drawn
+//! How the board looks: its colours, see `palette`, the shapes it is drawn
 //! with, see `shapes`, and the pieces that change with the position, see
 //! `pieces`.
 

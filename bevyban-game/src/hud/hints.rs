@@ -65,7 +65,7 @@ pub fn update_key_hints(
     *shown = Some(hints);
 }
 
-/// How far keycap text moves down, in ems, to center capitals on the cap
+/// How far keycap text moves down, in ems, to centre capitals on the cap
 pub const KEYCAP_TEXT_DROP: f32 = 0.11;
 
 /// One cell of the key hints: a keycap and its action.
