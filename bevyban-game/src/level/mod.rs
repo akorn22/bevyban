@@ -9,7 +9,7 @@ pub use history::{BoxEntities, History, Position, StaticLevel};
 pub use loader::{LevelPack, LevelPackInfo};
 
 use crate::components::{LevelRoot, ProgressText};
-use crate::look::PlayerShape;
+use crate::look::pieces::PlayerShape;
 use crate::mode::Pick;
 use bevy::prelude::*;
 use loader::discover_level_packs_in_dir;

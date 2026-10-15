@@ -6,8 +6,9 @@
 use crate::board::{Grid, TILE_SIZE, Z_GOAL};
 use crate::components::LevelRoot;
 use crate::level::{History, StaticLevel};
-use crate::look::Shape;
-use crate::look::{FLOOR_INSET, PICK_TARGET_COLOR};
+use crate::look::palette::PICK_TARGET_COLOR;
+use crate::look::shapes::FLOOR_INSET;
+use crate::look::shapes::Shape;
 use crate::mode::{Mode, Pick, Replay};
 use crate::pick::{AfterMove, PickMark, PickedBox, PickedWith};
 use crate::replay::{Playback, ReplayKind, ReplaySpeed, ReplaySteps, play_steps};

@@ -5,7 +5,7 @@ use super::panel::Status;
 use super::{Drawn, Layer, Layers, LevelAnalysis, Pinned};
 use crate::board::{Grid, TILE_SIZE};
 use crate::level::{History, StaticLevel};
-use crate::look::DISTANCE_COLOR;
+use crate::look::palette::DISTANCE_COLOR;
 use crate::resources::TilePixels;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;

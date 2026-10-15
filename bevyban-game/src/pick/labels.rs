@@ -4,7 +4,7 @@
 
 use crate::board::{Grid, TILE_SIZE};
 use crate::level::{History, StaticLevel};
-use crate::look::{LABEL_COLOR, LABEL_TYPED_COLOR, PICK_COLOR};
+use crate::look::palette::{LABEL_COLOR, LABEL_TYPED_COLOR, PICK_COLOR};
 use crate::mode::{Mode, Pick};
 use crate::pick::mouse::Cursor;
 use crate::pick::{AfterMove, PickedBox, PickedWith};

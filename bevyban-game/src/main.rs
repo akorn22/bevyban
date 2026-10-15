@@ -19,7 +19,7 @@ use crate::chooser::{
 };
 use crate::input::{match_input, typed};
 use crate::level::{CurrentLevel, History, LevelPlugin, StaticLevel, load_level};
-use crate::look::{color_goals, face_player, fit_player_shape, fit_shapes, setup_player_shape};
+use crate::look::LookPlugin;
 use crate::mode::{Choosing, List, Mode, Pick};
 use crate::overlay::OverlayPlugin;
 use crate::pick::labels::{Labels, label_targets};
@@ -50,14 +50,12 @@ fn main() {
         .add_plugins(ReplayPlugin)
         .add_plugins(SolvingPlugin)
         .add_plugins(PickPlugin)
+        .add_plugins(LookPlugin)
         .init_resource::<TilePixels>()
         .init_state::<Mode>()
         .add_computed_state::<Choosing>()
         .init_resource::<Selection>()
-        .add_systems(
-            Startup,
-            (use_full_font, spawn_hud, spawn_camera, setup_player_shape),
-        )
+        .add_systems(Startup, (use_full_font, spawn_hud, spawn_camera))
         .add_systems(OnEnter(Choosing), spawn_chooser)
         .add_systems(
             Update,
@@ -90,8 +88,6 @@ fn main() {
                 update_solver_text,
                 scale_ui.before(fit_camera),
                 fit_camera,
-                (fit_shapes, fit_player_shape).after(fit_camera),
-                (color_goals, face_player),
                 update_level_info,
             ),
         )

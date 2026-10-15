@@ -3,10 +3,13 @@
 use super::history::{BoxEntities, History, Position, StaticLevel};
 use crate::board::{Grid, TILE_SIZE, Z_BOX, Z_FLOOR, Z_GOAL, Z_PLAYER, Z_WALL};
 use crate::components::{BoxTile, Goal, LevelRoot, Player};
-use crate::look::{
-    BOX_COLOR, BOX_FILL_INSET, BOX_FRONT_COLOR, BOX_INSET, BOX_RIM_COLOR, Edge, FLOOR_COLOR,
-    FLOOR_INSET, GOAL_COLOR, GOAL_INSET, GOAL_TINT_COLOR, GoalAt, PlayerShape, Shape, StripHeight,
-    WALL_EDGE_COLOR, WALL_FRONT_COLOR, WALL_INSET, WALL_TOP_COLOR, spawn_player_parts,
+use crate::look::palette::{
+    BOX_COLOR, BOX_FRONT_COLOR, BOX_RIM_COLOR, FLOOR_COLOR, GOAL_COLOR, GOAL_TINT_COLOR,
+    WALL_EDGE_COLOR, WALL_FRONT_COLOR, WALL_TOP_COLOR,
+};
+use crate::look::pieces::{GoalAt, PlayerShape, spawn_player_parts};
+use crate::look::shapes::{
+    BOX_FILL_INSET, BOX_INSET, Edge, FLOOR_INSET, GOAL_INSET, Shape, StripHeight, WALL_INSET,
 };
 use bevy::ecs::relationship::RelatedSpawnerCommands;
 use bevy::prelude::Visibility::Visible;

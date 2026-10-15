@@ -7,12 +7,14 @@
 
 use crate::components::HudBar;
 use crate::level::{CurrentLevel, LevelPack, LevelPacks, LoadLevel};
-use crate::look::{
-    BOX_COLOR, BOX_FILL_INSET, BOX_FRONT_COLOR, BOX_INSET, BOX_RIM_COLOR, Edge, FILLED_GOAL_COLOR,
-    FILLED_GOAL_TINT_COLOR, FLOOR_COLOR, FLOOR_INSET, GOAL_COLOR, GOAL_INSET, GOAL_TINT_COLOR,
-    PLAYER_OUTLINE_COLOR, PLAYER_SIDE_COLOR, PLAYER_TOP_COLOR, PixelRect, StripHeight,
-    WALL_EDGE_COLOR, WALL_FRONT_COLOR, WALL_INSET, WALL_TOP_COLOR, bracket_arms, player_outline,
-    square, strip,
+use crate::look::palette::{
+    BOX_COLOR, BOX_FRONT_COLOR, BOX_RIM_COLOR, FILLED_GOAL_COLOR, FILLED_GOAL_TINT_COLOR,
+    FLOOR_COLOR, GOAL_COLOR, GOAL_TINT_COLOR, PLAYER_OUTLINE_COLOR, PLAYER_SIDE_COLOR,
+    PLAYER_TOP_COLOR, WALL_EDGE_COLOR, WALL_FRONT_COLOR, WALL_TOP_COLOR,
+};
+use crate::look::shapes::{
+    BOX_FILL_INSET, BOX_INSET, Edge, FLOOR_INSET, GOAL_INSET, PixelRect, StripHeight, WALL_INSET,
+    bracket_arms, player_outline, square, strip,
 };
 use crate::mode::{Choosing, List, Mode};
 use crate::spawner::spawn_key_hint;
