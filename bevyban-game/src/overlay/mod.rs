@@ -9,13 +9,13 @@ mod freeze;
 mod matching;
 mod panel;
 
+use crate::hud::camera::TilePixels;
 use crate::input::typed;
 use crate::level::{History, StaticLevel};
 use crate::look::palette::{CORRAL_COLOR, DEAD_COLOR, DISTANCE_COLOR, FREEZE_COLOR, MATCH_COLOR};
 use crate::look::shapes::fit_shapes;
 use crate::mode::Mode;
 use crate::pick::mouse::Cursor;
-use crate::resources::TilePixels;
 use bevy::input::keyboard::Key;
 use bevy::prelude::*;
 use bevyban_core::{MoveState, Pos};

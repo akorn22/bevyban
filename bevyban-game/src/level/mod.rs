@@ -8,7 +8,8 @@ pub mod spawn;
 pub use history::{BoxEntities, History, Position, StaticLevel};
 pub use loader::{LevelPack, LevelPackInfo};
 
-use crate::components::{LevelRoot, ProgressText};
+use crate::components::LevelRoot;
+use crate::hud::ProgressText;
 use crate::look::pieces::PlayerShape;
 use crate::mode::Pick;
 use bevy::prelude::*;

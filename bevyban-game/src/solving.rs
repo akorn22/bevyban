@@ -1,7 +1,7 @@
 //! Solving: a search for a solution of the current position, run in the
 //! background while `Mode::Solving`, then replayed.
 
-use crate::components::ProgressText;
+use crate::hud::ProgressText;
 use crate::input::typed;
 use crate::level::StaticLevel;
 use crate::mode::Mode;

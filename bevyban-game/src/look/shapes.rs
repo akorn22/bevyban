@@ -7,7 +7,7 @@
 //! both use, so gaps and lines are equally wide everywhere.
 
 use crate::board::TILE_SIZE;
-use crate::resources::TilePixels;
+use crate::hud::camera::TilePixels;
 use bevy::prelude::*;
 
 /// How far a board shape stays inside its cell on each side: `of_48` 48ths

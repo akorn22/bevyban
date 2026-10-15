@@ -7,8 +7,8 @@ use super::palette::{
 };
 use super::shapes::player_outline;
 use crate::board::TILE_SIZE;
+use crate::hud::camera::TilePixels;
 use crate::level::{History, StaticLevel};
-use crate::resources::TilePixels;
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;

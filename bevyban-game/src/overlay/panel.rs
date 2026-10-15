@@ -7,13 +7,12 @@ use super::distances::distances_status;
 use super::freeze::frozen_boxes_status;
 use super::matching::matching_status;
 use super::{Layer, Layers, LevelAnalysis, PositionAnalysis};
-use crate::components::HudBar;
-use crate::level::History;
-use crate::spawner::KEYCAP_TEXT_DROP;
-use crate::ui::{
-    BAR_COLOR, BOTTOM_BAR_HEIGHT, FONT_SIZE, HINT_COLOR, KEY_COLOR, KEYCAP_COLOR, RIGHT_PANEL_GAP,
-    SMALL_FONT_SIZE, TOP_BAR_HEIGHT,
+use crate::hud::hints::{KEY_COLOR, KEYCAP_COLOR, KEYCAP_TEXT_DROP};
+use crate::hud::{
+    BAR_COLOR, BOTTOM_BAR_HEIGHT, FONT_SIZE, HINT_COLOR, HudBar, RIGHT_PANEL_GAP, SMALL_FONT_SIZE,
+    TOP_BAR_HEIGHT,
 };
+use crate::level::History;
 use bevy::prelude::*;
 
 /// The side panel's root.

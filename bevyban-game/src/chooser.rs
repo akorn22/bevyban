@@ -5,7 +5,8 @@
 //! entities for the rows that fit and fills them with the part of the list
 //! scrolled into view.
 
-use crate::components::HudBar;
+use crate::hud::hints::{chooser_key_hints, spawn_key_hint};
+use crate::hud::{FONT_SIZE, HINT_COLOR, HudBar, SEPARATOR, SMALL_FONT_SIZE, author_without_title};
 use crate::level::{CurrentLevel, LevelPack, LevelPacks, LoadLevel};
 use crate::look::palette::{
     BOX_COLOR, BOX_FRONT_COLOR, BOX_RIM_COLOR, FILLED_GOAL_COLOR, FILLED_GOAL_TINT_COLOR,
@@ -17,10 +18,6 @@ use crate::look::shapes::{
     bracket_arms, player_outline, square, strip,
 };
 use crate::mode::{Choosing, List, Mode};
-use crate::spawner::spawn_key_hint;
-use crate::ui::{
-    FONT_SIZE, HINT_COLOR, SEPARATOR, SMALL_FONT_SIZE, author_without_title, chooser_key_hints,
-};
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::prelude::*;

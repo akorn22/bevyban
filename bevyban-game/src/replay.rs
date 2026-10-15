@@ -1,7 +1,7 @@
 //! Replays: steps played back one at a time, from a solver's solution or a
 //! move picked on the board.
 
-use crate::components::ProgressText;
+use crate::hud::ProgressText;
 use crate::input::typed;
 use crate::level::{History, StaticLevel};
 use crate::mode::{Mode, Pick, Replay};

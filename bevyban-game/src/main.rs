@@ -1,6 +1,7 @@
 pub mod board;
 pub mod chooser;
 pub mod components;
+pub mod hud;
 pub mod input;
 pub mod level;
 pub mod look;
@@ -8,15 +9,13 @@ pub mod mode;
 pub mod overlay;
 pub mod pick;
 pub mod replay;
-pub mod resources;
 pub mod solving;
-pub mod spawner;
-pub mod ui;
 
 use crate::chooser::{
     Selection, chooser_input, fit_chooser, spawn_chooser, update_chooser, update_chooser_key_hints,
     update_preview,
 };
+use crate::hud::HudPlugin;
 use crate::input::{match_input, typed};
 use crate::level::{CurrentLevel, History, LevelPlugin, StaticLevel, load_level};
 use crate::look::LookPlugin;
@@ -25,13 +24,7 @@ use crate::overlay::OverlayPlugin;
 use crate::pick::labels::{Labels, label_targets};
 use crate::pick::{PickPlugin, drop_pick};
 use crate::replay::ReplayPlugin;
-use crate::resources::TilePixels;
-use crate::solving::{SolverSettings, SolvingPlugin, check_for_solution, start_solving};
-use crate::spawner::{spawn_camera, spawn_hud};
-use crate::ui::{
-    fit_camera, scale_ui, update_hud, update_key_hints, update_level_info, update_replay_text,
-    update_solver_progress, update_solver_text,
-};
+use crate::solving::{SolverSettings, SolvingPlugin, start_solving};
 use bevy::input::keyboard::Key;
 use bevy::prelude::*;
 
@@ -51,11 +44,10 @@ fn main() {
         .add_plugins(SolvingPlugin)
         .add_plugins(PickPlugin)
         .add_plugins(LookPlugin)
-        .init_resource::<TilePixels>()
+        .add_plugins(HudPlugin)
         .init_state::<Mode>()
         .add_computed_state::<Choosing>()
         .init_resource::<Selection>()
-        .add_systems(Startup, (use_full_font, spawn_hud, spawn_camera))
         .add_systems(OnEnter(Choosing), spawn_chooser)
         .add_systems(
             Update,
@@ -68,12 +60,6 @@ fn main() {
                     .before(drop_pick)
                     .after(label_targets)
                     .run_if(in_state(Mode::Playing).and_then(not(resource_exists::<Labels>))),
-                // Before the result check, so the final status isn't
-                // overwritten by the last progress report.
-                update_solver_progress
-                    .before(check_for_solution)
-                    .run_if(in_state(Mode::Solving)),
-                update_replay_text.run_if(in_state(Mode::Replaying)),
                 (
                     chooser_input.before(load_level),
                     update_chooser,
@@ -83,12 +69,6 @@ fn main() {
                 )
                     .chain()
                     .run_if(in_state(Choosing)),
-                update_key_hints,
-                update_hud,
-                update_solver_text,
-                scale_ui.before(fit_camera),
-                fit_camera,
-                update_level_info,
             ),
         )
         .run();
@@ -165,16 +145,4 @@ fn player_input(
     if let Some((kind, next)) = history.current().step(&static_lvl, direction) {
         history.push(kind, next, true);
     }
-}
-
-/// Fira Code 6.2 (OFL-1.1, see `assets/fonts`). Bevy's built-in font only
-/// covers ASCII, so names like "François" in the level packs would show as
-/// "Fran?ois".
-const FONT: &[u8] = include_bytes!("../assets/fonts/FiraCode-Medium.ttf");
-
-/// Puts `FONT` in place of Bevy's default font, which all text here uses.
-fn use_full_font(mut fonts: ResMut<Assets<Font>>) {
-    fonts
-        .insert(AssetId::default(), Font::from_bytes(FONT.to_vec()))
-        .expect("the default font handle can be replaced");
 }

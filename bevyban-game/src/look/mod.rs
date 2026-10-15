@@ -6,7 +6,7 @@ pub mod palette;
 pub mod pieces;
 pub mod shapes;
 
-use crate::ui::fit_camera;
+use crate::hud::camera::fit_camera;
 use bevy::prelude::*;
 use pieces::{color_goals, face_player, fit_player_shape, setup_player_shape};
 use shapes::fit_shapes;

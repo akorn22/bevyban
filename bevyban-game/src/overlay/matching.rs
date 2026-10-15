@@ -4,11 +4,11 @@
 use super::panel::Status;
 use super::{Drawn, Layer, Layers, Pinned, PositionAnalysis};
 use crate::board::{Grid, TILE_SIZE};
+use crate::hud::SMALL_FONT_SIZE;
+use crate::hud::camera::TilePixels;
+use crate::hud::hints::KEYCAP_TEXT_DROP;
 use crate::level::StaticLevel;
 use crate::look::palette::{LABEL_COLOR, MATCH_COLOR, MATCH_FRAME_COLOR};
-use crate::resources::TilePixels;
-use crate::spawner::KEYCAP_TEXT_DROP;
-use crate::ui::SMALL_FONT_SIZE;
 use bevy::gizmos::config::{GizmoConfigGroup, GizmoConfigStore, GizmoLineStyle};
 use bevy::prelude::*;
 use bevyban_core::Pos;

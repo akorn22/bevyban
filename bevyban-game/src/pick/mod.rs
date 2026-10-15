@@ -7,13 +7,13 @@ pub mod mouse;
 
 use crate::board::{Grid, TILE_SIZE, Z_BOX, Z_GOAL};
 use crate::components::LevelRoot;
+use crate::hud::camera::fit_camera;
 use crate::input::{arrow_input, match_input};
 use crate::level::{History, StaticLevel};
 use crate::look::palette::PICK_COLOR;
 use crate::look::shapes::{PICK_DOT_INSET, PICK_OUTLINE_INSET, Shape};
 use crate::mode::{Mode, Pick};
 use crate::replay::{Playback, ReplayKind, ReplaySpeed, play_back, replay_input};
-use crate::ui::fit_camera;
 use bevy::input::keyboard::Key;
 use bevy::prelude::*;
 use bevyban_core::{Direction, MoveState, Pos};
