@@ -4,10 +4,10 @@
 //! Bindings live in a `Keymap` resource built from a `Preset`, so they can
 //! change at run time; hint labels are made from whatever keys are bound.
 
-use crate::input::typed;
 use crate::overlay::Layer;
 use bevy::ecs::system::SystemParam;
-use bevy::input::keyboard::Key;
+use bevy::input::ButtonState;
+use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::prelude::*;
 use bevyban_core::Direction;
 
@@ -21,7 +21,8 @@ impl Plugin for KeymapPlugin {
             .insert_resource(Keymap::<PickedKey>::new(preset))
             .insert_resource(Keymap::<LabelsKey>::new(preset))
             .insert_resource(Keymap::<SolvingKey>::new(preset))
-            .insert_resource(Keymap::<ReplayingKey>::new(preset));
+            .insert_resource(Keymap::<ReplayingKey>::new(preset))
+            .insert_resource(Keymap::<ChoosingKey>::new(preset));
     }
 }
 
@@ -29,7 +30,7 @@ impl Plugin for KeymapPlugin {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Keystroke {
     /// The key that types this character on the current layout, in either
-    /// case, see `typed`.
+    /// case, see `types`.
     Char(char),
     /// A key by its place on the keyboard, for keys that don't type.
     Code(KeyCode),
@@ -56,16 +57,49 @@ impl Keystroke {
     }
 }
 
+/// Whether `key` types `c`. Letters match in either case, so Shift and Caps
+/// Lock don't matter.
+///
+/// `KeyCode` is the physical key, named after its place on a US keyboard, so
+/// on other layouts it doesn't match the printed key: on a German one, `+`
+/// is `KeyCode::BracketRight`. Hence `Keystroke::Char` for keys that type.
+fn types(key: &Key, c: char) -> bool {
+    let Key::Character(text) = key else {
+        return false;
+    };
+    let mut chars = text.chars();
+    chars
+        .next()
+        .is_some_and(|typed| typed.eq_ignore_ascii_case(&c))
+        && chars.next().is_none()
+}
+
 /// A key bound to an action.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Binding<A> {
     pub key: Keystroke,
     pub action: A,
+    /// Whether holding the key repeats the action, at the system's key
+    /// repeat rate; see `Keys::presses`.
+    pub repeats: bool,
 }
 
 /// Shorthand for the binding tables.
 const fn bind<A>(key: Keystroke, action: A) -> Binding<A> {
-    Binding { key, action }
+    Binding {
+        key,
+        action,
+        repeats: false,
+    }
+}
+
+/// A binding whose action repeats while the key is held.
+const fn held<A>(key: Keystroke, action: A) -> Binding<A> {
+    Binding {
+        key,
+        action,
+        repeats: true,
+    }
 }
 
 /// A set of default bindings. Only today's keys for now; a settings page
@@ -89,6 +123,12 @@ pub trait Actions: Copy + Eq + Send + Sync + 'static {
     const ROWS: &'static [Row<Self>];
 
     fn bindings(preset: Preset) -> Vec<Binding<Self>>;
+
+    /// Whether `self` and `other` never work at the same time, so they may
+    /// share a key.
+    fn apart(self, _other: Self) -> bool {
+        false
+    }
 }
 
 /// The keys bound to the actions `A`.
@@ -145,6 +185,7 @@ impl<A: Actions> Keymap<A> {
 /// The keymaps of all contexts, e.g. for the hint bar.
 #[derive(SystemParam)]
 pub struct Keymaps<'w> {
+    pub choosing: Res<'w, Keymap<ChoosingKey>>,
     pub playing: Res<'w, Keymap<PlayingKey>>,
     pub overlay: Res<'w, Keymap<OverlayKey>>,
     pub picked: Res<'w, Keymap<PickedKey>>,
@@ -214,13 +255,37 @@ fn end_run(run: &mut Vec<char>, parts: &mut Vec<String>) {
 
 /// The actions of context `A` whose keys were just pressed.
 #[derive(SystemParam)]
-pub struct Keys<'w, A: Actions> {
+pub struct Keys<'w, 's, A: Actions> {
     typed: Res<'w, ButtonInput<Key>>,
     codes: Res<'w, ButtonInput<KeyCode>>,
+    events: MessageReader<'w, 's, KeyboardInput>,
     keymap: Res<'w, Keymap<A>>,
 }
 
-impl<A: Actions> Keys<'_, A> {
+impl<A: Actions> Keys<'_, '_, A> {
+    /// The actions of the keys pressed since this was last called, in the
+    /// order they were pressed, including the repeats of held keys bound
+    /// with `held`. Unlike `just` and `pressed`, this sees several presses
+    /// in one frame, and presses queued while the system didn't run.
+    pub fn presses(&mut self) -> Vec<A> {
+        let mut actions = Vec::new();
+        for event in self.events.read() {
+            if event.state != ButtonState::Pressed {
+                continue;
+            }
+            for binding in &self.keymap.bindings {
+                let matches = match binding.key {
+                    Keystroke::Char(c) => types(&event.logical_key, c),
+                    Keystroke::Code(code) => event.key_code == code,
+                };
+                if matches && (binding.repeats || !event.repeat) {
+                    actions.push(binding.action);
+                }
+            }
+        }
+        actions
+    }
+
     /// Whether a key bound to `action` was just pressed.
     pub fn just(&self, action: A) -> bool {
         self.keymap
@@ -241,7 +306,7 @@ impl<A: Actions> Keys<'_, A> {
 
     fn struck(&self, key: Keystroke) -> bool {
         match key {
-            Keystroke::Char(c) => typed(&self.typed, c),
+            Keystroke::Char(c) => self.typed.get_just_pressed().any(|key| types(key, c)),
             Keystroke::Code(code) => self.codes.just_pressed(code),
         }
     }
@@ -461,6 +526,115 @@ impl Actions for LabelsKey {
     }
 }
 
+/// While the overlay lists packs or levels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChoosingKey {
+    Up,
+    Down,
+    PageUp,
+    PageDown,
+    First,
+    Last,
+    /// A digit of the number to go to.
+    Digit(u8),
+    /// Open the highlighted pack.
+    Open,
+    /// Play the highlighted level.
+    Play,
+    /// Take back a digit, or go from the levels back to the packs.
+    Erase,
+    /// Forget the number typed, or close the overlay.
+    Close,
+    Packs,
+    Levels,
+}
+
+impl Actions for ChoosingKey {
+    // Home, End and Backspace aren't shown.
+    const ROWS: &'static [Row<Self>] = &[
+        Row {
+            text: "open",
+            actions: &[Self::Open],
+        },
+        Row {
+            text: "play",
+            actions: &[Self::Play],
+        },
+        Row {
+            text: "close",
+            actions: &[Self::Close],
+        },
+        Row {
+            text: "move",
+            actions: &[Self::Down, Self::Up],
+        },
+        Row {
+            text: "page",
+            actions: &[Self::PageUp, Self::PageDown],
+        },
+        Row {
+            text: "go to",
+            actions: &[
+                Self::Digit(0),
+                Self::Digit(1),
+                Self::Digit(2),
+                Self::Digit(3),
+                Self::Digit(4),
+                Self::Digit(5),
+                Self::Digit(6),
+                Self::Digit(7),
+                Self::Digit(8),
+                Self::Digit(9),
+            ],
+        },
+        Row {
+            text: "levels",
+            actions: &[Self::Levels],
+        },
+        Row {
+            text: "packs",
+            actions: &[Self::Packs],
+        },
+    ];
+
+    fn bindings(Preset::Standard: Preset) -> Vec<Binding<Self>> {
+        use Keystroke::{Char, Code};
+        let mut bindings = vec![
+            held(Code(KeyCode::ArrowDown), Self::Down),
+            held(Code(KeyCode::ArrowUp), Self::Up),
+            held(Char('j'), Self::Down),
+            held(Char('k'), Self::Up),
+            held(Code(KeyCode::PageUp), Self::PageUp),
+            held(Code(KeyCode::PageDown), Self::PageDown),
+            held(Code(KeyCode::Home), Self::First),
+            held(Code(KeyCode::End), Self::Last),
+        ];
+        // Held digits don't repeat: "1111" by accident is no help.
+        for (c, digit) in ('0'..='9').zip(0..) {
+            bindings.push(bind(Char(c), Self::Digit(digit)));
+        }
+        bindings.extend([
+            bind(Code(KeyCode::Enter), Self::Open),
+            bind(Code(KeyCode::NumpadEnter), Self::Open),
+            bind(Code(KeyCode::Enter), Self::Play),
+            bind(Code(KeyCode::NumpadEnter), Self::Play),
+            bind(Code(KeyCode::Escape), Self::Close),
+            bind(Code(KeyCode::Backspace), Self::Erase),
+            bind(Char('p'), Self::Packs),
+            bind(Char('g'), Self::Levels),
+        ]);
+        bindings
+    }
+
+    /// Packs open, levels play.
+    fn apart(self, other: Self) -> bool {
+        matches!(
+            (self, other),
+            (Self::Open, Self::Play) | (Self::Play, Self::Open)
+        )
+    }
+}
+
 /// While a search runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SolvingKey {
@@ -537,11 +711,12 @@ impl Actions for ReplayingKey {
 #[cfg(test)]
 mod tests {
     use super::{
-        Actions, Keymap, Keystroke, LabelsKey, OverlayKey, PickedKey, PlayingKey, Preset,
-        ReplayingKey, SolvingKey, join_labels,
+        Actions, ChoosingKey, Keymap, Keystroke, LabelsKey, OverlayKey, PickedKey, PlayingKey,
+        Preset, ReplayingKey, SolvingKey, join_labels, types,
     };
     use crate::overlay::Layer;
     use crate::pick::labels::ALPHABET;
+    use bevy::input::keyboard::Key;
 
     /// No key does two things in one context.
     fn assert_no_key_twice<A: Actions + std::fmt::Debug>() {
@@ -549,7 +724,11 @@ mod tests {
             let bindings = A::bindings(preset);
             for (i, a) in bindings.iter().enumerate() {
                 for b in &bindings[i + 1..] {
-                    assert_ne!(a.key, b.key, "{:?} is bound twice in {preset:?}", a.key);
+                    assert!(
+                        a.key != b.key || a.action.apart(b.action),
+                        "{:?} is bound twice in {preset:?}",
+                        a.key
+                    );
                 }
             }
         }
@@ -563,6 +742,7 @@ mod tests {
         assert_no_key_twice::<LabelsKey>();
         assert_no_key_twice::<SolvingKey>();
         assert_no_key_twice::<ReplayingKey>();
+        assert_no_key_twice::<ChoosingKey>();
     }
 
     #[test]
@@ -587,6 +767,34 @@ mod tests {
     fn nudges_show_as_one_keycap() {
         let hints = Keymap::<PickedKey>::new(Preset::Standard).hints();
         assert_eq!(hints[0], ("←↓↑→/HJKL".to_string(), "nudge"));
+    }
+
+    #[test]
+    fn matches_the_typed_character() {
+        assert!(types(&Key::Character("+".into()), '+'));
+        assert!(!types(&Key::Character("+".into()), '-'));
+        assert!(!types(&Key::Space, ' '));
+    }
+
+    /// Shortcuts still work with Shift or Caps Lock.
+    #[test]
+    fn letters_ignore_case() {
+        assert!(types(&Key::Character("Z".into()), 'z'));
+        assert!(types(&Key::Character("z".into()), 'z'));
+    }
+
+    #[test]
+    fn chooser_hints_show_ranges_and_pairs() {
+        let hints = Keymap::<ChoosingKey>::new(Preset::Standard).hints();
+        let keys = |text| {
+            hints
+                .iter()
+                .find(|(_, t)| *t == text)
+                .map(|(k, _)| k.as_str())
+        };
+        assert_eq!(keys("open"), Some("Enter"));
+        assert_eq!(keys("page"), Some("PgUp/PgDn"));
+        assert_eq!(keys("go to"), Some("0-9"));
     }
 
     #[test]

@@ -1,7 +1,6 @@
 pub mod board;
 pub mod chooser;
 pub mod hud;
-pub mod input;
 pub mod keymap;
 pub mod level;
 pub mod look;

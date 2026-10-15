@@ -4,12 +4,11 @@
 pub mod list;
 pub mod preview;
 
-use crate::hud::hints::{chooser_key_hints, spawn_key_hint};
+use crate::hud::hints::spawn_key_hint;
 use crate::hud::{FONT_SIZE, HINT_COLOR, HudBar, SMALL_FONT_SIZE};
+use crate::keymap::{ChoosingKey, Keymap, Keys};
 use crate::level::{CurrentLevel, LevelPack, LevelPacks, LoadLevel, load_level};
 use crate::mode::{Choosing, List, Mode};
-use bevy::input::ButtonState;
-use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::prelude::*;
 use bevyban_core::LevelIR;
 use bevyban_core::level::{Occupant, Tile};
@@ -241,6 +240,7 @@ pub fn fit_chooser(
 /// Shows the keys of the open list at the bottom of the panel.
 pub fn update_chooser_key_hints(
     mode: Res<State<Mode>>,
+    keymap: Res<Keymap<ChoosingKey>>,
     grid: Query<Entity, With<ChooserKeyHints>>,
     mut shown: Local<Option<(Entity, List)>>,
     mut commands: Commands,
@@ -262,7 +262,12 @@ pub fn update_chooser_key_hints(
         .entity(grid)
         .despawn_children()
         .with_children(|grid| {
-            for &(key, action) in chooser_key_hints(list) {
+            // Each list has its own way in and its own way across.
+            let hints = keymap.hints_where(|action| match list {
+                List::Packs => !matches!(action, ChoosingKey::Play | ChoosingKey::Packs),
+                List::Levels => !matches!(action, ChoosingKey::Open | ChoosingKey::Levels),
+            });
+            for (key, action) in &hints {
                 spawn_key_hint(grid, key, action);
             }
         });
@@ -300,27 +305,11 @@ fn box_count(level: &LevelIR) -> usize {
         .count()
 }
 
-/// A move through the list: steps, or to an end.
-enum Step {
-    Up(usize),
-    Down(usize),
-    First,
-    Last,
-}
-
-/// What a key press in the overlay does to the cursor.
-enum Press {
-    Step(Step),
-    Digit(usize),
-}
-
 /// Moving through the lists, opening a pack, playing a level, closing.
 /// Movement keys repeat while held, at the system's key repeat rate.
 #[allow(clippy::too_many_arguments)]
 pub fn chooser_input(
-    keyboard: Res<ButtonInput<KeyCode>>,
-    keys: Res<ButtonInput<Key>>,
-    mut key_events: MessageReader<KeyboardInput>,
+    mut keys: Keys<ChoosingKey>,
     mode: Res<State<Mode>>,
     mut next_mode: ResMut<NextState<Mode>>,
     mut selection: ResMut<Selection>,
@@ -334,16 +323,22 @@ pub fn chooser_input(
     };
     // Presses from before the overlay opened or the list changed are still
     // queued, e.g. the arrow that last moved the player.
-    let fresh = mode.is_changed();
+    let presses = keys.presses();
+    let presses = if mode.is_changed() {
+        Vec::new()
+    } else {
+        presses
+    };
+    let pressed = |action| presses.contains(&action);
 
     // Esc and Backspace first undo a typed number.
-    if keyboard.just_pressed(KeyCode::Escape) {
+    if pressed(ChoosingKey::Close) {
         if selection.go_to.take().is_none() {
             next_mode.set(Mode::Playing);
         }
         return;
     }
-    let backspace = keyboard.just_pressed(KeyCode::Backspace);
+    let backspace = pressed(ChoosingKey::Erase);
     let had_go_to = selection.go_to.is_some();
     if backspace && let Some(n) = selection.go_to {
         selection.go_to = Some(n / 10).filter(|&n| n > 0);
@@ -359,29 +354,6 @@ pub fn chooser_input(
     };
     let page = selection.visible.max(1);
 
-    let presses: Vec<Press> = key_events
-        .read()
-        .filter(|event| event.state == ButtonState::Pressed && !fresh)
-        .filter_map(|event| match (&event.key_code, &event.logical_key) {
-            (KeyCode::ArrowUp, _) => Some(Press::Step(Step::Up(1))),
-            (KeyCode::ArrowDown, _) => Some(Press::Step(Step::Down(1))),
-            (KeyCode::PageUp, _) => Some(Press::Step(Step::Up(page))),
-            (KeyCode::PageDown, _) => Some(Press::Step(Step::Down(page))),
-            (KeyCode::Home, _) => Some(Press::Step(Step::First)),
-            (KeyCode::End, _) => Some(Press::Step(Step::Last)),
-            (_, Key::Character(c)) if c.eq_ignore_ascii_case("k") => Some(Press::Step(Step::Up(1))),
-            (_, Key::Character(c)) if c.eq_ignore_ascii_case("j") => {
-                Some(Press::Step(Step::Down(1)))
-            }
-            // Held digits don't repeat: "1111" by accident is no help.
-            (_, Key::Character(c)) if !event.repeat => {
-                let digit = c.parse::<usize>().ok().filter(|_| c.len() == 1)?;
-                Some(Press::Digit(digit))
-            }
-            _ => None,
-        })
-        .collect();
-
     let Selection {
         pack, level, go_to, ..
     } = &mut *selection;
@@ -389,29 +361,30 @@ pub fn chooser_input(
         List::Packs => pack,
         List::Levels => level,
     };
-    for press in presses {
-        match press {
-            Press::Step(step) => {
-                *go_to = None;
-                *cursor = match step {
-                    Step::Up(n) => cursor.saturating_sub(n),
-                    Step::Down(n) => *cursor + n,
-                    Step::First => 0,
-                    Step::Last => len.saturating_sub(1),
-                };
+    for &press in &presses {
+        let moved = match press {
+            ChoosingKey::Up => cursor.saturating_sub(1),
+            ChoosingKey::Down => *cursor + 1,
+            ChoosingKey::PageUp => cursor.saturating_sub(page),
+            ChoosingKey::PageDown => *cursor + page,
+            ChoosingKey::First => 0,
+            ChoosingKey::Last => len.saturating_sub(1),
+            ChoosingKey::Digit(digit) => {
+                *go_to = type_digit(*go_to, digit.into(), len);
+                continue;
             }
-            Press::Digit(digit) => *go_to = type_digit(*go_to, digit, len),
-        }
+            _ => continue,
+        };
+        *go_to = None;
+        *cursor = moved;
     }
     if let Some(n) = *go_to {
         *cursor = n - 1;
     }
     *cursor = (*cursor).min(len.saturating_sub(1));
 
-    let enter = keyboard.any_just_pressed([KeyCode::Enter, KeyCode::NumpadEnter]);
-    let typed = |c: char| crate::input::typed(&keys, c);
     match shown {
-        List::Packs if enter || typed('g') => {
+        List::Packs if pressed(ChoosingKey::Open) || pressed(ChoosingKey::Levels) => {
             // Back in the current pack, start at the current level.
             selection.level = match current.as_deref() {
                 Some(current) if current.pack == selection.pack => current.level,
@@ -420,10 +393,10 @@ pub fn chooser_input(
             next_mode.set(selection.switch(List::Levels));
         }
         // Backspace with a typed number only removed a digit.
-        List::Levels if typed('p') || (backspace && !had_go_to) => {
+        List::Levels if pressed(ChoosingKey::Packs) || (backspace && !had_go_to) => {
             next_mode.set(selection.switch(List::Packs));
         }
-        List::Levels if enter && len > 0 => {
+        List::Levels if pressed(ChoosingKey::Play) && len > 0 => {
             commands.insert_resource(LoadLevel {
                 pack: selection.pack,
                 level: selection.level,

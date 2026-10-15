@@ -3,7 +3,7 @@
 
 use super::{HINT_COLOR, SMALL_FONT_SIZE};
 use crate::keymap::{Keymaps, LabelsKey};
-use crate::mode::{List, Mode, Pick};
+use crate::mode::{Mode, Pick};
 use crate::pick::labels::Labels;
 use bevy::ecs::relationship::RelatedSpawnerCommands;
 use bevy::prelude::*;
@@ -12,39 +12,7 @@ use bevy::prelude::*;
 #[derive(Component)]
 pub struct KeyHints;
 
-/// `(key, action)` pairs shown in the bottom bar in `mode`, laid out in
-/// `KEY_HINT_ROWS` rows of `KEY_HINT_COLUMNS`. The chooser overlay shows its
-/// own, see `chooser_key_hints`.
-pub fn key_hints(mode: Mode) -> &'static [(&'static str, &'static str)] {
-    match mode {
-        // From their keymaps, see `update_key_hints`.
-        Mode::Playing | Mode::Solving | Mode::Replaying => &[],
-        Mode::Choosing(_) => &[],
-    }
-}
-
-/// `(key, action)` pairs shown in the chooser overlay for `list`.
-pub fn chooser_key_hints(list: List) -> &'static [(&'static str, &'static str)] {
-    match list {
-        List::Packs => &[
-            ("Enter", "open"),
-            ("Esc", "close"),
-            ("j/k", "move"),
-            ("PgUp/Dn", "page"),
-            ("0-9", "go to"),
-            ("G", "levels"),
-        ],
-        List::Levels => &[
-            ("Enter", "play"),
-            ("Esc", "close"),
-            ("j/k", "move"),
-            ("PgUp/Dn", "page"),
-            ("0-9", "go to"),
-            ("P", "packs"),
-        ],
-    }
-}
-
+/// The bottom bar lays its hints out in `KEY_HINT_ROWS` rows of this many.
 pub const KEY_HINT_COLUMNS: u16 = 5;
 
 /// Fixed, so the bottom bar keeps its height when the hints change.
@@ -76,10 +44,8 @@ pub fn update_key_hints(
         Mode::Playing => [keymaps.playing.hints(), keymaps.overlay.hints()].concat(),
         Mode::Solving => keymaps.solving.hints(),
         Mode::Replaying => keymaps.replaying.hints(),
-        mode => key_hints(mode)
-            .iter()
-            .map(|&(key, action)| (key.to_string(), action))
-            .collect(),
+        // The overlay shows its own, see `update_chooser_key_hints`.
+        Mode::Choosing(_) => Vec::new(),
     };
     if shown.as_ref() == Some(&hints) {
         return;
