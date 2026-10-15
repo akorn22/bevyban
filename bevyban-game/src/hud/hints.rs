@@ -2,8 +2,9 @@
 //! each on a keycap.
 
 use super::{HINT_COLOR, SMALL_FONT_SIZE};
-use crate::keymap::Keymaps;
-use crate::mode::{List, Mode};
+use crate::keymap::{Keymaps, LabelsKey};
+use crate::mode::{List, Mode, Pick};
+use crate::pick::labels::Labels;
 use bevy::ecs::relationship::RelatedSpawnerCommands;
 use bevy::prelude::*;
 
@@ -55,15 +56,23 @@ pub const KEY_COLOR: Color = Color::srgb(0.95, 0.95, 0.95);
 
 pub const KEYCAP_COLOR: Color = Color::srgb(0.25, 0.25, 0.3);
 
-/// Shows the keys of the current mode in the bottom bar.
+/// Shows the keys that work right now in the bottom bar.
 pub fn update_key_hints(
     mode: Res<State<Mode>>,
     keymaps: Keymaps,
+    pick: Option<Res<State<Pick>>>,
+    labels: Option<Res<Labels>>,
     mut shown: Local<Option<Vec<(String, &'static str)>>>,
     grid: Query<Entity, With<KeyHints>>,
     mut commands: Commands,
 ) {
+    let box_picked = pick.is_some_and(|pick| *pick.get() == Pick::Box);
     let hints = match *mode.get() {
+        // Letters type labels, and nudges wait for a picked box.
+        Mode::Playing if labels.is_some() => keymaps
+            .labels
+            .hints_where(|action| box_picked || !matches!(action, LabelsKey::Nudge(_))),
+        Mode::Playing if box_picked => keymaps.picked.hints(),
         Mode::Playing => [keymaps.playing.hints(), keymaps.overlay.hints()].concat(),
         Mode::Solving => keymaps.solving.hints(),
         Mode::Replaying => keymaps.replaying.hints(),

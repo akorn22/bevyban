@@ -6,7 +6,7 @@ use crate::board::{Grid, TILE_SIZE};
 use crate::hud::FONT_SIZE;
 use crate::hud::camera::TilePixels;
 use crate::hud::hints::KEYCAP_TEXT_DROP;
-use crate::keymap::{Keys, PlayingKey};
+use crate::keymap::{Keys, LabelsKey, PlayingKey};
 use crate::level::{History, StaticLevel};
 use crate::look::palette::{LABEL_COLOR, LABEL_TYPED_COLOR, PICK_COLOR};
 use crate::mode::{Mode, Pick};
@@ -21,7 +21,7 @@ use bevyban_solver::pathing::pushable_boxes;
 /// The letters labels are made of: the home row first, then the top row,
 /// both without the letters that mean something else. `f` closes the labels,
 /// and `y` and `z` swap places between QWERTY and QWERTZ.
-const ALPHABET: [char; 17] = [
+pub const ALPHABET: [char; 17] = [
     'a', 's', 'd', 'g', 'h', 'j', 'k', 'l', 'q', 'w', 'e', 'r', 't', 'u', 'i', 'o', 'p',
 ];
 
@@ -146,7 +146,7 @@ pub fn start_hints(keys: Keys<PlayingKey>, mut pick: ResMut<NextState<Pick>>) {
 /// `F` closes the labels altogether.
 #[allow(clippy::too_many_arguments)]
 pub fn type_label(
-    keyboard: Res<ButtonInput<KeyCode>>,
+    label_keys: Keys<LabelsKey>,
     keys: Res<ButtonInput<Key>>,
     static_lvl: Res<StaticLevel>,
     history: Res<History>,
@@ -158,24 +158,24 @@ pub fn type_label(
     mut mode: ResMut<NextState<Mode>>,
     mut commands: Commands,
 ) {
-    let leaving = *picking.get() == Pick::Boxes && keyboard.just_pressed(KeyCode::Escape);
-    if leaving || crate::input::typed(&keys, 'f') {
+    // Back from a box's targets is `drop_pick`'s.
+    let leaving = *picking.get() == Pick::Boxes && label_keys.just(LabelsKey::Back);
+    if leaving || label_keys.just(LabelsKey::Close) {
         pick.set(Pick::Nothing);
         return;
     }
+    if label_keys.just(LabelsKey::Erase) {
+        labels.backspace();
+    }
     let mut chosen = None;
     for key in keys.get_just_pressed() {
-        match key {
-            Key::Backspace => labels.backspace(),
-            Key::Character(text) => {
-                let mut chars = text.chars();
-                if let (Some(c), None) = (chars.next(), chars.next())
-                    && ALPHABET.contains(&c.to_ascii_lowercase())
-                {
-                    chosen = chosen.or(labels.type_char(c.to_ascii_lowercase()));
-                }
+        if let Key::Character(text) = key {
+            let mut chars = text.chars();
+            if let (Some(c), None) = (chars.next(), chars.next())
+                && ALPHABET.contains(&c.to_ascii_lowercase())
+            {
+                chosen = chosen.or(labels.type_char(c.to_ascii_lowercase()));
             }
-            _ => {}
         }
     }
     let Some(cell) = chosen else {

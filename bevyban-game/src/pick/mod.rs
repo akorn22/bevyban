@@ -7,13 +7,12 @@ pub mod mouse;
 
 use crate::board::{Grid, TILE_SIZE, Z_BOX, Z_GOAL};
 use crate::hud::camera::fit_camera;
-use crate::input::{arrow_input, match_input};
+use crate::keymap::{Keys, LabelsKey, PickedKey};
 use crate::level::{History, LevelRoot, StaticLevel};
 use crate::look::palette::PICK_COLOR;
 use crate::look::shapes::{PICK_DOT_INSET, PICK_OUTLINE_INSET, Shape};
 use crate::mode::{Mode, Pick};
 use crate::replay::{Playback, ReplayKind, ReplaySpeed, play_back, replay_input};
-use bevy::input::keyboard::Key;
 use bevy::prelude::*;
 use bevyban_core::{Direction, MoveState, Pos};
 use bevyban_solver::pathing::BoxPaths;
@@ -115,7 +114,8 @@ impl PickedBox {
 /// the level, which makes its paths stale. Esc after picking by label goes
 /// back to the box labels instead.
 pub fn drop_pick(
-    keyboard: Res<ButtonInput<KeyCode>>,
+    picked_keys: Keys<PickedKey>,
+    label_keys: Keys<LabelsKey>,
     mouse: Res<ButtonInput<MouseButton>>,
     static_lvl: Res<StaticLevel>,
     history: Res<History>,
@@ -124,9 +124,10 @@ pub fn drop_pick(
 ) {
     let stale =
         || history.is_changed() && history.current().to_move_state(&static_lvl) != picked.state;
-    if keyboard.just_pressed(KeyCode::Escape) && picked.with == PickedWith::Keyboard {
+    let by_keyboard = picked.with == PickedWith::Keyboard;
+    if by_keyboard && label_keys.just(LabelsKey::Back) {
         pick.set(Pick::Boxes);
-    } else if keyboard.just_pressed(KeyCode::Escape)
+    } else if (!by_keyboard && picked_keys.just(PickedKey::Drop))
         || mouse.just_pressed(MouseButton::Right)
         || stale()
     {
@@ -194,13 +195,12 @@ fn nudge(
     Some((path, to))
 }
 
-/// Arrows, or `hjkl` unless labels are shown, push the picked box one cell,
-/// if a single push gets it there; the player walks around it as needed. The
-/// box stays picked.
+/// The nudge keys push the picked box one cell, if a single push gets it
+/// there; the player walks around it as needed. The box stays picked.
 #[allow(clippy::too_many_arguments)]
 pub fn nudge_pick(
-    keyboard: Res<ButtonInput<KeyCode>>,
-    keys: Res<ButtonInput<Key>>,
+    picked_keys: Keys<PickedKey>,
+    label_keys: Keys<LabelsKey>,
     static_lvl: Res<StaticLevel>,
     picked: Res<PickedBox>,
     labels: Option<Res<Labels>>,
@@ -208,10 +208,17 @@ pub fn nudge_pick(
     mut mode: ResMut<NextState<Mode>>,
     mut commands: Commands,
 ) {
+    // While labels are shown, letters type them.
     let direction = if labels.is_some() {
-        arrow_input(&keyboard)
+        label_keys.pressed().find_map(|action| match action {
+            LabelsKey::Nudge(direction) => Some(direction),
+            _ => None,
+        })
     } else {
-        match_input(&keyboard, &keys)
+        picked_keys.pressed().find_map(|action| match action {
+            PickedKey::Nudge(direction) => Some(direction),
+            PickedKey::Drop => None,
+        })
     };
     let Some(direction) = direction else {
         return;

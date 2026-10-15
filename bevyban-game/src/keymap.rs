@@ -18,6 +18,8 @@ impl Plugin for KeymapPlugin {
         let preset = Preset::default();
         app.insert_resource(Keymap::<PlayingKey>::new(preset))
             .insert_resource(Keymap::<OverlayKey>::new(preset))
+            .insert_resource(Keymap::<PickedKey>::new(preset))
+            .insert_resource(Keymap::<LabelsKey>::new(preset))
             .insert_resource(Keymap::<SolvingKey>::new(preset))
             .insert_resource(Keymap::<ReplayingKey>::new(preset));
     }
@@ -105,8 +107,15 @@ impl<A: Actions> Keymap<A> {
     /// `(keys, text)` for every row of the hint bar, e.g. `("+/-", "speed")`.
     /// Rows without bound keys are left out.
     pub fn hints(&self) -> Vec<(String, &'static str)> {
+        self.hints_where(|_| true)
+    }
+
+    /// `hints` for the rows whose actions all pass `filter`, for actions
+    /// that only work some of the time.
+    pub fn hints_where(&self, filter: impl Fn(A) -> bool) -> Vec<(String, &'static str)> {
         A::ROWS
             .iter()
+            .filter(|row| row.actions.iter().all(|&action| filter(action)))
             .filter_map(|row| {
                 let keys = self.labels(|action| row.actions.contains(&action));
                 (!keys.is_empty()).then_some((keys, row.text))
@@ -138,27 +147,69 @@ impl<A: Actions> Keymap<A> {
 pub struct Keymaps<'w> {
     pub playing: Res<'w, Keymap<PlayingKey>>,
     pub overlay: Res<'w, Keymap<OverlayKey>>,
+    pub picked: Res<'w, Keymap<PickedKey>>,
+    pub labels: Res<'w, Keymap<LabelsKey>>,
     pub solving: Res<'w, Keymap<SolvingKey>>,
     pub replaying: Res<'w, Keymap<ReplayingKey>>,
 }
 
-/// Labels joined by `/`, with a run of three or more digits as a range,
-/// e.g. `0-9`.
+/// Labels joined by `/`, except that a run of three or more one-character
+/// labels of one kind is written as one: digits counting up as a range
+/// (`0-9`), others side by side (`HJKL`, `←↓↑→`).
 fn join_labels(labels: &[String]) -> String {
-    let digits: Option<Vec<u32>> = labels
-        .iter()
-        .map(|label| match label.as_bytes() {
-            [d] => (*d as char).to_digit(10),
-            _ => None,
-        })
-        .collect();
-    if let Some(digits) = digits
-        && digits.len() >= 3
-        && digits.windows(2).all(|pair| pair[1] == pair[0] + 1)
-    {
-        return format!("{}-{}", digits[0], digits[digits.len() - 1]);
+    let mut parts: Vec<String> = Vec::new();
+    let mut run: Vec<char> = Vec::new();
+    for label in labels {
+        let mut chars = label.chars();
+        match (chars.next(), chars.next()) {
+            (Some(c), None) => {
+                if run.first().is_some_and(|&first| kind(first) != kind(c)) {
+                    end_run(&mut run, &mut parts);
+                }
+                run.push(c);
+            }
+            _ => {
+                end_run(&mut run, &mut parts);
+                parts.push(label.clone());
+            }
+        }
     }
-    labels.join("/")
+    end_run(&mut run, &mut parts);
+    parts.join("/")
+}
+
+/// Runs only join labels of one kind.
+#[derive(PartialEq)]
+enum Kind {
+    Digit,
+    Letter,
+    Sign,
+}
+
+fn kind(c: char) -> Kind {
+    if c.is_ascii_digit() {
+        Kind::Digit
+    } else if c.is_alphabetic() {
+        Kind::Letter
+    } else {
+        Kind::Sign
+    }
+}
+
+/// Adds a run of one-character labels to `parts`, see `join_labels`.
+fn end_run(run: &mut Vec<char>, parts: &mut Vec<String>) {
+    if run.len() >= 3 {
+        let digits: Option<Vec<u32>> = run.iter().map(|c| c.to_digit(10)).collect();
+        parts.push(match digits {
+            Some(d) if d.windows(2).all(|pair| pair[1] == pair[0] + 1) => {
+                format!("{}-{}", run[0], run[run.len() - 1])
+            }
+            _ => run.iter().collect(),
+        });
+    } else {
+        parts.extend(run.iter().map(char::to_string));
+    }
+    run.clear();
 }
 
 /// The actions of context `A` whose keys were just pressed.
@@ -311,6 +362,105 @@ impl Actions for OverlayKey {
     }
 }
 
+/// While a box picked with the mouse is marked, on top of `PlayingKey`,
+/// whose moves then wait.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PickedKey {
+    /// Push the box one cell.
+    Nudge(Direction),
+    /// Put the box down.
+    Drop,
+}
+
+impl Actions for PickedKey {
+    const ROWS: &'static [Row<Self>] = &[
+        Row {
+            text: "nudge",
+            actions: &[
+                Self::Nudge(Direction::Left),
+                Self::Nudge(Direction::Down),
+                Self::Nudge(Direction::Up),
+                Self::Nudge(Direction::Right),
+            ],
+        },
+        Row {
+            text: "drop",
+            actions: &[Self::Drop],
+        },
+    ];
+
+    fn bindings(Preset::Standard: Preset) -> Vec<Binding<Self>> {
+        use Direction::{Down, Left, Right, Up};
+        use Keystroke::{Char, Code};
+        vec![
+            bind(Code(KeyCode::ArrowLeft), Self::Nudge(Left)),
+            bind(Code(KeyCode::ArrowDown), Self::Nudge(Down)),
+            bind(Code(KeyCode::ArrowUp), Self::Nudge(Up)),
+            bind(Code(KeyCode::ArrowRight), Self::Nudge(Right)),
+            bind(Char('h'), Self::Nudge(Left)),
+            bind(Char('j'), Self::Nudge(Down)),
+            bind(Char('k'), Self::Nudge(Up)),
+            bind(Char('l'), Self::Nudge(Right)),
+            bind(Code(KeyCode::Escape), Self::Drop),
+        ]
+    }
+}
+
+/// While labels are shown: letters type them (see `labels`), so only keys
+/// that type no label can do anything else.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LabelsKey {
+    /// From a box's targets back to the box labels, or from those back to
+    /// playing.
+    Back,
+    /// Back to playing.
+    Close,
+    /// Take back a typed letter.
+    Erase,
+    /// Push the picked box one cell.
+    Nudge(Direction),
+}
+
+impl Actions for LabelsKey {
+    const ROWS: &'static [Row<Self>] = &[
+        Row {
+            text: "back",
+            actions: &[Self::Back],
+        },
+        Row {
+            text: "close",
+            actions: &[Self::Close],
+        },
+        Row {
+            text: "erase",
+            actions: &[Self::Erase],
+        },
+        Row {
+            text: "nudge",
+            actions: &[
+                Self::Nudge(Direction::Left),
+                Self::Nudge(Direction::Down),
+                Self::Nudge(Direction::Up),
+                Self::Nudge(Direction::Right),
+            ],
+        },
+    ];
+
+    fn bindings(Preset::Standard: Preset) -> Vec<Binding<Self>> {
+        use Direction::{Down, Left, Right, Up};
+        use Keystroke::{Char, Code};
+        vec![
+            bind(Code(KeyCode::Escape), Self::Back),
+            bind(Char('f'), Self::Close),
+            bind(Code(KeyCode::Backspace), Self::Erase),
+            bind(Code(KeyCode::ArrowLeft), Self::Nudge(Left)),
+            bind(Code(KeyCode::ArrowDown), Self::Nudge(Down)),
+            bind(Code(KeyCode::ArrowUp), Self::Nudge(Up)),
+            bind(Code(KeyCode::ArrowRight), Self::Nudge(Right)),
+        ]
+    }
+}
+
 /// While a search runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SolvingKey {
@@ -387,9 +537,11 @@ impl Actions for ReplayingKey {
 #[cfg(test)]
 mod tests {
     use super::{
-        Actions, Keymap, OverlayKey, PlayingKey, Preset, ReplayingKey, SolvingKey, join_labels,
+        Actions, Keymap, Keystroke, LabelsKey, OverlayKey, PickedKey, PlayingKey, Preset,
+        ReplayingKey, SolvingKey, join_labels,
     };
     use crate::overlay::Layer;
+    use crate::pick::labels::ALPHABET;
 
     /// No key does two things in one context.
     fn assert_no_key_twice<A: Actions + std::fmt::Debug>() {
@@ -407,6 +559,8 @@ mod tests {
     fn no_key_is_bound_twice() {
         assert_no_key_twice::<PlayingKey>();
         assert_no_key_twice::<OverlayKey>();
+        assert_no_key_twice::<PickedKey>();
+        assert_no_key_twice::<LabelsKey>();
         assert_no_key_twice::<SolvingKey>();
         assert_no_key_twice::<ReplayingKey>();
     }
@@ -417,6 +571,22 @@ mod tests {
         assert_eq!(hints[0], ("Esc".to_string(), "stop"));
         assert_eq!(hints[3], ("+/-".to_string(), "speed"));
         assert_eq!(hints[4], ("W".to_string(), "pushes only"));
+    }
+
+    /// While labels are shown, letters type them.
+    #[test]
+    fn label_keys_type_no_label() {
+        for binding in LabelsKey::bindings(Preset::Standard) {
+            if let Keystroke::Char(c) = binding.key {
+                assert!(!ALPHABET.contains(&c), "{c} types labels");
+            }
+        }
+    }
+
+    #[test]
+    fn nudges_show_as_one_keycap() {
+        let hints = Keymap::<PickedKey>::new(Preset::Standard).hints();
+        assert_eq!(hints[0], ("←↓↑→/HJKL".to_string(), "nudge"));
     }
 
     #[test]
@@ -438,10 +608,12 @@ mod tests {
     }
 
     #[test]
-    fn digit_runs_are_ranges() {
+    fn runs_of_single_keys_are_one_label() {
         let labels = |all: &[&str]| all.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert_eq!(join_labels(&labels(&["0", "1", "2", "3"])), "0-3");
         assert_eq!(join_labels(&labels(&["1", "2"])), "1/2");
         assert_eq!(join_labels(&labels(&["N", "M"])), "N/M");
+        assert_eq!(join_labels(&labels(&["Esc", "Z"])), "Esc/Z");
+        assert_eq!(join_labels(&labels(&["2", "1", "3"])), "213");
     }
 }
