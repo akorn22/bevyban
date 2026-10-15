@@ -1,6 +1,5 @@
 pub mod board;
 pub mod chooser;
-pub mod components;
 pub mod hud;
 pub mod input;
 pub mod level;

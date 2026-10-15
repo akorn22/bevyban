@@ -4,8 +4,7 @@
 use super::panel::Status;
 use super::{Drawn, Layer, Layers, PositionAnalysis};
 use crate::board::{Grid, TILE_SIZE, Z_BOX, Z_FLOOR, Z_GOAL};
-use crate::components::LevelRoot;
-use crate::level::StaticLevel;
+use crate::level::{LevelRoot, StaticLevel};
 use crate::look::palette::{CORRAL_COLOR, CORRAL_TINT_COLOR};
 use crate::look::shapes::{CORRAL_RING_INSET, DASHES, FLOOR_INSET, Shape, Side};
 use bevy::prelude::*;

@@ -3,9 +3,8 @@
 use super::panel::Status;
 use super::{Drawn, Layer, Layers, LevelAnalysis};
 use crate::board::{Grid, Z_FLOOR};
-use crate::components::LevelRoot;
 use crate::hud::camera::TilePixels;
-use crate::level::StaticLevel;
+use crate::level::{LevelRoot, StaticLevel};
 use crate::look::palette::{DEAD_COLOR, DEAD_HATCH_COLOR};
 use crate::look::shapes::{FLOOR_INSET, Shape, square};
 use bevy::asset::RenderAssetUsages;

@@ -1,8 +1,8 @@
 //! A level's history: every position since the start, how moves change
 //! them, and the pieces that show the current one.
 
+use super::spawn::{BoxTile, Player};
 use crate::board::{Grid, Z_BOX, Z_PLAYER};
-use crate::components::{BoxTile, Player};
 use bevy::ecs::schedule::FixedBitSet;
 use bevy::prelude::*;
 use bevyban_core::{Direction, MoveState, MoveType, Pos};

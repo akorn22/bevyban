@@ -4,8 +4,7 @@
 //! one of them.
 
 use crate::board::{Grid, TILE_SIZE, Z_GOAL};
-use crate::components::LevelRoot;
-use crate::level::{History, StaticLevel};
+use crate::level::{History, LevelRoot, StaticLevel};
 use crate::look::palette::PICK_TARGET_COLOR;
 use crate::look::shapes::FLOOR_INSET;
 use crate::look::shapes::Shape;
