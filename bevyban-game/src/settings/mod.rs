@@ -150,7 +150,7 @@ mod tests {
             replay_steps: ReplaySteps::PushesOnly,
             keys: KeySettings::default(),
         };
-        settings.keys.picked.0[1] = Column::None;
+        settings.keys.picked.0[1] = Column::Empty;
         let text = ron::to_string(&settings).unwrap();
         assert_eq!(ron::from_str::<SettingsFile>(&text).unwrap(), settings);
     }

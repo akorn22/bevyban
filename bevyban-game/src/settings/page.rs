@@ -355,7 +355,7 @@ fn key_table<A: Actions>(columns: &Columns<A>) -> KeyTable {
     let column = |slot: usize| match &columns.0[slot] {
         _ if fixed && slot == 0 => "fixed".to_string(),
         Column::Preset(name) => name.clone(),
-        Column::None => "none".to_string(),
+        Column::Empty => "none".to_string(),
         Column::Custom(_) => "custom".to_string(),
     };
     KeyTable {
@@ -1514,7 +1514,7 @@ mod tests {
             (Message::Note(_), false)
         ));
         let mut changed = KeySettings::default();
-        changed.solving.0[1] = Column::None;
+        changed.solving.0[1] = Column::Empty;
         assert!(matches!(
             reset_keys(&changed, false),
             (Message::Warning(_), false)

@@ -65,7 +65,7 @@ pub enum Column<A> {
     /// the keymap is built, so a later change to the preset reaches it.
     Preset(String),
     /// No keys.
-    None,
+    Empty,
     /// Keys the player chose.
     Custom(Vec<(A, Keystroke)>),
 }
@@ -78,7 +78,7 @@ impl<A: Actions> Default for Columns<A> {
     fn default() -> Self {
         Self(A::DEFAULTS.map(|name| match name {
             Some(name) => Column::Preset(name.to_string()),
-            None => Column::None,
+            None => Column::Empty,
         }))
     }
 }
@@ -154,7 +154,7 @@ impl<A: Actions> Columns<A> {
             .filter(|preset| Some(preset.name) != other)
             .map(|preset| Column::Preset(preset.name.into()))
             .collect();
-        choices.push(Column::None);
+        choices.push(Column::Empty);
         match choices.iter().position(|choice| *choice == self.0[slot]) {
             Some(index) => {
                 let index = (index as isize + step).rem_euclid(choices.len() as isize);
@@ -587,7 +587,7 @@ impl<A: Actions> Keymap<A> {
 fn column_keys<A: Actions>(column: &Column<A>, slot: usize) -> Vec<(A, Keystroke)> {
     let preset = |name: &str| A::PRESETS.iter().find(|preset| preset.name == name);
     match column {
-        Column::None => Vec::new(),
+        Column::Empty => Vec::new(),
         Column::Custom(keys) => keys.clone(),
         Column::Preset(name) => match preset(name) {
             Some(preset) => preset.keys.to_vec(),
@@ -1567,26 +1567,26 @@ mod tests {
         );
         assert_eq!(keymap.label(up), "↑");
 
-        let keymap = Keymap::new(&Columns([Column::Preset("vim".into()), Column::None]));
+        let keymap = Keymap::new(&Columns([Column::Preset("vim".into()), Column::Empty]));
         assert_eq!(keymap.label(up), "K");
         assert_eq!(keymap.label(PlayingKey::Undo), "");
     }
 
     #[test]
     fn an_unknown_preset_falls_back_to_the_default() {
-        let columns = Columns([Column::Preset("gone".into()), Column::None]);
+        let columns = Columns([Column::Preset("gone".into()), Column::Empty]);
         assert_eq!(Keymap::new(&columns).label(PlayingKey::Undo), "U");
     }
 
     #[test]
     fn the_fixed_column_ignores_what_was_saved() {
-        let saved = Columns([Column::None, Column::None]);
+        let saved = Columns([Column::Empty, Column::Empty]);
         assert_eq!(Keymap::new(&saved).label(SettingsKey::Change), "Enter");
 
         // A second key can't take a fixed one.
         let enter = Keystroke::Code(KeyCode::Enter);
         let saved = Columns([
-            Column::None,
+            Column::Empty,
             Column::Custom(vec![(SettingsKey::Clear, enter)]),
         ]);
         let keymap = Keymap::new(&saved);
@@ -1619,14 +1619,14 @@ mod tests {
 
     #[test]
     fn a_way_out_without_a_key_gets_it_back() {
-        let saved = Columns([Column::None, Column::None]);
+        let saved = Columns([Column::Empty, Column::Empty]);
         let keymap = Keymap::new(&saved);
         assert_eq!(keymap.label(ReplayingKey::Stop), "Esc");
         assert_eq!(keymap.label(ReplayingKey::Pause), "");
 
         // One of Back and Close is enough.
         let f = Keystroke::Char('f');
-        let saved = Columns([Column::Custom(vec![(LabelsKey::Close, f)]), Column::None]);
+        let saved = Columns([Column::Custom(vec![(LabelsKey::Close, f)]), Column::Empty]);
         assert_eq!(Keymap::new(&saved).label(LabelsKey::Back), "");
     }
 
@@ -1686,9 +1686,9 @@ mod tests {
     fn presets_cycle_without_the_other_columns() {
         let columns = Columns::<PlayingKey>::default();
         // Key 1 has standard, so key 2 only has vim and none.
-        assert_eq!(columns.next_choice(1, 1), Column::None);
+        assert_eq!(columns.next_choice(1, 1), Column::Empty);
         assert_eq!(columns.next_choice(1, 2), Column::Preset("vim".into()));
-        assert_eq!(columns.next_choice(0, 1), Column::None);
+        assert_eq!(columns.next_choice(0, 1), Column::Empty);
     }
 
     #[test]
@@ -1699,7 +1699,7 @@ mod tests {
         assert_eq!(Keymap::new(&columns).label(SolvingKey::Cancel), "Z");
 
         let mut columns = Columns::<ReplayingKey>::default();
-        let refused = columns.choose(0, Column::None);
+        let refused = columns.choose(0, Column::Empty);
         assert!(refused.is_err());
     }
 
@@ -1760,6 +1760,13 @@ mod tests {
         assert!(ChoosingKey::Down.repeats());
         assert!(!ChoosingKey::Digit(1).repeats());
         assert!(!PlayingKey::Move(Direction::Up).repeats());
+    }
+
+    /// `None` is reserved in RON and would be written as `r#None`.
+    #[test]
+    fn an_empty_column_reads_well_in_the_file() {
+        let text = ron::to_string(&Columns::<OverlayKey>::default()).unwrap();
+        assert_eq!(text, r#"((Preset("standard"),Empty))"#);
     }
 
     #[test]
