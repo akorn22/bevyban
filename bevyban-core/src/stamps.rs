@@ -1,4 +1,4 @@
-use bevyban_core::Pos;
+use crate::Pos;
 
 /// Per-cell visited markers that can be cleared in O(1).
 ///
@@ -7,13 +7,13 @@ use bevyban_core::Pos;
 /// array. When the counter wraps, the array is cleared once so stale stamps
 /// from 2^32 passes ago can't be mistaken for current ones.
 /// see: http://sokobano.de/wiki/index.php?title=Solver#Calculation_of_player_reachable_positions
-pub(crate) struct Stamps {
+pub struct Stamps {
     marks: Vec<u32>,
     current: u32,
 }
 
 impl Stamps {
-    pub(crate) fn new(size: usize) -> Self {
+    pub fn new(size: usize) -> Self {
         Self {
             marks: vec![0; size],
             current: 0,
@@ -22,7 +22,7 @@ impl Stamps {
 
     /// Starts a new pass: every cell becomes unmarked.
     #[inline]
-    pub(crate) fn next(&mut self) {
+    pub fn next(&mut self) {
         self.current = self.current.wrapping_add(1);
 
         // Generation 0 is what fresh/cleared cells hold, so it is never used.
@@ -33,12 +33,12 @@ impl Stamps {
     }
 
     #[inline]
-    pub(crate) fn mark(&mut self, cell: Pos) {
+    pub fn mark(&mut self, cell: Pos) {
         self.marks[cell.0] = self.current;
     }
 
     #[inline]
-    pub(crate) fn is_marked(&self, cell: Pos) -> bool {
+    pub fn is_marked(&self, cell: Pos) -> bool {
         self.marks[cell.0] == self.current
     }
 }
@@ -46,7 +46,7 @@ impl Stamps {
 #[cfg(test)]
 mod tests {
     use super::Stamps;
-    use bevyban_core::Pos;
+    use crate::Pos;
 
     #[test]
     fn next_unmarks_everything() {

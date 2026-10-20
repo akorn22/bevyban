@@ -1,10 +1,9 @@
 pub(crate) mod corral;
 pub(crate) mod path;
-pub(crate) mod stamps;
 
 use crate::level::ring::{ORTHO, Ring};
-use crate::reach::stamps::Stamps;
 use bevyban_core::Pos;
+use bevyban_core::stamps::Stamps;
 use fixedbitset::FixedBitSet;
 
 /// Reusable buffers for the player flood fills.

@@ -1,7 +1,7 @@
 use crate::level::LevelData;
 use crate::level::ring::{self, ORTHO};
 use crate::reach::Region;
-use crate::reach::stamps::Stamps;
+use bevyban_core::stamps::Stamps;
 use bevyban_core::{Direction, Pos};
 use fixedbitset::FixedBitSet;
 
