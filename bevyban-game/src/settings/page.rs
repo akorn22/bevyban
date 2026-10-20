@@ -3,7 +3,7 @@
 //! it; its own keys are `SettingsKey`. Every change applies at once, and
 //! the settings plugin saves it.
 
-use crate::chooser::list::scroll_for;
+use crate::chooser::list::{scroll_for, wheel_rows};
 use crate::hud::hints::{KEY_COLOR, KEYCAP_COLOR, KEYCAP_TEXT_DROP, spawn_key_hint};
 use crate::hud::{
     BACKDROP_COLOR, BOLD, CURSOR_COLOR, FONT_SIZE, HINT_COLOR, PANEL_COLOR, PANEL_MARGIN,
@@ -14,8 +14,12 @@ use crate::look::palette::{GOAL_COLOR, PICK_COLOR};
 use crate::mode::Mode;
 use crate::replay::{ReplaySpeed, ReplaySteps};
 use crate::solving::{SolverKind, SolverSettings, all_but_one_core};
+use bevy::ecs::system::SystemParam;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyboardInput};
+use bevy::input::mouse::MouseWheel;
+use bevy::picking::events::PointerPress;
+use bevy::picking::pointer::PointerButton;
 use bevy::prelude::*;
 use bevy::text::LetterSpacing;
 use bevyban_solver::solver::HeuristicKind;
@@ -26,6 +30,7 @@ pub struct PagePlugin;
 impl Plugin for PagePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<Page>()
+            .init_resource::<PagePress>()
             .add_systems(Update, toggle_page)
             .add_systems(OnEnter(Mode::Settings), spawn_page)
             .add_systems(
@@ -397,8 +402,8 @@ fn row_count(section: Section, keys: &KeySettings) -> usize {
 trait KeyColumns {
     /// `Columns::set_key` for the action on `row` (0 is the first action).
     fn set_key(&mut self, row: usize, slot: usize, key: Option<Keystroke>) -> Edit;
-    /// `Columns::choose` with the next choice for `slot`.
-    fn next_preset(&mut self, slot: usize) -> Edit;
+    /// `Columns::choose` with the choice `step` places on for `slot`.
+    fn next_preset(&mut self, slot: usize, step: isize) -> Edit;
     /// The name of the action that has `key`, if any.
     fn holder(&self, key: Keystroke) -> Option<String>;
 }
@@ -413,8 +418,8 @@ impl<A: Actions> KeyColumns for Columns<A> {
         }
     }
 
-    fn next_preset(&mut self, slot: usize) -> Edit {
-        let choice = self.next_choice(slot, 1);
+    fn next_preset(&mut self, slot: usize, step: isize) -> Edit {
+        let choice = self.next_choice(slot, step);
         self.choose(slot, choice)
     }
 
@@ -529,31 +534,188 @@ fn keystroke(event: &KeyboardInput, shift: bool) -> Option<Keystroke> {
     })
 }
 
-/// Moving through the page, changing values and keys, closing it. While the
-/// page waits for a key, the next key is bound, except F10, which cancels,
-/// and Del, which clears the cell as it does outside of waiting: players
-/// reach for it there too. So neither can be bound from the page.
+/// What a key or a click asks of the page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Act {
+    Key(SettingsKey),
+    /// The preset before the one under the cursor, as a right click on a
+    /// preset asks.
+    PreviousPreset,
+    /// Go to `Section`, as a click in the section list asks.
+    Open(Section),
+}
+
+/// What on the page a press was on, see `on_press`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Spot {
+    Section(Section),
+    /// A row of the Solver, Replay or Reset section.
+    Row(usize),
+    /// The ‹ (-1) or › (1) of a row's value.
+    Arrow(usize, isize),
+    /// A cell of a key table: row 0 is the presets.
+    Cell(usize, usize),
+}
+
+/// The last press on the page, for `page_input`, which takes it.
+#[derive(Resource, Debug, Default)]
+pub struct PagePress(Option<(Spot, PointerButton)>);
+
+/// Keeps a press on `spot` for `page_input`. The press goes no further, so
+/// a cell's press isn't taken for its row's.
+fn on_press(spot: Spot) -> impl FnMut(On<PointerPress>, ResMut<PagePress>) {
+    move |mut press, mut last| {
+        press.propagate(false);
+        last.0 = Some((spot, press.button));
+    }
+}
+
+/// Where a press moves the cursor, and what it does there: a click works
+/// like Enter, or like ‹ and › on their arrows; a right click clears a key
+/// or takes the preset before.
+fn press_acts(spot: Spot, button: PointerButton, page: &mut Page) -> Option<Act> {
+    let primary = button == PointerButton::Primary;
+    match spot {
+        Spot::Section(section) if primary => return Some(Act::Open(section)),
+        Spot::Section(_) => return None,
+        Spot::Row(row) | Spot::Arrow(row, _) => page.row = row,
+        Spot::Cell(row, column) => (page.row, page.column) = (row, column),
+    }
+    match (spot, primary) {
+        (Spot::Arrow(_, -1), true) => Some(Act::Key(SettingsKey::Left)),
+        (Spot::Arrow(..), true) => Some(Act::Key(SettingsKey::Right)),
+        // Reset asks before it resets; the others' values have arrows.
+        (Spot::Row(_), true) if page.section == Section::Reset => {
+            Some(Act::Key(SettingsKey::Change))
+        }
+        (Spot::Cell(..), true) => Some(Act::Key(SettingsKey::Change)),
+        (Spot::Cell(0, _), false) => Some(Act::PreviousPreset),
+        (Spot::Cell(..), false) => Some(Act::Key(SettingsKey::Clear)),
+        _ => None,
+    }
+}
+
+/// The settings the page changes, and the mode, which it closes.
+#[derive(SystemParam)]
+pub struct PageTargets<'w> {
+    keys: ResMut<'w, KeySettings>,
+    solver: ResMut<'w, SolverSettings>,
+    speed: ResMut<'w, ReplaySpeed>,
+    steps: ResMut<'w, ReplaySteps>,
+    next: ResMut<'w, NextState<Mode>>,
+}
+
+/// Does `act`; `false` if the rest of this frame's input has to wait, e.g.
+/// after the page started to wait for a key.
+fn act(act: Act, page: &mut Page, targets: &mut PageTargets) -> bool {
+    let PageTargets {
+        keys,
+        solver,
+        speed,
+        steps,
+        next,
+    } = targets;
+    page.message = None;
+    let confirmed = std::mem::take(&mut page.confirm_reset);
+    let has_keys = page.section.has_keys();
+    let rows = row_count(page.section, keys);
+    let (section, row, column) = (page.section, page.row, page.column);
+    let action = match act {
+        Act::Key(action) => action,
+        Act::PreviousPreset => {
+            let edit = columns(section, keys).map_or(Ok(None), |c| c.next_preset(column, -1));
+            page.message = Message::of(edit);
+            return true;
+        }
+        Act::Open(to) => {
+            page.section = to;
+            page.row = 0;
+            page.scroll = 0;
+            page.column = page.first_column();
+            return false;
+        }
+    };
+    match action {
+        // Every custom key would be gone, so it asks once.
+        SettingsKey::Change if section == Section::Reset => {
+            let (message, reset) = reset_keys(keys, confirmed);
+            if reset {
+                **keys = KeySettings::default();
+            }
+            page.confirm_reset = matches!(message, Message::Warning(_));
+            page.message = Some(message);
+        }
+        SettingsKey::Up => page.row = row.checked_sub(1).unwrap_or(rows - 1),
+        SettingsKey::Down => page.row = (row + 1) % rows,
+        // Between the key columns, or through a setting's values.
+        SettingsKey::Left | SettingsKey::Right => {
+            let step = if action == SettingsKey::Left { -1 } else { 1 };
+            if has_keys {
+                page.column = usize::from(step > 0).max(page.first_column());
+            } else {
+                change_value(section, row, step, solver, speed, steps);
+            }
+        }
+        SettingsKey::Change if !has_keys => change_value(section, row, 1, solver, speed, steps),
+        SettingsKey::Change if row == 0 => {
+            let edit = columns(section, keys).map_or(Ok(None), |c| c.next_preset(column, 1));
+            page.message = Message::of(edit);
+        }
+        SettingsKey::Change => {
+            // The rest of this frame's presses would be bound otherwise.
+            page.waiting = true;
+            return false;
+        }
+        SettingsKey::Clear if has_keys && row > 0 => {
+            page.message = Message::of(edit_key(page, keys, None));
+        }
+        SettingsKey::NextSection | SettingsKey::PreviousSection => {
+            let by = if action == SettingsKey::NextSection {
+                1
+            } else {
+                -1
+            };
+            return self::act(Act::Open(section.step(by)), page, targets);
+        }
+        SettingsKey::Close => next.set(Mode::Playing),
+        SettingsKey::Clear => {}
+    }
+    true
+}
+
+/// Moving through the page, changing values and keys, closing it, by keys
+/// and by mouse. While the page waits for a key, the next key is bound,
+/// except F10, which cancels, and Del, which clears the cell as it does
+/// outside of waiting: players reach for it there too. So neither can be
+/// bound from the page. A click cancels waiting too.
 #[allow(clippy::too_many_arguments)]
 pub fn page_input(
     mut keys: Keys<SettingsKey>,
     mut events: MessageReader<KeyboardInput>,
     codes: Res<ButtonInput<KeyCode>>,
     mode: Res<State<Mode>>,
-    mut next: ResMut<NextState<Mode>>,
     mut page: ResMut<Page>,
-    mut key_settings: ResMut<KeySettings>,
-    mut solver: ResMut<SolverSettings>,
-    mut speed: ResMut<ReplaySpeed>,
-    mut steps: ResMut<ReplaySteps>,
+    mut targets: PageTargets,
+    mouse: (ResMut<PagePress>, MessageReader<MouseWheel>, Local<f32>),
 ) {
+    let (mut pressed, mut wheel, mut wheel_rest) = mouse;
     let presses = keys.presses();
     let typed: Vec<KeyboardInput> = events.read().cloned().collect();
-    // Presses from before the page opened are still queued.
+    let press = pressed.0.take();
+    let turned: isize = wheel
+        .read()
+        .map(|turn| wheel_rows(&mut wheel_rest, turn))
+        .sum();
+    // Input from before the page opened is still queued.
     if mode.is_changed() {
         return;
     }
 
     if page.waiting {
+        if press.is_some() {
+            page.waiting = false;
+            return;
+        }
         let shift = codes.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
         for event in typed {
             if event.state != ButtonState::Pressed || event.repeat {
@@ -563,83 +725,37 @@ pub fn page_input(
                 page.waiting = false;
                 return;
             }
-            if event.key_code == KeyCode::Delete {
-                page.waiting = false;
-                let edit = edit_key(&page, &mut key_settings, None);
-                page.message = Message::of(edit);
-                return;
-            }
-            let Some(key) = keystroke(&event, shift) else {
-                continue;
+            let key = if event.key_code == KeyCode::Delete {
+                None
+            } else {
+                let Some(key) = keystroke(&event, shift) else {
+                    continue;
+                };
+                Some(key)
             };
             page.waiting = false;
-            let edit = edit_key(&page, &mut key_settings, Some(key));
-            page.message = Message::of(edit);
+            page.message = Message::of(edit_key(&page, &mut targets.keys, key));
             return;
         }
         return;
     }
 
-    let rows = row_count(page.section, &key_settings);
-    for action in presses {
-        page.message = None;
-        let confirmed = std::mem::take(&mut page.confirm_reset);
-        let has_keys = page.section.has_keys();
-        match action {
-            // Every custom key would be gone, so it asks once.
-            SettingsKey::Change if page.section == Section::Reset => {
-                let (message, reset) = reset_keys(&key_settings, confirmed);
-                if reset {
-                    *key_settings = KeySettings::default();
-                }
-                page.confirm_reset = matches!(message, Message::Warning(_));
-                page.message = Some(message);
-            }
-            SettingsKey::Up => page.row = page.row.checked_sub(1).unwrap_or(rows - 1),
-            SettingsKey::Down => page.row = (page.row + 1) % rows,
-            // Between the key columns, or through a setting's values.
-            SettingsKey::Left | SettingsKey::Right => {
-                let step = if action == SettingsKey::Left { -1 } else { 1 };
-                if has_keys {
-                    page.column = usize::from(step > 0).max(page.first_column());
-                } else {
-                    let (section, row) = (page.section, page.row);
-                    change_value(section, row, step, &mut solver, &mut speed, &mut steps);
-                }
-            }
-            SettingsKey::Change if !has_keys => {
-                let (section, row) = (page.section, page.row);
-                change_value(section, row, 1, &mut solver, &mut speed, &mut steps);
-            }
-            SettingsKey::Change if page.row == 0 => {
-                let column = page.column;
-                let edit = columns(page.section, &mut key_settings)
-                    .map_or(Ok(None), |columns| columns.next_preset(column));
-                page.message = Message::of(edit);
-            }
-            SettingsKey::Change => {
-                // The rest of this frame's presses would be bound otherwise.
-                page.waiting = true;
-                return;
-            }
-            SettingsKey::Clear if has_keys && page.row > 0 => {
-                let edit = edit_key(&page, &mut key_settings, None);
-                page.message = Message::of(edit);
-            }
-            SettingsKey::NextSection | SettingsKey::PreviousSection => {
-                let by = if action == SettingsKey::NextSection {
-                    1
-                } else {
-                    -1
-                };
-                page.section = page.section.step(by);
-                page.row = 0;
-                page.scroll = 0;
-                page.column = page.first_column();
-                return;
-            }
-            SettingsKey::Close => next.set(Mode::Playing),
-            SettingsKey::Clear => {}
+    let wheel_key = if turned < 0 {
+        SettingsKey::Up
+    } else {
+        SettingsKey::Down
+    };
+    let acts = presses
+        .into_iter()
+        .map(Act::Key)
+        .chain(std::iter::repeat_n(
+            Act::Key(wheel_key),
+            turned.unsigned_abs(),
+        ))
+        .chain(press.and_then(|(spot, button)| press_acts(spot, button, &mut page)));
+    for next in acts {
+        if !act(next, &mut page, &mut targets) {
+            return;
         }
     }
 }
@@ -907,6 +1023,7 @@ fn show_page(
                     },
                     BackgroundColor(if current { CURSOR_COLOR } else { Color::NONE }),
                 ))
+                .observe(on_press(Spot::Section(section)))
                 .with_child((
                     Text::new(section.name()),
                     font(FONT_SIZE),
@@ -926,7 +1043,7 @@ fn show_page(
                     .into_iter()
                     .enumerate()
                 {
-                    spawn_value(content, &value, row == page.row);
+                    spawn_value(content, &value, row, row == page.row);
                 }
             }
         });
@@ -1041,7 +1158,7 @@ fn nav_heading(nav: &mut ChildSpawnerCommands, text: &str) {
     ));
 }
 
-fn spawn_value(content: &mut ChildSpawnerCommands, value: &Value, current: bool) {
+fn spawn_value(content: &mut ChildSpawnerCommands, value: &Value, index: usize, current: bool) {
     content
         .spawn((
             Node {
@@ -1055,6 +1172,7 @@ fn spawn_value(content: &mut ChildSpawnerCommands, value: &Value, current: bool)
             },
             BackgroundColor(if current { CURSOR_COLOR } else { Color::NONE }),
         ))
+        .observe(on_press(Spot::Row(index)))
         .with_children(|row| {
             // Settings the chosen solver ignores are greyed out.
             let text = if value.active { KEY_COLOR } else { FAINT_COLOR };
@@ -1081,7 +1199,9 @@ fn spawn_value(content: &mut ChildSpawnerCommands, value: &Value, current: bool)
                 ..default()
             })
             .with_children(|choice| {
-                choice.spawn((Text::new("‹"), font(FONT_SIZE), TextColor(arrow)));
+                choice
+                    .spawn((Text::new("‹"), font(FONT_SIZE), TextColor(arrow)))
+                    .observe(on_press(Spot::Arrow(index, -1)));
                 choice
                     .spawn((
                         Node {
@@ -1102,7 +1222,9 @@ fn spawn_value(content: &mut ChildSpawnerCommands, value: &Value, current: bool)
                         font(SMALL_FONT_SIZE),
                         TextColor(text),
                     ));
-                choice.spawn((Text::new("›"), font(FONT_SIZE), TextColor(arrow)));
+                choice
+                    .spawn((Text::new("›"), font(FONT_SIZE), TextColor(arrow)))
+                    .observe(on_press(Spot::Arrow(index, 1)));
             });
             let about = if value.active {
                 value.about.to_string()
@@ -1129,7 +1251,7 @@ fn spawn_value(content: &mut ChildSpawnerCommands, value: &Value, current: bool)
 
 fn spawn_key_table(content: &mut ChildSpawnerCommands, table: &KeyTable, page: &Page) {
     // Column heads.
-    key_row(content, false, |row| {
+    key_row(content, false, None, |row| {
         row.spawn(Node {
             flex_grow: 1.0,
             ..default()
@@ -1151,7 +1273,7 @@ fn spawn_key_table(content: &mut ChildSpawnerCommands, table: &KeyTable, page: &
     });
 
     // Where each column's keys come from.
-    key_row(content, page.row == 0, |row| {
+    key_row(content, page.row == 0, Some(Spot::Row(0)), |row| {
         row.spawn((
             Text::new("preset"),
             font(FONT_SIZE),
@@ -1165,7 +1287,7 @@ fn spawn_key_table(content: &mut ChildSpawnerCommands, table: &KeyTable, page: &
             let fixed = table.fixed && slot == 0;
             let focused = page.row == 0 && page.column == slot && !fixed;
             let plain = !matches!(name.as_str(), "none" | "custom");
-            row.spawn((
+            let mut cell = row.spawn((
                 Node {
                     width: px(KEY_CELL_WIDTH),
                     height: px(KEY_ROW_HEIGHT - 2.0),
@@ -1175,8 +1297,11 @@ fn spawn_key_table(content: &mut ChildSpawnerCommands, table: &KeyTable, page: &
                     ..default()
                 },
                 cell_outline(focused, !fixed),
-            ))
-            .with_child((
+            ));
+            if !fixed {
+                cell.observe(on_press(Spot::Cell(0, slot)));
+            }
+            cell.with_child((
                 Text::new(if fixed {
                     name.clone()
                 } else {
@@ -1195,7 +1320,7 @@ fn spawn_key_table(content: &mut ChildSpawnerCommands, table: &KeyTable, page: &
     for (index, key_row_data) in table.rows.iter().enumerate() {
         let row_index = index + 1;
         let current = page.row == row_index;
-        key_row(content, current, |row| {
+        key_row(content, current, Some(Spot::Row(row_index)), |row| {
             let unbound = key_row_data.keys.iter().all(Option::is_none);
             let note = if unbound {
                 "  no key"
@@ -1236,6 +1361,7 @@ fn spawn_key_table(content: &mut ChildSpawnerCommands, table: &KeyTable, page: &
                         },
                         cell_outline(true, false),
                     ))
+                    .observe(on_press(Spot::Cell(row_index, slot)))
                     .with_child((
                         Text::new("press a key"),
                         font(SMALL_FONT_SIZE),
@@ -1248,7 +1374,7 @@ fn spawn_key_table(content: &mut ChildSpawnerCommands, table: &KeyTable, page: &
                     Some(_) => KEYCAP_COLOR,
                     None => Color::NONE,
                 };
-                row.spawn((
+                let mut cell = row.spawn((
                     Node {
                         width: px(KEY_CELL_WIDTH),
                         height: px(KEY_ROW_HEIGHT - 4.0),
@@ -1259,8 +1385,12 @@ fn spawn_key_table(content: &mut ChildSpawnerCommands, table: &KeyTable, page: &
                     },
                     BackgroundColor(background),
                     cell_outline(focused, key.is_none() && !fixed),
-                ))
-                .with_child((
+                ));
+                // A fixed key's press goes on to its row.
+                if !fixed {
+                    cell.observe(on_press(Spot::Cell(row_index, slot)));
+                }
+                cell.with_child((
                     Text::new(key.clone().unwrap_or_else(|| "—".into())),
                     font(SMALL_FONT_SIZE),
                     TextColor(match key {
@@ -1282,22 +1412,26 @@ fn spawn_key_table(content: &mut ChildSpawnerCommands, table: &KeyTable, page: &
 fn key_row(
     content: &mut ChildSpawnerCommands,
     current: bool,
+    spot: Option<Spot>,
     cells: impl FnOnce(&mut ChildSpawnerCommands),
 ) {
-    content
-        .spawn((
-            Node {
-                height: px(KEY_ROW_HEIGHT),
-                flex_shrink: 0.0,
-                column_gap: px(12),
-                padding: UiRect::horizontal(px(8)),
-                align_items: AlignItems::Center,
-                border_radius: BorderRadius::all(px(3)),
-                ..default()
-            },
-            BackgroundColor(if current { CURSOR_COLOR } else { Color::NONE }),
-        ))
-        .with_children(cells);
+    let mut row = content.spawn((
+        Node {
+            height: px(KEY_ROW_HEIGHT),
+            flex_shrink: 0.0,
+            column_gap: px(12),
+            padding: UiRect::horizontal(px(8)),
+            align_items: AlignItems::Center,
+            border_radius: BorderRadius::all(px(3)),
+            ..default()
+        },
+        BackgroundColor(if current { CURSOR_COLOR } else { Color::NONE }),
+    ));
+    // A press on the row selects it; its cells take their own presses.
+    if let Some(spot) = spot {
+        row.observe(on_press(spot));
+    }
+    row.with_children(cells);
 }
 
 /// The cyan ring of the focused cell, or a faint frame for an empty one.
@@ -1313,12 +1447,15 @@ fn cell_outline(focused: bool, framed: bool) -> Outline {
 #[cfg(test)]
 mod tests {
     use super::{
-        Message, Page, Section, edit_key, keystroke, listed, reset_keys, step_in, thread_choices,
+        Act, Message, Page, Section, Spot, edit_key, keystroke, listed, press_acts, reset_keys,
+        step_in, thread_choices,
     };
+    use crate::keymap::SettingsKey;
     use crate::keymap::{ChoosingKey, Column};
     use crate::keymap::{KeySettings, Keystroke};
     use bevy::input::ButtonState;
     use bevy::input::keyboard::{Key, KeyboardInput};
+    use bevy::picking::pointer::PointerButton;
     use bevy::prelude::{Entity, KeyCode};
 
     fn press(key_code: KeyCode, logical_key: Key) -> KeyboardInput {
@@ -1330,6 +1467,43 @@ mod tests {
             repeat: false,
             window: Entity::PLACEHOLDER,
         }
+    }
+
+    #[test]
+    fn presses_move_the_cursor_and_act_like_keys() {
+        let (left, right) = (PointerButton::Primary, PointerButton::Secondary);
+        let mut page = Page {
+            section: Section::Playing,
+            ..Page::default()
+        };
+        let change = Some(Act::Key(SettingsKey::Change));
+        assert_eq!(press_acts(Spot::Cell(3, 1), left, &mut page), change);
+        assert_eq!((page.row, page.column), (3, 1));
+        let clear = Some(Act::Key(SettingsKey::Clear));
+        assert_eq!(press_acts(Spot::Cell(2, 0), right, &mut page), clear);
+        assert_eq!(
+            press_acts(Spot::Cell(0, 1), right, &mut page),
+            Some(Act::PreviousPreset)
+        );
+        // A row's name only selects it.
+        assert_eq!(press_acts(Spot::Row(5), left, &mut page), None);
+        assert_eq!(page.row, 5);
+
+        let mut page = Page::default();
+        let back = Some(Act::Key(SettingsKey::Left));
+        assert_eq!(press_acts(Spot::Arrow(1, -1), left, &mut page), back);
+        assert_eq!(page.row, 1);
+        let open = Some(Act::Open(Section::Reset));
+        assert_eq!(
+            press_acts(Spot::Section(Section::Reset), left, &mut page),
+            open
+        );
+
+        let mut page = Page {
+            section: Section::Reset,
+            ..Page::default()
+        };
+        assert_eq!(press_acts(Spot::Row(0), left, &mut page), change);
     }
 
     #[test]
