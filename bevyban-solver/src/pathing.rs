@@ -1,7 +1,7 @@
 //! Paths for single moves in the game, like walking to a clicked cell or
 //! pushing one box to a target, as opposed to searching for a whole solution.
 
-use crate::reach::path::PlayerPathfinder;
+use bevyban_core::pathing::PlayerPathfinder;
 use bevyban_core::{Direction, Pos, StaticLevel};
 use fixedbitset::FixedBitSet;
 use std::cmp::Reverse;

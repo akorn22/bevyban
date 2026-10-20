@@ -1,5 +1,6 @@
 pub mod level;
 pub mod lurd;
+pub mod pathing;
 pub mod stamps;
 pub mod state;
 
