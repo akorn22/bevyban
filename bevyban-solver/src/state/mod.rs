@@ -82,6 +82,6 @@ impl State {
 
     #[inline]
     pub(crate) fn is_solved(&self, map: &StaticLevel) -> bool {
-        self.boxes.ones().all(|b| map.goals.contains(b))
+        map.all_on_goals(self.boxes.ones().map(Pos))
     }
 }

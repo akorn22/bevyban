@@ -101,10 +101,7 @@ pub fn label_boxes(
     mut commands: Commands,
 ) {
     let state = history.current().to_move_state(&static_lvl);
-    let solved = state
-        .boxes
-        .ones()
-        .all(|cell| static_lvl.goals.contains(cell));
+    let solved = state.is_solved(&static_lvl);
     let boxes = pushable_boxes(&static_lvl, &state.boxes, state.player);
     if solved || boxes.is_empty() {
         info!("No box to push");

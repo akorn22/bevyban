@@ -251,7 +251,7 @@ impl BoxPaths {
 #[cfg(test)]
 mod tests {
     use super::{BoxPaths, Cost, player_path, pushable_boxes};
-    use bevyban_core::{Direction, MoveState, MoveType, Pos, StaticLevel, parse_sok};
+    use bevyban_core::{Direction, MoveState, Pos, StaticLevel, parse_sok};
     use std::cmp::Reverse;
     use std::collections::BinaryHeap;
 
@@ -266,13 +266,10 @@ mod tests {
     /// Plays `path`, returning the end state and its `(pushes, moves)`.
     fn play(level: &StaticLevel, start: &MoveState, path: &[Direction]) -> (MoveState, Cost) {
         let mut state = start.clone();
-        let mut pushes = 0;
-        for &dir in path {
-            if state.move_player(dir, level).expect("a legal step") == MoveType::Push {
-                pushes += 1;
-            }
-        }
-        (state, (pushes, path.len() as u32))
+        let (_, pushes) = state
+            .play(path.iter().copied(), level)
+            .expect("legal steps");
+        (state, (pushes as u32, path.len() as u32))
     }
 
     /// The cheapest `(pushes, moves)` to get the box from `from` to every

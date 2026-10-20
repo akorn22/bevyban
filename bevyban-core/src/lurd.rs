@@ -126,10 +126,8 @@ mod tests {
             assert_eq!(to_lurd(&level, &start, &steps).unwrap(), solution);
 
             let mut state = start.clone();
-            for &step in &steps {
-                state.move_player(step, &level).unwrap();
-            }
-            assert!(state.boxes.ones().all(|b| level.goals.contains(b)));
+            state.play(steps, &level).unwrap();
+            assert!(state.is_solved(&level));
         }
     }
 

@@ -38,6 +38,11 @@ impl StaticLevel {
             height,
         }
     }
+
+    /// Whether every box of `boxes` is on a goal, which solves the level.
+    pub fn all_on_goals(&self, boxes: impl IntoIterator<Item = Pos>) -> bool {
+        boxes.into_iter().all(|cell| self.goals.contains(cell.0))
+    }
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -69,6 +74,27 @@ impl MoveState {
 
         self.player = moved_player;
         Some(t)
+    }
+
+    /// Plays `steps` and counts them as `(moves, pushes)`, where moves are
+    /// the steps that push nothing. `None` at the first illegal step, with
+    /// the steps before it played.
+    pub fn play(
+        &mut self,
+        steps: impl IntoIterator<Item = Direction>,
+        level: &StaticLevel,
+    ) -> Option<(u64, u64)> {
+        steps.into_iter().try_fold((0, 0), |(moves, pushes), dir| {
+            match self.move_player(dir, level)? {
+                MoveType::Push => Some((moves, pushes + 1)),
+                MoveType::Move => Some((moves + 1, pushes)),
+                MoveType::Init => Some((moves, pushes)),
+            }
+        })
+    }
+
+    pub fn is_solved(&self, level: &StaticLevel) -> bool {
+        level.all_on_goals(self.boxes.ones().map(Pos))
     }
 }
 

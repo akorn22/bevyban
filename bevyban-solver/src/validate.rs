@@ -1,6 +1,6 @@
 use crate::limits::StopReason;
 use crate::solver::SearchOutcome;
-use bevyban_core::{Direction, MoveState, MoveType, StaticLevel};
+use bevyban_core::{Direction, MoveState, StaticLevel};
 use std::fmt;
 
 /// Replays `solution` from `start`, returning `(moves, pushes)`, or `None` if a
@@ -10,23 +10,9 @@ pub fn validate_solution(
     start: &MoveState,
     solution: &[Direction],
 ) -> Option<(u64, u64)> {
-    let mut moves: u64 = 0;
-    let mut pushes: u64 = 0;
     let mut state = start.clone();
-
-    for dir in solution {
-        {
-            let t = state.move_player(*dir, level)?;
-            match t {
-                MoveType::Move => moves += 1,
-                MoveType::Push => pushes += 1,
-                _ => {}
-            }
-        }
-    }
-
-    let solved = state.boxes.ones().all(|b| level.goals.contains(b));
-    solved.then_some((moves, pushes))
+    let counts = state.play(solution.iter().copied(), level)?;
+    state.is_solved(level).then_some(counts)
 }
 
 /// What a solver run produced, after replaying its solution.

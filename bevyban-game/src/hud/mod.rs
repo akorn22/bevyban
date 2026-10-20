@@ -69,11 +69,7 @@ pub fn update_hud(
             MoveType::Move => (moves + 1, pushes),
             MoveType::Push => (moves, pushes + 1),
         });
-    let won = history
-        .current()
-        .boxes
-        .iter()
-        .all(|cell| static_lvl.goals.contains(cell.0));
+    let won = static_lvl.all_on_goals(history.current().boxes.iter().copied());
 
     text.0 = format!("Moves {moves}{SEPARATOR}Pushes {pushes}");
     if won {
