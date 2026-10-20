@@ -4,13 +4,13 @@
 use super::panel::Status;
 use super::{Drawn, Layer, Layers, Pinned, PositionAnalysis};
 use crate::board::{Grid, TILE_SIZE};
-use crate::hud::SMALL_FONT_SIZE;
 use crate::hud::camera::TilePixels;
 use crate::hud::hints::KEYCAP_TEXT_DROP;
 use crate::level::StaticLevel;
 use crate::look::palette::{LABEL_COLOR, MATCH_COLOR, MATCH_FRAME_COLOR};
 use bevy::gizmos::config::{GizmoConfigGroup, GizmoConfigStore, GizmoLineStyle};
 use bevy::prelude::*;
+use bevy::window::PrimaryWindow;
 use bevyban_core::Pos;
 use bevyban_solver::analysis::Matching;
 
@@ -39,7 +39,7 @@ pub(super) fn fit_match_gizmos(tile_pixels: Res<TilePixels>, mut store: ResMut<G
 }
 
 /// Draws a dashed line from each box off its goal to its matched goal,
-/// from the crate's edge to a ring on the goal. Gizmos last one frame, so
+/// from the box's center to a ring on the goal. Gizmos last one frame, so
 /// this runs every frame.
 pub(super) fn draw_matching(
     position: Res<PositionAnalysis>,
@@ -56,11 +56,7 @@ pub(super) fn draw_matching(
     for pair in matching.pairs.iter().filter(|pair| pair.pushes > 0) {
         let (from, to) = (center(pair.box_at), center(pair.goal));
         let direction = (to - from).normalize();
-        lines.line_2d(
-            from + direction * 0.34 * TILE_SIZE,
-            to - direction * ring,
-            MATCH_COLOR,
-        );
+        lines.line_2d(from, to - direction * ring, MATCH_COLOR);
         rings.circle_2d(Isometry2d::from_translation(to), ring, MATCH_COLOR);
     }
 }
@@ -69,24 +65,49 @@ pub(super) fn draw_matching(
 #[derive(Component)]
 pub(super) struct MatchCountLayer;
 
-/// The box a push count is centered in, in UI units.
-const MATCH_COUNT_BOX: Vec2 = Vec2::new(40.0, 24.0);
+/// The counts' font size in 48ths of a tile, and the smallest size they
+/// get: unlike the distances, a count is worth reading on a small board.
+const FONT_OF_48: f32 = 12.0;
+const MIN_FONT_SIZE: f32 = 8.0;
 
-/// Puts each line's push count, framed, at its middle.
+/// A count's frame height in font sizes; the frame is at least as wide.
+const FRAME_OF_FONT: f32 = 1.6;
+
+/// Where the line from `from` to `to` leaves the tile centered on `from`.
+/// Measured on the tile's square, not a circle, so the count always sits on
+/// the box's tile edge, at a corner for diagonal lines.
+fn tile_exit(from: Vec2, to: Vec2) -> Vec2 {
+    let along = to - from;
+    from + along * (TILE_SIZE / 2.0) / along.x.abs().max(along.y.abs())
+}
+
+/// Puts each line's push count, framed, where the line leaves the box's
+/// tile. The counts follow the tile size, so they're rebuilt when it
+/// changes.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn show_match_counts(
     layers: Res<Layers>,
     position: Res<PositionAnalysis>,
     static_lvl: Res<StaticLevel>,
+    tile_pixels: Res<TilePixels>,
+    window: Query<&Window, With<PrimaryWindow>>,
+    ui_scale: Res<UiScale>,
     count_layers: Query<Entity, With<MatchCountLayer>>,
-    mut drawn: Local<Drawn<Option<Matching>>>,
+    mut drawn: Local<Drawn<(f32, Option<Matching>)>>,
     mut commands: Commands,
 ) {
+    let Ok(window) = window.single() else {
+        return;
+    };
+    // From physical pixels to UI units.
+    let tile = tile_pixels.0 / window.scale_factor() / ui_scale.0;
+    let font_size = (tile * FONT_OF_48 / 48.0).round().max(MIN_FONT_SIZE);
     // The counts aren't on the board, so they don't go with the level's root.
     let shown = position
         .matching
         .clone()
         .filter(|_| layers.is_on(Layer::Matching));
-    if !drawn.update(shown) {
+    if !drawn.update((font_size, shown)) {
         return;
     }
     for layer in &count_layers {
@@ -100,6 +121,10 @@ pub(super) fn show_match_counts(
     }
     let grid = Grid::of(&static_lvl);
     let center = |cell: Pos| grid.center(cell);
+    let height = (font_size * FRAME_OF_FONT).round();
+    // Wide enough for any count; the frame inside is centered in it.
+    let slot = Vec2::new(4.0 * height, height);
+    let border = (tile / 48.0).round().max(1.0);
     commands
         .spawn((
             MatchCountLayer,
@@ -114,17 +139,16 @@ pub(super) fn show_match_counts(
         ))
         .with_children(|count_layer| {
             for pair in matching.pairs.iter().filter(|pair| pair.pushes > 0) {
-                let middle = (center(pair.box_at) + center(pair.goal)) / 2.0;
                 count_layer
                     .spawn((
                         Pinned {
-                            point: middle,
-                            offset: -MATCH_COUNT_BOX / 2.0,
+                            point: tile_exit(center(pair.box_at), center(pair.goal)),
+                            offset: -slot / 2.0,
                         },
                         Node {
                             position_type: PositionType::Absolute,
-                            width: px(MATCH_COUNT_BOX.x),
-                            height: px(MATCH_COUNT_BOX.y),
+                            width: px(slot.x),
+                            height: px(slot.y),
                             justify_content: JustifyContent::Center,
                             align_items: AlignItems::Center,
                             ..default()
@@ -134,9 +158,13 @@ pub(super) fn show_match_counts(
                         count
                             .spawn((
                                 Node {
-                                    padding: UiRect::axes(px(4), px(0)),
-                                    border: UiRect::all(px(1)),
-                                    border_radius: BorderRadius::all(px(4)),
+                                    min_width: px(height),
+                                    height: px(height),
+                                    padding: UiRect::axes(px(font_size * 0.35), px(0)),
+                                    border: UiRect::all(px(border)),
+                                    border_radius: BorderRadius::all(px(height / 2.0)),
+                                    justify_content: JustifyContent::Center,
+                                    align_items: AlignItems::Center,
                                     ..default()
                                 },
                                 BorderColor::all(MATCH_FRAME_COLOR),
@@ -145,13 +173,13 @@ pub(super) fn show_match_counts(
                             .with_child((
                                 Text::new(pair.pushes.to_string()),
                                 TextFont {
-                                    font_size: FontSize::Px(SMALL_FONT_SIZE),
+                                    font_size: FontSize::Px(font_size),
                                     ..default()
                                 },
                                 TextColor(MATCH_COLOR),
                                 // See `spawn_key_hint`.
                                 Node {
-                                    top: px(SMALL_FONT_SIZE * KEYCAP_TEXT_DROP),
+                                    top: px(font_size * KEYCAP_TEXT_DROP),
                                     ..default()
                                 },
                             ));
@@ -174,5 +202,27 @@ pub(super) fn matching_status(matching: Option<&Matching>) -> Status {
             color: MATCH_COLOR,
             deadlock: true,
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tile_exit;
+    use crate::board::TILE_SIZE;
+    use bevy::math::Vec2;
+
+    #[test]
+    fn counts_sit_on_the_box_tile_edge() {
+        let half = TILE_SIZE / 2.0;
+        let from = Vec2::new(10.0, 20.0);
+        // Straight lines leave through an edge's middle.
+        let left = from + Vec2::new(-3.0, 0.0) * TILE_SIZE;
+        assert_eq!(tile_exit(from, left), from + Vec2::new(-half, 0.0));
+        // Diagonal ones through a corner.
+        let up_left = from + Vec2::new(-2.0, 2.0) * TILE_SIZE;
+        assert_eq!(tile_exit(from, up_left), from + Vec2::new(-half, half));
+        // Others through the edge they cross, two to one here.
+        let steep = from + Vec2::new(1.0, -2.0) * TILE_SIZE;
+        assert_eq!(tile_exit(from, steep), from + Vec2::new(half / 2.0, -half));
     }
 }

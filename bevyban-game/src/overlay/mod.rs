@@ -65,7 +65,8 @@ impl Plugin for OverlayPlugin {
                     show_match_counts.after(analyse).run_if(
                         resource_exists::<PositionAnalysis>.and_then(
                             resource_changed::<Layers>
-                                .or_else(resource_changed::<PositionAnalysis>),
+                                .or_else(resource_changed::<PositionAnalysis>)
+                                .or_else(resource_changed::<TilePixels>),
                         ),
                     ),
                     show_distances.after(analyse).run_if(
