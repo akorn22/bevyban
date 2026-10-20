@@ -56,6 +56,8 @@ pub enum Section {
     #[default]
     Solver,
     Replay,
+    /// Every key back to the defaults.
+    Reset,
     Playing,
     Analysis,
     PickedBox,
@@ -67,9 +69,10 @@ pub enum Section {
 }
 
 impl Section {
-    const ALL: [Section; 10] = [
+    const ALL: [Section; 11] = [
         Self::Solver,
         Self::Replay,
+        Self::Reset,
         Self::Playing,
         Self::Analysis,
         Self::PickedBox,
@@ -84,6 +87,7 @@ impl Section {
         match self {
             Self::Solver => "Solver",
             Self::Replay => "Replay",
+            Self::Reset => "Reset keys",
             Self::Playing => "Playing",
             Self::Analysis => "Analysis",
             Self::PickedBox => "Picked box",
@@ -99,6 +103,7 @@ impl Section {
         match self {
             Self::Solver => "what the solve key starts",
             Self::Replay => "how solutions and picked moves play",
+            Self::Reset => "back to the keys the game starts with",
             Self::Playing => "while moving on the board",
             Self::Analysis => "while playing or replaying",
             Self::PickedBox => "a box picked with the mouse",
@@ -111,7 +116,7 @@ impl Section {
     }
 
     fn has_keys(self) -> bool {
-        !matches!(self, Self::Solver | Self::Replay)
+        !matches!(self, Self::Solver | Self::Replay | Self::Reset)
     }
 
     /// The section `by` places after this one, wrapping around.
@@ -131,6 +136,8 @@ pub struct Page {
     pub waiting: bool,
     /// What the last change did, until the next key.
     pub message: Option<Message>,
+    /// Asked once whether to reset every key; the next Enter does.
+    confirm_reset: bool,
     /// The first row in view, see `chooser::list::scroll_for`.
     scroll: usize,
 }
@@ -140,15 +147,15 @@ pub struct Page {
 pub enum Message {
     /// It worked, and also moved another key.
     Note(String),
-    /// It was refused.
-    Refused(String),
+    /// It was refused, or wants a second look.
+    Warning(String),
 }
 
 impl Message {
     fn of(result: Result<Option<String>, String>) -> Option<Self> {
         match result {
             Ok(note) => note.map(Self::Note),
-            Err(reason) => Some(Self::Refused(reason)),
+            Err(reason) => Some(Self::Warning(reason)),
         }
     }
 }
@@ -251,6 +258,12 @@ fn values(
                 active: true,
             },
         ],
+        Section::Reset => vec![Value {
+            name: "All keys",
+            value: "reset".into(),
+            about: "Every section back to its default presets (this includes this settings page).",
+            active: true,
+        }],
         _ => Vec::new(),
     }
 }
@@ -358,7 +371,7 @@ fn key_table<A: Actions>(columns: &Columns<A>) -> KeyTable {
 /// keymaps, which are only rebuilt in the next frame.
 fn section_keys(section: Section, keys: &KeySettings) -> Option<KeyTable> {
     Some(match section {
-        Section::Solver | Section::Replay => return None,
+        Section::Solver | Section::Replay | Section::Reset => return None,
         Section::Playing => key_table(&keys.playing),
         Section::Analysis => key_table(&keys.overlay),
         Section::PickedBox => key_table(&keys.picked),
@@ -375,6 +388,7 @@ fn row_count(section: Section, keys: &KeySettings) -> usize {
     match section_keys(section, keys) {
         Some(table) => table.rows.len() + 1,
         None if section == Section::Solver => 5,
+        None if section == Section::Reset => 1,
         None => 2,
     }
 }
@@ -415,7 +429,7 @@ impl<A: Actions> KeyColumns for Columns<A> {
 
 fn columns(section: Section, keys: &mut KeySettings) -> Option<&mut dyn KeyColumns> {
     Some(match section {
-        Section::Solver | Section::Replay => return None,
+        Section::Solver | Section::Replay | Section::Reset => return None,
         Section::Playing => &mut keys.playing,
         Section::Analysis => &mut keys.overlay,
         Section::PickedBox => &mut keys.picked,
@@ -451,6 +465,26 @@ fn edit_key(page: &Page, keys: &mut KeySettings, key: Option<Keystroke>) -> Edit
     match columns(page.section, keys) {
         Some(columns) => columns.set_key(page.row - 1, page.column, key),
         None => Ok(None),
+    }
+}
+
+/// What Enter in "Reset keys" does with `keys`: say they are the defaults
+/// already, ask to press it again (a warning), or, once `confirmed`, reset
+/// them (`true`).
+fn reset_keys(keys: &KeySettings, confirmed: bool) -> (Message, bool) {
+    if *keys == KeySettings::default() {
+        (
+            Message::Note("The keys are the defaults already.".into()),
+            false,
+        )
+    } else if confirmed {
+        (
+            Message::Note("Every key is back to its default.".into()),
+            true,
+        )
+    } else {
+        let ask = "Press Enter again to reset every key.";
+        (Message::Warning(ask.into()), false)
     }
 }
 
@@ -549,8 +583,18 @@ pub fn page_input(
     let rows = row_count(page.section, &key_settings);
     for action in presses {
         page.message = None;
+        let confirmed = std::mem::take(&mut page.confirm_reset);
         let has_keys = page.section.has_keys();
         match action {
+            // Every custom key would be gone, so it asks once.
+            SettingsKey::Change if page.section == Section::Reset => {
+                let (message, reset) = reset_keys(&key_settings, confirmed);
+                if reset {
+                    *key_settings = KeySettings::default();
+                }
+                page.confirm_reset = matches!(message, Message::Warning(_));
+                page.message = Some(message);
+            }
             SettingsKey::Up => page.row = page.row.checked_sub(1).unwrap_or(rows - 1),
             SettingsKey::Down => page.row = (page.row + 1) % rows,
             // Between the key columns, or through a setting's values.
@@ -714,6 +758,9 @@ pub fn spawn_page(mut page: ResMut<Page>, mut commands: Commands) {
                                     flex_shrink: 0.0,
                                     flex_direction: FlexDirection::Column,
                                     row_gap: px(2),
+                                    // Never over the message and the hints, even
+                                    // in a short window.
+                                    overflow: Overflow::clip(),
                                     ..default()
                                 },
                                 PageNav,
@@ -846,13 +893,13 @@ fn show_page(
                 if section == Section::Solver {
                     nav_heading(nav, "Game");
                 }
-                if section == Section::Playing {
+                if section == Section::Reset {
                     nav_heading(nav, "Keys");
                 }
                 let current = section == page.section;
                 nav.spawn((
                     Node {
-                        min_height: px(30),
+                        min_height: px(26),
                         padding: UiRect::horizontal(px(10)),
                         align_items: AlignItems::Center,
                         border_radius: BorderRadius::all(px(3)),
@@ -936,6 +983,8 @@ fn show_page(
             (section, "section"),
             (close, "close"),
         ]
+    } else if page.section == Section::Reset {
+        vec![(change, "reset"), (section, "section"), (close, "close")]
     } else {
         vec![
             (pair(SettingsKey::Up, SettingsKey::Down), "setting"),
@@ -950,7 +999,7 @@ fn show_page(
     {
         let (text, color) = match shown {
             Message::Note(text) => (text, PICK_COLOR),
-            Message::Refused(text) => (text, GOAL_COLOR),
+            Message::Warning(text) => (text, GOAL_COLOR),
         };
         commands.entity(message).with_child((
             Text::new(text.clone()),
@@ -1263,8 +1312,10 @@ fn cell_outline(focused: bool, framed: bool) -> Outline {
 
 #[cfg(test)]
 mod tests {
-    use super::{Page, Section, edit_key, keystroke, listed, step_in, thread_choices};
-    use crate::keymap::ChoosingKey;
+    use super::{
+        Message, Page, Section, edit_key, keystroke, listed, reset_keys, step_in, thread_choices,
+    };
+    use crate::keymap::{ChoosingKey, Column};
     use crate::keymap::{KeySettings, Keystroke};
     use bevy::input::ButtonState;
     use bevy::input::keyboard::{Key, KeyboardInput};
@@ -1279,6 +1330,25 @@ mod tests {
             repeat: false,
             window: Entity::PLACEHOLDER,
         }
+    }
+
+    #[test]
+    fn resetting_the_keys_asks_once() {
+        let defaults = KeySettings::default();
+        assert!(matches!(
+            reset_keys(&defaults, false),
+            (Message::Note(_), false)
+        ));
+        let mut changed = KeySettings::default();
+        changed.solving.0[1] = Column::None;
+        assert!(matches!(
+            reset_keys(&changed, false),
+            (Message::Warning(_), false)
+        ));
+        assert!(matches!(
+            reset_keys(&changed, true),
+            (Message::Note(_), true)
+        ));
     }
 
     #[test]
