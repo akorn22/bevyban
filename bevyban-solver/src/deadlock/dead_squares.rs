@@ -46,11 +46,11 @@ fn pull_distances(map: &StaticLevel, targets: impl IntoIterator<Item = usize>) -
             // box position is behind it and the player needs to
             // stand beyond it.
 
-            let Some(box_from) = Pos(box_pos).add_dir(-dir, map.width, map.height) else {
+            let Some(box_from) = map.neighbour(Pos(box_pos), -dir) else {
                 continue;
             };
 
-            let Some(player_from) = box_from.add_dir(-dir, map.width, map.height) else {
+            let Some(player_from) = map.neighbour(box_from, -dir) else {
                 continue;
             };
 

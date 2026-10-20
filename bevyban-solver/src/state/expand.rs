@@ -283,7 +283,6 @@ mod tests {
         let mut expander = Expander::<TUNNELS, CORRALS>::new(Arc::clone(&data));
         let mut state = expander.initial_state(&start);
 
-        let xy = |cell: usize| (cell % level.width, cell / level.width);
         let mut successors = Vec::new();
         expander.expand(&mut state, &mut successors);
 
@@ -297,9 +296,8 @@ mod tests {
             );
 
             // The player stands where the box was before the last push.
-            let behind = successor
-                .box_to
-                .add_dir(successor.push.opposite(), level.width, level.height)
+            let behind = level
+                .neighbour(successor.box_to, successor.push.opposite())
                 .unwrap();
             let full = scratch
                 .canonicalizer(&data.ring)
@@ -307,9 +305,9 @@ mod tests {
             assert_eq!(successor.player, full);
 
             pushes.push((
-                xy(successor.box_from.0),
+                level.xy(successor.box_from),
                 successor.push,
-                xy(successor.box_to.0),
+                level.xy(successor.box_to),
                 successor.pushes.get(),
             ));
         }

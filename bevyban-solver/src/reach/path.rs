@@ -61,7 +61,7 @@ impl PlayerPathfinder {
             head += 1;
 
             for dir in Direction::DIRS {
-                let Some(next) = pos.add_dir(dir, map.width, map.height) else {
+                let Some(next) = map.neighbour(pos, dir) else {
                     continue;
                 };
 
@@ -115,7 +115,7 @@ impl PlayerPathfinder {
             head += 1;
 
             for dir in Direction::DIRS {
-                let Some(next) = pos.add_dir(dir, map.width, map.height) else {
+                let Some(next) = map.neighbour(pos, dir) else {
                     continue;
                 };
 
@@ -212,7 +212,7 @@ pub(crate) fn reconstruct_path<T>(
     // `pos` moved `steps` cells in `dir`.
     let walk = |pos: Pos, dir: Direction, steps: u8| {
         (0..steps).fold(pos, |pos, _| {
-            pos.add_dir(dir, map.width, map.height)
+            map.neighbour(pos, dir)
                 .expect("pushing should not leave the map")
         })
     };
@@ -301,11 +301,10 @@ mod tests {
         let mut state = State::from_movestate(&start, &data.zobrist, start.player);
         let mut tree = SearchTree::new(Arc::clone(&data), &state, ()).unwrap();
 
-        let cell = |x: usize, y: usize| Pos(y * level.width + x);
         let mut parent = None;
         for (from, box_from, box_to, pushes) in [
-            (cell(1, 1), cell(2, 1), cell(5, 1), 3),
-            (cell(2, 2), cell(3, 2), cell(5, 2), 2),
+            (level.cell(1, 1), level.cell(2, 1), level.cell(5, 1), 3),
+            (level.cell(2, 2), level.cell(3, 2), level.cell(5, 2), 2),
         ] {
             state.move_box(box_from, box_to, &data.zobrist);
             state.set_canonical_player(Pos(box_to.0 - 1), &data.zobrist);

@@ -141,10 +141,6 @@ mod tests {
         (level, start, analysis)
     }
 
-    fn cell(level: &StaticLevel, x: usize, y: usize) -> Pos {
-        Pos(y * level.width + x)
-    }
-
     #[test]
     fn corners_are_dead_and_goals_are_zero_pushes_away() {
         let (level, _, analysis) = analyse(
@@ -158,12 +154,12 @@ mod tests {
         );
         let dead: Vec<_> = analysis.dead_squares().collect();
         for (x, y) in [(1, 1), (4, 1), (1, 3), (4, 3)] {
-            assert!(dead.contains(&cell(&level, x, y)), "({x}, {y})");
+            assert!(dead.contains(&level.cell(x, y)), "({x}, {y})");
         }
-        assert_eq!(analysis.goal_distance(cell(&level, 3, 2)), Some(0));
-        assert_eq!(analysis.goal_distance(cell(&level, 2, 2)), Some(1));
-        assert_eq!(analysis.goal_distance(cell(&level, 1, 1)), None);
-        assert_eq!(analysis.goal_distance(cell(&level, 0, 0)), None);
+        assert_eq!(analysis.goal_distance(level.cell(3, 2)), Some(0));
+        assert_eq!(analysis.goal_distance(level.cell(2, 2)), Some(1));
+        assert_eq!(analysis.goal_distance(level.cell(1, 1)), None);
+        assert_eq!(analysis.goal_distance(level.cell(0, 0)), None);
     }
 
     #[test]
@@ -179,7 +175,7 @@ mod tests {
         );
         assert_eq!(
             analysis.frozen_boxes(&start),
-            vec![cell(&level, 4, 1), cell(&level, 5, 1)]
+            vec![level.cell(4, 1), level.cell(5, 1)]
         );
     }
 
@@ -197,8 +193,8 @@ mod tests {
         assert_eq!(
             analysis.pi_corral(&start),
             Some(Corral {
-                cells: vec![cell(&level, 5, 2)],
-                boxes: vec![cell(&level, 4, 2)],
+                cells: vec![level.cell(5, 2)],
+                boxes: vec![level.cell(4, 2)],
             })
         );
     }
@@ -223,13 +219,13 @@ mod tests {
             pairs,
             vec![
                 Pair {
-                    box_at: cell(&level, 2, 1),
-                    goal: cell(&level, 1, 1),
+                    box_at: level.cell(2, 1),
+                    goal: level.cell(1, 1),
                     pushes: 1,
                 },
                 Pair {
-                    box_at: cell(&level, 3, 1),
-                    goal: cell(&level, 8, 1),
+                    box_at: level.cell(3, 1),
+                    goal: level.cell(8, 1),
                     pushes: 5,
                 },
             ]
@@ -253,7 +249,7 @@ mod tests {
 ",
         );
         let at = |cells: &[(usize, usize)]| -> Vec<Pos> {
-            cells.iter().map(|&(x, y)| cell(&level, x, y)).collect()
+            cells.iter().map(|&(x, y)| level.cell(x, y)).collect()
         };
         assert_eq!(analysis.dead_squares().count(), 9);
         assert_eq!(analysis.frozen_boxes(&start), at(&[(4, 1), (5, 1)]));

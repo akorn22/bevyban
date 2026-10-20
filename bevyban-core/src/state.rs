@@ -39,6 +39,21 @@ impl StaticLevel {
         }
     }
 
+    /// The cell at column `x` and row `y`.
+    pub fn cell(&self, x: usize, y: usize) -> Pos {
+        Pos(y * self.width + x)
+    }
+
+    /// The column and row of `cell`.
+    pub fn xy(&self, cell: Pos) -> (usize, usize) {
+        (cell.0 % self.width, cell.0 / self.width)
+    }
+
+    /// The neighbour of `cell` in `dir`, or `None` if it is outside the map.
+    pub fn neighbour(&self, cell: Pos, dir: Direction) -> Option<Pos> {
+        cell.add_dir(dir, self.width, self.height)
+    }
+
     /// Whether every box of `boxes` is on a goal, which solves the level.
     pub fn all_on_goals(&self, boxes: impl IntoIterator<Item = Pos>) -> bool {
         boxes.into_iter().all(|cell| self.goals.contains(cell.0))
@@ -54,14 +69,14 @@ pub struct MoveState {
 impl MoveState {
     pub fn move_player(&mut self, dir: Direction, level: &StaticLevel) -> Option<MoveType> {
         let mut t = MoveType::Move;
-        let moved_player = self.player.add_dir(dir, level.width, level.height)?;
+        let moved_player = level.neighbour(self.player, dir)?;
 
         if level.walls.contains(moved_player.0) {
             return None;
         }
 
         if self.boxes.contains(moved_player.0) {
-            let moved_box = moved_player.add_dir(dir, level.width, level.height)?;
+            let moved_box = level.neighbour(moved_player, dir)?;
 
             if level.walls.contains(moved_box.0) || self.boxes.contains(moved_box.0) {
                 return None;

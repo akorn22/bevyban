@@ -33,8 +33,8 @@ pub fn pushable_boxes(level: &StaticLevel, boxes: &FixedBitSet, player: Pos) -> 
             Direction::DIRS
                 .into_iter()
                 .filter_map(|dir| {
-                    let from = cell.add_dir(dir.opposite(), level.width, level.height)?;
-                    let to = cell.add_dir(dir, level.width, level.height)?;
+                    let from = level.neighbour(cell, dir.opposite())?;
+                    let to = level.neighbour(cell, dir)?;
                     let free = !level.walls.contains(to.0) && !boxes.contains(to.0);
                     free.then(|| distances.to(from)).flatten()
                 })
@@ -259,10 +259,6 @@ mod tests {
         parse_sok(text).unwrap()[0].to_solver_level()
     }
 
-    fn cell(level: &StaticLevel, x: usize, y: usize) -> Pos {
-        Pos(y * level.width + x)
-    }
-
     /// Plays `path`, returning the end state and its `(pushes, moves)`.
     fn play(level: &StaticLevel, start: &MoveState, path: &[Direction]) -> (MoveState, Cost) {
         let mut state = start.clone();
@@ -292,14 +288,14 @@ mod tests {
             }
             let (player, boxed) = (Pos(state / size), Pos(state % size));
             for dir in Direction::DIRS {
-                let Some(to) = player.add_dir(dir, level.width, level.height) else {
+                let Some(to) = level.neighbour(player, dir) else {
                     continue;
                 };
                 if !free(to) {
                     continue;
                 }
                 let next = if to == boxed {
-                    let Some(pushed) = to.add_dir(dir, level.width, level.height) else {
+                    let Some(pushed) = level.neighbour(to, dir) else {
                         continue;
                     };
                     if !free(pushed) {
@@ -360,13 +356,13 @@ mod tests {
 #######
 ",
         );
-        let paths = BoxPaths::new(&level, &start.boxes, start.player, cell(&level, 2, 1));
-        let target = cell(&level, 5, 1);
+        let paths = BoxPaths::new(&level, &start.boxes, start.player, level.cell(2, 1));
+        let target = level.cell(5, 1);
         assert_eq!(
             paths.path_to(&level, target),
             Some(vec![Direction::Right; 3])
         );
-        assert!(!paths.reachable(cell(&level, 1, 1)));
+        assert!(!paths.reachable(level.cell(1, 1)));
     }
 
     #[test]
@@ -378,7 +374,7 @@ mod tests {
 #####
 ",
         );
-        let from = cell(&level, 2, 1);
+        let from = level.cell(2, 1);
         let paths = BoxPaths::new(&level, &start.boxes, start.player, from);
         assert_eq!(paths.path_to(&level, from), Some(Vec::new()));
     }
@@ -392,7 +388,7 @@ mod tests {
 #######
 ",
         );
-        let from = cell(&level, 3, 1);
+        let from = level.cell(3, 1);
         let paths = BoxPaths::new(&level, &start.boxes, start.player, from);
         assert_eq!(paths.targets().collect::<Vec<_>>(), vec![from]);
     }
@@ -478,7 +474,7 @@ mod tests {
         );
         assert_eq!(
             pushable_boxes(&level, &start.boxes, start.player),
-            vec![(cell(&level, 1, 2), 0), (cell(&level, 4, 1), 2)]
+            vec![(level.cell(1, 2), 0), (level.cell(4, 1), 2)]
         );
     }
 
@@ -493,7 +489,7 @@ mod tests {
 #####
 ",
         );
-        let to = cell(&level, 3, 1);
+        let to = level.cell(3, 1);
         let path = player_path(&level, &start.boxes, start.player, to).unwrap();
         let (end, (pushes, moves)) = play(&level, &start, &path);
         assert_eq!((end.player, pushes, moves), (to, 0, 4));
@@ -508,7 +504,7 @@ mod tests {
 #######
 ",
         );
-        let to = cell(&level, 4, 1);
+        let to = level.cell(4, 1);
         assert_eq!(player_path(&level, &start.boxes, start.player, to), None);
     }
 }

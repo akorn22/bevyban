@@ -127,9 +127,8 @@ impl Position {
                 .iter()
                 .position(|&cell| cell == state.player)
                 .expect("a push moves a box");
-            next.boxes[pushed] = state
-                .player
-                .add_dir(direction, level.width, level.height)
+            next.boxes[pushed] = level
+                .neighbour(state.player, direction)
                 .expect("the box moved within the level");
         }
         Some((kind, next))

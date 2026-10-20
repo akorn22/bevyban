@@ -288,7 +288,7 @@ mod tests {
     use super::CorralFinder;
     use crate::level::LevelData;
     use crate::reach::ScratchBuffer;
-    use bevyban_core::parse_sok;
+    use bevyban_core::{Pos, parse_sok};
 
     /// The boxes of the level's PI-corral at its start, as (x, y).
     fn find(xsb: &str) -> Option<Vec<(usize, usize)>> {
@@ -300,12 +300,7 @@ mod tests {
 
         let mut finder = CorralFinder::new(data.size());
         let found = finder.find(&data, &start.boxes, &region)?;
-        Some(
-            found
-                .iter()
-                .map(|&cell| (cell % level.width, cell / level.width))
-                .collect(),
-        )
+        Some(found.iter().map(|&cell| level.xy(Pos(cell))).collect())
     }
 
     #[test]

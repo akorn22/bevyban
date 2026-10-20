@@ -187,9 +187,8 @@ fn nudge(
     picked: &PickedBox,
     direction: Direction,
 ) -> Option<(Vec<Direction>, Pos)> {
-    let to = picked
-        .at
-        .add_dir(direction, level.width, level.height)
+    let to = level
+        .neighbour(picked.at, direction)
         .filter(|&to| matches!(picked.paths.cost(to), Some((1, _))))?;
     let path = picked.paths.path_to(level, to)?;
     Some((path, to))

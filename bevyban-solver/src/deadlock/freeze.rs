@@ -143,7 +143,7 @@ mod tests {
         let levels = parse_sok(&xsb.replace('*', "$")).unwrap();
         let (level, start) = levels[0].to_solver_level();
         let data = LevelData::new(&level);
-        let cell = marked.1 * level.width + marked.0;
+        let cell = level.cell(marked.0, marked.1).0;
         assert!(start.boxes.contains(cell));
         // A search never puts boxes on dead squares.
         assert!(start.boxes.ones().all(|b| data.goal_reachable.contains(b)));

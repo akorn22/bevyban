@@ -53,7 +53,8 @@ impl Ring {
         let mut static_free = vec![0u8; size];
 
         for cell in 0..size {
-            let (x, y) = ((cell % map.width) as isize, (cell / map.width) as isize);
+            let (x, y) = map.xy(Pos(cell));
+            let (x, y) = (x as isize, y as isize);
             for (i, (dx, dy)) in RING.iter().enumerate() {
                 let (nx, ny) = (x + dx, y + dy);
                 if nx < 0 || ny < 0 || nx >= w || ny >= h {
