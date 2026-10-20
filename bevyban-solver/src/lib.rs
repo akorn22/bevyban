@@ -8,4 +8,6 @@ pub mod progress;
 mod reach;
 pub mod solver;
 mod state;
+#[cfg(test)]
+mod test_helper;
 pub mod validate;

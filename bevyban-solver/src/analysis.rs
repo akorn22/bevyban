@@ -133,10 +133,11 @@ impl Analysis {
 #[cfg(test)]
 mod tests {
     use super::{Analysis, Corral, Pair};
-    use bevyban_core::{MoveState, Pos, StaticLevel, parse_sok};
+    use crate::test_helper::level;
+    use bevyban_core::{MoveState, Pos, StaticLevel};
 
     fn analyse(xsb: &str) -> (StaticLevel, MoveState, Analysis) {
-        let (level, start) = parse_sok(xsb).unwrap()[0].to_solver_level();
+        let (level, start) = level(xsb);
         let analysis = Analysis::new(&level);
         (level, start, analysis)
     }

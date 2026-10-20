@@ -396,7 +396,8 @@ mod tests {
     use crate::level::LevelData;
     use crate::state::State;
     use crate::state::expand::Expander;
-    use bevyban_core::{LevelIR, parse_sok};
+    use crate::test_helper::{Lcg, level, pack};
+    use bevyban_core::LevelIR;
     use std::collections::HashSet;
     use std::sync::Arc;
 
@@ -421,14 +422,9 @@ mod tests {
 
     #[test]
     fn hungarian_matches_brute_force() {
-        // Small deterministic pseudo-random matrices (64-bit LCG).
-        let mut seed = 0x2545_f491_4f6c_dd1du64;
-        let mut next = || {
-            seed = seed
-                .wrapping_mul(6_364_136_223_846_793_005)
-                .wrapping_add(1_442_695_040_888_963_407);
-            (seed >> 33) as i64 % 20
-        };
+        // Small deterministic pseudo-random matrices.
+        let mut rng = Lcg(0x2545_f491_4f6c_dd1d);
+        let mut next = || rng.next() as i64 % 20;
 
         let mut hungarian = Hungarian::default();
         for _ in 0..200 {
@@ -447,13 +443,8 @@ mod tests {
 
     #[test]
     fn reassign_matches_brute_force() {
-        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
-        let mut next = || {
-            seed = seed
-                .wrapping_mul(6_364_136_223_846_793_005)
-                .wrapping_add(1_442_695_040_888_963_407);
-            (seed >> 33) as i64
-        };
+        let mut rng = Lcg(0x9e37_79b9_7f4a_7c15);
+        let mut next = || rng.next() as i64;
         // Mostly small costs, sometimes a deadlock pair.
         let random_cost = |next: &mut dyn FnMut() -> i64| match next() % 10 {
             0 => NO_PATH,
@@ -510,11 +501,10 @@ mod tests {
 
     #[test]
     fn repaired_parents_match_fresh() {
-        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut rng = Lcg(0x2545_f491_4f6c_dd1d);
 
         for file in ["Microban_155.xsb", "XSokoban_90.xsb"] {
-            let path = format!("../bevyban-game/assets/levels/{file}");
-            for level in parse_sok(&std::fs::read_to_string(path).unwrap()).unwrap() {
+            for level in pack(file) {
                 let (expander, mut states) = reachable_states(&level, 300);
                 let mut repaired = MinMatching::new(expander.shared_data());
                 let mut fresh = MinMatching::new(expander.shared_data());
@@ -524,10 +514,7 @@ mod tests {
                 for shuffle in [false, true] {
                     if shuffle {
                         for i in (1..states.len()).rev() {
-                            seed = seed
-                                .wrapping_mul(6_364_136_223_846_793_005)
-                                .wrapping_add(1_442_695_040_888_963_407);
-                            states.swap(i, (seed >> 33) as usize % (i + 1));
+                            states.swap(i, rng.next() as usize % (i + 1));
                         }
                     }
                     for state in &states {
@@ -542,8 +529,7 @@ mod tests {
     #[test]
     fn warm_starts_from_any_snapshot_match_fresh() {
         for file in ["Microban_155.xsb", "XSokoban_90.xsb"] {
-            let path = format!("../bevyban-game/assets/levels/{file}");
-            for level in parse_sok(&std::fs::read_to_string(path).unwrap()).unwrap() {
+            for level in pack(file) {
                 let (expander, states) = reachable_states(&level, 100);
                 let mut saver = MinMatching::new(expander.shared_data());
                 let mut warm = MinMatching::new(expander.shared_data());
@@ -565,8 +551,7 @@ mod tests {
     }
 
     fn evaluate<H: Heuristic>(xsb: &str) -> Option<u32> {
-        let levels = parse_sok(xsb).unwrap();
-        let (level, start) = levels[0].to_solver_level();
+        let (level, start) = level(xsb);
         let data = LevelData::new(&level);
         let state = State::from_movestate(&start, &data.zobrist, start.player);
         H::new(&data).evaluate(&state)

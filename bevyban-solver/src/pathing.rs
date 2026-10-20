@@ -251,13 +251,10 @@ impl BoxPaths {
 #[cfg(test)]
 mod tests {
     use super::{BoxPaths, Cost, player_path, pushable_boxes};
-    use bevyban_core::{Direction, MoveState, Pos, StaticLevel, parse_sok};
+    use crate::test_helper::level;
+    use bevyban_core::{Direction, MoveState, Pos, StaticLevel};
     use std::cmp::Reverse;
     use std::collections::BinaryHeap;
-
-    fn level(text: &str) -> (StaticLevel, MoveState) {
-        parse_sok(text).unwrap()[0].to_solver_level()
-    }
 
     /// Plays `path`, returning the end state and its `(pushes, moves)`.
     fn play(level: &StaticLevel, start: &MoveState, path: &[Direction]) -> (MoveState, Cost) {

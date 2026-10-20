@@ -277,8 +277,9 @@ mod tests {
     use crate::state::State;
     use crate::state::expand::Successor;
     use crate::state::tree::SearchTree;
+    use crate::test_helper::level;
     use crate::validate::validate_solution;
-    use bevyban_core::{Direction, Pos, parse_sok};
+    use bevyban_core::{Direction, Pos};
     use std::num::NonZeroU8;
     use std::sync::Arc;
 
@@ -286,7 +287,7 @@ mod tests {
     fn nodes_with_several_pushes_reconstruct_a_valid_solution() {
         // Push the upper box 3 cells right, walk around to the lower box and
         // push it 2 cells right.
-        let levels = parse_sok(
+        let (level, start) = level(
             "\
 ########
 #@$  . #
@@ -294,9 +295,7 @@ mod tests {
 #      #
 ########
 ",
-        )
-        .unwrap();
-        let (level, start) = levels[0].to_solver_level();
+        );
         let data = Arc::new(LevelData::new(&level));
         let mut state = State::from_movestate(&start, &data.zobrist, start.player);
         let mut tree = SearchTree::new(Arc::clone(&data), &state, ()).unwrap();

@@ -129,7 +129,7 @@ impl Check<'_> {
 mod tests {
     use super::FreezeCheck;
     use crate::level::LevelData;
-    use bevyban_core::parse_sok;
+    use crate::test_helper::level;
 
     /// Whether the box marked `*` (otherwise a box on a goal in XSB) is in a
     /// freeze deadlock, as if it had just been pushed there. The test levels
@@ -140,8 +140,7 @@ mod tests {
             .enumerate()
             .find_map(|(y, line)| line.find('*').map(|x| (x, y)))
             .expect("one box is marked with *");
-        let levels = parse_sok(&xsb.replace('*', "$")).unwrap();
-        let (level, start) = levels[0].to_solver_level();
+        let (level, start) = level(&xsb.replace('*', "$"));
         let data = LevelData::new(&level);
         let cell = level.cell(marked.0, marked.1).0;
         assert!(start.boxes.contains(cell));
@@ -193,16 +192,14 @@ mod tests {
     #[test]
     fn frozen_boxes_on_goals_are_fine() {
         // `*` is a box on a goal in XSB, so this level is parsed directly.
-        let levels = parse_sok(
+        let (level, start) = level(
             "\
 #######
 #  ** #
 #  @  #
 #######
 ",
-        )
-        .unwrap();
-        let (level, start) = levels[0].to_solver_level();
+        );
         let data = LevelData::new(&level);
         let cell = level.width + 4;
 

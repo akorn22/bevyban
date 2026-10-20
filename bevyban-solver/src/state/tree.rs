@@ -361,13 +361,13 @@ mod tests {
     use crate::level::LevelData;
     use crate::state::State;
     use crate::state::expand::Successor;
-    use bevyban_core::{Direction, Pos, parse_sok};
+    use crate::test_helper::level;
+    use bevyban_core::{Direction, Pos};
     use std::num::NonZeroU8;
     use std::sync::Arc;
 
     fn setup(xsb: &str) -> (Arc<LevelData>, State) {
-        let levels = parse_sok(xsb).unwrap();
-        let (level, start) = levels[0].to_solver_level();
+        let (level, start) = level(xsb);
         let data = Arc::new(LevelData::new(&level));
         let root = State::from_movestate(&start, &data.zobrist, start.player);
         (data, root)

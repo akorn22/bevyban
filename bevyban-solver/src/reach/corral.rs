@@ -288,12 +288,12 @@ mod tests {
     use super::CorralFinder;
     use crate::level::LevelData;
     use crate::reach::ScratchBuffer;
-    use bevyban_core::{Pos, parse_sok};
+    use crate::test_helper::level;
+    use bevyban_core::Pos;
 
     /// The boxes of the level's PI-corral at its start, as (x, y).
     fn find(xsb: &str) -> Option<Vec<(usize, usize)>> {
-        let levels = parse_sok(xsb).unwrap();
-        let (level, start) = levels[0].to_solver_level();
+        let (level, start) = level(xsb);
         let data = LevelData::new(&level);
         let mut scratch = ScratchBuffer::new(data.size());
         let (region, _) = scratch.player_region(&data.ring, &start.boxes, start.player);

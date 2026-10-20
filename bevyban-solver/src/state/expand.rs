@@ -267,7 +267,8 @@ mod tests {
     use super::Expander;
     use crate::level::LevelData;
     use crate::reach::ScratchBuffer;
-    use bevyban_core::{Direction, parse_sok};
+    use crate::test_helper::level;
+    use bevyban_core::Direction;
     use std::sync::Arc;
 
     /// A successor as (box before, push, box after, pushes), cells as (x, y).
@@ -276,8 +277,7 @@ mod tests {
     /// The successors of the level's start, also checking that each one's
     /// canonical player matches a full flood fill.
     fn successors<const TUNNELS: bool, const CORRALS: bool>(xsb: &str) -> Vec<Push> {
-        let levels = parse_sok(xsb).unwrap();
-        let (level, start) = levels[0].to_solver_level();
+        let (level, start) = level(xsb);
         let data = Arc::new(LevelData::new(&level));
         let mut scratch = ScratchBuffer::new(data.size());
         let mut expander = Expander::<TUNNELS, CORRALS>::new(Arc::clone(&data));
