@@ -110,11 +110,11 @@ impl CorralFinder {
         self.pocket_starts.push(0);
 
         for b in boxes.ones() {
+            let around = ring.around(b);
             for slot in ORTHO {
-                if ring.static_free[b] & (1 << slot) == 0 {
+                let Some(start) = around.get(slot) else {
                     continue;
-                }
-                let start = ring.idx[b][slot] as usize;
+                };
                 if boxes.contains(start) || region.contains(start) || self.labeled.is_marked(start)
                 {
                     continue;
@@ -128,11 +128,11 @@ impl CorralFinder {
                 while let Some(cell) = self.stack.pop() {
                     self.pocket_of[cell] = pocket;
                     self.pocket_cells.push(cell);
+                    let around = ring.around(cell);
                     for slot in ORTHO {
-                        if ring.static_free[cell] & (1 << slot) == 0 {
+                        let Some(next) = around.get(slot) else {
                             continue;
-                        }
-                        let next = ring.idx[cell][slot] as usize;
+                        };
                         if !boxes.contains(next) && !self.labeled.is_marked(next) {
                             self.labeled.mark(next);
                             self.stack.push(next);
@@ -194,11 +194,11 @@ impl CorralFinder {
             for &cell in
                 &self.pocket_cells[self.pocket_starts[pocket]..self.pocket_starts[pocket + 1]]
             {
+                let around = ring.around(cell);
                 for slot in ORTHO {
-                    if ring.static_free[cell] & (1 << slot) == 0 {
+                    let Some(next) = around.get(slot) else {
                         continue;
-                    }
-                    let next = ring.idx[cell][slot] as usize;
+                    };
                     if boxes.contains(next) && !self.is_corral_box.is_marked(next) {
                         self.is_corral_box.mark(next);
                         self.corral_boxes.push(next);
@@ -224,13 +224,14 @@ impl CorralFinder {
     ) -> Option<Violation> {
         let ring = &data.ring;
         for &b in &self.corral_boxes {
-            let free = ring.static_free[b];
+            let around = ring.around(b);
             for direction in Direction::DIRS {
-                let (behind, ahead) = (ring::slot(-direction), ring::slot(direction));
-                if free & (1 << behind) == 0 || free & (1 << ahead) == 0 {
+                let (Some(player), Some(to)) = (
+                    around.get(ring::slot(-direction)),
+                    around.get(ring::slot(direction)),
+                ) else {
                     continue;
-                }
-                let (player, to) = (ring.idx[b][behind] as usize, ring.idx[b][ahead] as usize);
+                };
                 if self.in_corral(player)
                     || self.is_corral_box.is_marked(player)
                     || self.is_corral_box.is_marked(to)
@@ -272,12 +273,10 @@ impl CorralFinder {
         if !boxes.contains(cell) {
             return None;
         }
-        let ring = &data.ring;
+        let around = data.ring.around(cell);
         ORTHO.into_iter().find_map(|slot| {
-            let next = ring.idx[cell][slot] as usize;
-            (ring.static_free[cell] & (1 << slot) != 0
-                && self.labeled.is_marked(next)
-                && !self.in_corral[self.pocket_of[next] as usize])
+            let next = around.get(slot)?;
+            (self.labeled.is_marked(next) && !self.in_corral[self.pocket_of[next] as usize])
                 .then(|| self.pocket_of[next])
         })
     }

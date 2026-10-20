@@ -70,6 +70,15 @@ impl Ring {
         Self { idx, static_free }
     }
 
+    /// The neighbours of `cell`, looked up once for several slots.
+    #[inline(always)]
+    pub(crate) fn around(&self, cell: usize) -> Around<'_> {
+        Around {
+            free: self.static_free[cell],
+            idx: &self.idx[cell],
+        }
+    }
+
     /// Whether blocking `cell` keeps its free orthogonal neighbours connected
     /// to each other through the surrounding ring.
     #[inline]
@@ -82,6 +91,22 @@ impl Ring {
             }
         }
         NON_SEPARATING[mask as usize]
+    }
+}
+
+/// The neighbours of one cell, see `Ring::around`.
+#[derive(Clone, Copy)]
+pub(crate) struct Around<'a> {
+    free: u8,
+    idx: &'a [u32; 8],
+}
+
+impl Around<'_> {
+    /// The neighbour in ring slot `slot`, or `None` if it is a wall or off
+    /// the map.
+    #[inline(always)]
+    pub(crate) fn get(self, slot: usize) -> Option<usize> {
+        (self.free & (1 << slot) != 0).then(|| self.idx[slot] as usize)
     }
 }
 

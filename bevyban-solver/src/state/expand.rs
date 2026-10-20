@@ -136,26 +136,20 @@ impl<const TUNNELS: bool, const CORRALS: bool> Expander<TUNNELS, CORRALS> {
         }
 
         for &box_pos in &self.box_cells {
-            let free = data.ring.static_free[box_pos];
-            let neighbours = &data.ring.idx[box_pos];
-
+            let around = data.ring.around(box_pos);
             for direction in Direction::DIRS {
                 // Player must stand behind the box, on a reachable cell.
-                let behind = ring::slot(-direction);
-                if free & (1 << behind) == 0 {
+                let Some(from) = around.get(ring::slot(-direction)) else {
                     continue;
-                }
-                let from = neighbours[behind] as usize;
+                };
                 if !region.contains(from) {
                     continue;
                 }
 
                 // The box can't move into a wall or another box.
-                let ahead = ring::slot(direction);
-                if free & (1 << ahead) == 0 {
+                let Some(to) = around.get(ring::slot(direction)) else {
                     continue;
-                }
-                let to = neighbours[ahead] as usize;
+                };
                 if state.boxes().contains(to) {
                     continue;
                 }
@@ -239,9 +233,10 @@ fn push_through_tunnel(
     while pushes.get() < u8::MAX
         && ring::is_tunnel_push(data.ring.static_free[player], direction)
         && !data.level.goals.contains(to)
-        && data.ring.static_free[to] & (1 << ahead) != 0
     {
-        let next = data.ring.idx[to][ahead] as usize;
+        let Some(next) = data.ring.around(to).get(ahead) else {
+            break;
+        };
         if state.boxes().contains(next) || !data.goal_reachable.contains(next) {
             break;
         }

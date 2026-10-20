@@ -85,19 +85,16 @@ impl Check<'_> {
     /// whether it or any box blocking it is off a goal.
     fn blocked(&mut self, cell: usize, axis: Axis) -> Option<bool> {
         let off_goal = !self.data.level.goals.contains(cell);
-        let free = self.data.ring.static_free[cell];
+        let around = self.data.ring.around(cell);
         let [a, b] = axis.sides();
 
         // A wall on either side.
-        if free & (1 << a) == 0 || free & (1 << b) == 0 {
+        let (Some(a), Some(b)) = (around.get(a), around.get(b)) else {
             return Some(off_goal);
-        }
+        };
 
         // Dead squares on both sides: moving the box would be a deadlock too.
-        let neighbours = [
-            self.data.ring.idx[cell][a] as usize,
-            self.data.ring.idx[cell][b] as usize,
-        ];
+        let neighbours = [a, b];
         let live = &self.data.goal_reachable;
         if !live.contains(neighbours[0]) && !live.contains(neighbours[1]) {
             return Some(off_goal);

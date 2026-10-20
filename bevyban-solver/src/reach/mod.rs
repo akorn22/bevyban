@@ -147,14 +147,11 @@ fn flood_fill(
     while let Some(pos) = stack.pop() {
         lowest = lowest.min(pos);
 
-        let free = ring.static_free[pos];
-        let neighbours = &ring.idx[pos];
-
-        for i in ORTHO {
-            if free & (1 << i) == 0 {
+        let around = ring.around(pos);
+        for slot in ORTHO {
+            let Some(next) = around.get(slot) else {
                 continue;
-            }
-            let next = neighbours[i] as usize;
+            };
 
             if boxes.contains(next) || skip(next) || visited.is_marked(next) {
                 continue;
