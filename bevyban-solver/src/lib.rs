@@ -1,6 +1,5 @@
 pub mod analysis;
 mod deadlock;
-mod debug;
 mod heuristic;
 mod level;
 pub mod limits;
