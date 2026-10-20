@@ -11,7 +11,7 @@ use bevyban_core::{MoveState, StaticLevel};
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 #[derive(Debug)]
 pub struct AStarConfig<'a> {
@@ -144,17 +144,15 @@ impl<S: Default> Shared<S> {
     ) where
         H: Heuristic<Snapshot = S>,
     {
-        let tree = self.tree.read().expect("no thread panicked holding it");
-        let batch = self.batch.read().expect("no thread panicked holding it");
+        let tree = read(&self.tree);
+        let batch = read(&self.batch);
         let last = (1 - parity) * self.workers;
         let previous: Vec<_> = self.warm[last..last + self.workers]
             .iter()
-            .map(|table| table.read().expect("no thread panicked holding it"))
+            .map(read)
             .collect();
         let previous: Vec<&WarmStarts<S>> = previous.iter().map(|table| &**table).collect();
-        let mut next = self.warm[parity * self.workers + index]
-            .write()
-            .expect("no thread panicked holding it");
+        let mut next = write(&self.warm[parity * self.workers + index]);
         next.clear();
 
         loop {
@@ -168,9 +166,7 @@ impl<S: Default> Shared<S> {
             }
 
             let range = start..(start + CHUNK_SIZE).min(batch.len());
-            let mut output = self.chunks[chunk]
-                .lock()
-                .expect("no thread panicked holding it");
+            let mut output = lock(&self.chunks[chunk]);
             let ChunkOutput { children, result } = &mut *output;
             children.clear();
             *result = worker.expand_round(&tree, &batch[range], &previous, &mut next, children);
@@ -248,7 +244,7 @@ impl<H: Heuristic + Send, const TUNNELS: bool, const CORRALS: bool> SokobanSolve
             let mut parity = 0;
 
             loop {
-                let tree = shared.tree.read().expect("no thread panicked holding it");
+                let tree = read(&shared.tree);
                 if let Some(reason) = control.checkpoint(&counters, tree.len(), open.len()) {
                     let stats = counters.report(tree.len(), open.len());
                     return control.finish(SearchOutcome::Stopped(reason), stats);
@@ -262,7 +258,7 @@ impl<H: Heuristic + Send, const TUNNELS: bool, const CORRALS: bool> SokobanSolve
                 let Some(f) = open.peek_f() else {
                     break;
                 };
-                let mut batch = shared.batch.write().expect("no thread panicked holding it");
+                let mut batch = write(&shared.batch);
                 batch.clear();
                 while batch.len() < round_size && open.peek_f() == Some(f) {
                     let (g, node) = open.pop().expect("peek_f found an item");
@@ -293,10 +289,7 @@ impl<H: Heuristic + Send, const TUNNELS: bool, const CORRALS: bool> SokobanSolve
                 // The first solved node in round order ends the search. A chunk
                 // stops at its first one, so the chunks up to it count exactly
                 // the nodes up to it, however the threads shared them.
-                let outputs: Vec<_> = shared.chunks[..chunks]
-                    .iter()
-                    .map(|chunk| chunk.lock().expect("no thread panicked holding it"))
-                    .collect();
+                let outputs: Vec<_> = shared.chunks[..chunks].iter().map(lock).collect();
                 let solved = outputs
                     .iter()
                     .position(|output| output.result.solved.is_some());
@@ -306,8 +299,8 @@ impl<H: Heuristic + Send, const TUNNELS: bool, const CORRALS: bool> SokobanSolve
                 if let Some(chunk) = solved {
                     let index = chunk * CHUNK_SIZE
                         + outputs[chunk].result.solved.expect("this chunk solved it");
-                    let tree = shared.tree.read().expect("no thread panicked holding it");
-                    let node = shared.batch.read().expect("no thread panicked holding it")[index].1;
+                    let tree = read(&shared.tree);
+                    let node = read(&shared.batch)[index].1;
                     let mut state = init.clone();
                     tree.load(node, &mut state);
                     let solution =
@@ -317,7 +310,7 @@ impl<H: Heuristic + Send, const TUNNELS: bool, const CORRALS: bool> SokobanSolve
                 }
 
                 // Phase B: store the new successors, in round order.
-                let mut tree = shared.tree.write().expect("no thread panicked holding it");
+                let mut tree = write(&shared.tree);
                 for child in outputs.iter().flat_map(|output| &output.children) {
                     let cheaper = |&best: &u16| child.g < best;
                     let Some(id) = tree.insert(child.parent, &child.successor, child.g, cheaper)
@@ -331,11 +324,27 @@ impl<H: Heuristic + Send, const TUNNELS: bool, const CORRALS: bool> SokobanSolve
                 }
             }
 
-            let tree = shared.tree.read().expect("no thread panicked holding it");
+            let tree = read(&shared.tree);
             let stats = counters.report(tree.len(), open.len());
             control.finish(SearchOutcome::Unsolvable, stats)
         })
     }
+}
+
+/// Locks `lock` for reading. It can't be poisoned: a panic on one thread
+/// ends the whole search, which `std::thread::scope` passes on.
+fn read<T>(lock: &RwLock<T>) -> RwLockReadGuard<'_, T> {
+    lock.read().expect("no thread panicked holding it")
+}
+
+/// Like `read`, for writing.
+fn write<T>(lock: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
+    lock.write().expect("no thread panicked holding it")
+}
+
+/// Like `read`, for a `Mutex`.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().expect("no thread panicked holding it")
 }
 
 /// Priority queue for small integer priorities: pops lowest `f` first, and
