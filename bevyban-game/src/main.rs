@@ -9,6 +9,7 @@ pub mod overlay;
 pub mod pick;
 pub mod play;
 pub mod replay;
+pub mod settings;
 pub mod solving;
 
 use crate::chooser::ChooserPlugin;
@@ -21,6 +22,7 @@ use crate::overlay::OverlayPlugin;
 use crate::pick::PickPlugin;
 use crate::play::PlayPlugin;
 use crate::replay::ReplayPlugin;
+use crate::settings::SettingsPlugin;
 use crate::solving::SolvingPlugin;
 use bevy::prelude::*;
 
@@ -35,6 +37,8 @@ fn main() {
             ..default()
         }))
         .add_plugins((
+            // First, as the others use the settings it inserts.
+            SettingsPlugin,
             KeymapPlugin,
             OverlayPlugin,
             LevelPlugin,

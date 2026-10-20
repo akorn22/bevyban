@@ -16,6 +16,7 @@ use bevyban_solver::solver::astar::AStarConfig;
 use bevyban_solver::solver::bfs::BfsConfig;
 use bevyban_solver::solver::{HeuristicKind, SearchOutcome, SolverConfig, SolverResult};
 use crossbeam::channel::{Receiver, Sender};
+use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::num::NonZeroUsize;
 use std::ops::ControlFlow;
@@ -27,8 +28,7 @@ pub struct SolvingPlugin;
 
 impl Plugin for SolvingPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<SolverSettings>()
-            .add_systems(OnExit(Mode::Solving), end_solving)
+        app.add_systems(OnExit(Mode::Solving), end_solving)
             .add_systems(
                 Update,
                 (cancel_solver, check_for_solution).run_if(in_state(Mode::Solving)),
@@ -44,15 +44,56 @@ pub struct SolutionTask {
     pub cancel: Arc<AtomicBool>,
 }
 
-/// Which solver the solve key starts, cycled with keys in the game.
-#[derive(Resource, Debug, Default, Clone, Copy)]
+/// Which solver the solve key starts and how, cycled with keys in the game
+/// and kept between runs, see `settings`.
+#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SolverSettings {
     pub solver: SolverKind,
-    /// Only used by A*.
+    /// The rest are only used by A*.
+    #[serde(with = "heuristic_id")]
     pub heuristic: HeuristicKind,
+    /// Push boxes through tunnels in one step.
+    pub tunnels: bool,
+    /// Limit a state with a PI-corral to the pushes of the corral's boxes.
+    pub corrals: bool,
+    /// Threads that expand states; `None` for all cores but one, which stays
+    /// free for the game and whatever else runs on the machine.
+    pub threads: Option<NonZeroUsize>,
 }
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+impl Default for SolverSettings {
+    fn default() -> Self {
+        Self {
+            solver: SolverKind::default(),
+            heuristic: HeuristicKind::default(),
+            tunnels: true,
+            corrals: true,
+            threads: None,
+        }
+    }
+}
+
+/// A heuristic by its `id`, which stays the same when the enum changes.
+mod heuristic_id {
+    use bevyban_solver::solver::HeuristicKind;
+    use serde::de::Error;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(heuristic: &HeuristicKind, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(heuristic.id())
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<HeuristicKind, D::Error> {
+        let id = String::deserialize(d)?;
+        HeuristicKind::ALL
+            .into_iter()
+            .find(|heuristic| heuristic.id() == id)
+            .ok_or_else(|| D::Error::custom(format!("unknown heuristic {id:?}")))
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SolverKind {
     Bfs,
     #[default]
@@ -118,7 +159,9 @@ pub fn start_solving(
         SolverKind::AStar => SolverConfig::AStar(
             AStarConfig::new(&level)
                 .with_heuristic(settings.heuristic)
-                .with_threads(solver_threads()),
+                .with_tunnels(settings.tunnels)
+                .with_corrals(settings.corrals)
+                .with_threads(settings.threads.unwrap_or_else(all_but_one_core)),
         ),
     }
     .create();
@@ -181,9 +224,8 @@ fn end_solving(mut commands: Commands) {
     commands.remove_resource::<ProgressStats>();
 }
 
-/// Threads for the solver: all cores but one, which stays free for the game
-/// and whatever else runs on the machine.
-fn solver_threads() -> NonZeroUsize {
+/// All cores but one, at least one.
+fn all_but_one_core() -> NonZeroUsize {
     let cores = std::thread::available_parallelism().map_or(1, NonZeroUsize::get);
     NonZeroUsize::new(cores - 1).unwrap_or(NonZeroUsize::MIN)
 }

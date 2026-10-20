@@ -8,15 +8,14 @@ use crate::mode::{Mode, Pick, Replay};
 use crate::pick::{AfterMove, PickedBox};
 use bevy::prelude::*;
 use bevyban_core::{Direction, MoveType};
+use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
 pub struct ReplayPlugin;
 
 impl Plugin for ReplayPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<ReplaySpeed>()
-            .init_resource::<ReplaySteps>()
-            .add_sub_state::<Replay>()
+        app.add_sub_state::<Replay>()
             .add_systems(OnExit(Mode::Replaying), end_replaying)
             .add_systems(
                 Update,
@@ -62,8 +61,10 @@ impl Playback {
     }
 }
 
-/// How fast solutions replay, kept between replays.
-#[derive(Resource, Debug)]
+/// How fast solutions replay, kept between replays and runs. Saved as steps
+/// per second, see `settings`.
+#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "u32", into = "u32")]
 pub struct ReplaySpeed {
     index: usize,
 }
@@ -89,6 +90,22 @@ impl ReplaySpeed {
     }
 }
 
+/// The speed nearest to `steps_per_second`.
+impl From<u32> for ReplaySpeed {
+    fn from(steps_per_second: u32) -> Self {
+        let index = (0..Self::STEPS_PER_SECOND.len())
+            .min_by_key(|&i| Self::STEPS_PER_SECOND[i].abs_diff(steps_per_second))
+            .expect("there are speeds");
+        Self { index }
+    }
+}
+
+impl From<ReplaySpeed> for u32 {
+    fn from(speed: ReplaySpeed) -> Self {
+        speed.steps_per_second()
+    }
+}
+
 impl Default for ReplaySpeed {
     /// 10 steps per second.
     fn default() -> Self {
@@ -96,8 +113,8 @@ impl Default for ReplaySpeed {
     }
 }
 
-/// Which steps a replay plays one at a time, kept between replays.
-#[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq)]
+/// Which steps a replay plays one at a time, kept between replays and runs.
+#[derive(Resource, Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ReplaySteps {
     #[default]
     All,
