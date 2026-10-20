@@ -146,26 +146,21 @@ impl<const TUNNELS: bool, const CORRALS: bool> Expander<TUNNELS, CORRALS> {
                     continue;
                 }
 
-                // The box can't move into a wall or another box.
+                // The box can't move into a wall.
                 let Some(to) = around.get(ring::slot(direction)) else {
                     continue;
                 };
-                if state.boxes().contains(to) {
-                    continue;
-                }
-
-                if !data.goal_reachable.contains(to) {
-                    counts.dead_square += 1;
-                    continue;
-                }
-
-                state.move_box(Pos(box_pos), Pos(to), &data.zobrist);
-
-                // Checked before the player region, the most expensive part.
-                if self.freeze.check_for_deadlock(data, state.boxes(), to) {
-                    state.move_box(Pos(to), Pos(box_pos), &data.zobrist);
-                    counts.freeze += 1;
-                    continue;
+                match try_push(data, &mut self.freeze, state, box_pos, to) {
+                    Ok(()) => {}
+                    Err(Rejected::Blocked) => continue,
+                    Err(Rejected::DeadSquare) => {
+                        counts.dead_square += 1;
+                        continue;
+                    }
+                    Err(Rejected::Freeze) => {
+                        counts.freeze += 1;
+                        continue;
+                    }
                 }
 
                 let (to, pushes) = if TUNNELS {
@@ -210,13 +205,52 @@ impl<const TUNNELS: bool, const CORRALS: bool> Expander<TUNNELS, CORRALS> {
     }
 }
 
+/// Why `try_push` didn't push a box.
+enum Rejected {
+    /// Another box is in the way.
+    Blocked,
+    /// The box would end up on a dead square.
+    DeadSquare,
+    /// The push would leave boxes frozen off a goal.
+    Freeze,
+}
+
+/// Pushes the box on `from` to `to`, a non-wall neighbour, in `state`,
+/// unless another box is in the way, `to` is a dead square, or the push
+/// freezes boxes off a goal; then `state` is left as it was.
+///
+/// The freeze check comes before the player region, the most expensive
+/// part of a push.
+#[inline(always)]
+fn try_push(
+    data: &LevelData,
+    freeze: &mut FreezeCheck,
+    state: &mut State,
+    from: usize,
+    to: usize,
+) -> Result<(), Rejected> {
+    if state.boxes().contains(to) {
+        return Err(Rejected::Blocked);
+    }
+    if !data.goal_reachable.contains(to) {
+        return Err(Rejected::DeadSquare);
+    }
+
+    state.move_box(Pos(from), Pos(to), &data.zobrist);
+    if freeze.check_for_deadlock(data, state.boxes(), to) {
+        state.move_box(Pos(to), Pos(from), &data.zobrist);
+        return Err(Rejected::Freeze);
+    }
+    Ok(())
+}
+
 /// Pushes the box on `to`, just pushed there from `box_from` in
 /// `direction`, on while the push matches the tunnel pattern. Returns the
 /// box's final cell and the pushes in total, the first one included.
 ///
 /// Stopping is always safe, since the state is then yielded like any
 /// other. Going on needs the pattern, the box off a goal, and a push that
-/// `expand` would allow: into a free, live cell without a freeze.
+/// `try_push` allows.
 #[inline]
 fn push_through_tunnel(
     data: &LevelData,
@@ -237,13 +271,7 @@ fn push_through_tunnel(
         let Some(next) = data.ring.around(to).get(ahead) else {
             break;
         };
-        if state.boxes().contains(next) || !data.goal_reachable.contains(next) {
-            break;
-        }
-
-        state.move_box(Pos(to), Pos(next), &data.zobrist);
-        if freeze.check_for_deadlock(data, state.boxes(), next) {
-            state.move_box(Pos(next), Pos(to), &data.zobrist);
+        if try_push(data, freeze, state, to, next).is_err() {
             break;
         }
 
