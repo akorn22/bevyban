@@ -38,15 +38,12 @@ impl Successor {
     }
 }
 
-/// Counters of one `expand` call.
+/// Counters of one `expand` call, see the `ProgressReport` fields they add
+/// up to.
 #[derive(Default)]
 pub(crate) struct ExpandCounts {
-    /// Pushes rejected because the box would end up on a dead square.
     pub(crate) dead_square: usize,
-    /// Pushes rejected because they left boxes frozen off a goal.
     pub(crate) freeze: usize,
-    /// Pushes made by tunnel macros after their first push, i.e. states the
-    /// search didn't have to store.
     pub(crate) tunnel_pushes: usize,
     /// Whether a PI-corral restricted the pushes to its boxes.
     pub(crate) corral: bool,

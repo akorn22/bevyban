@@ -1,6 +1,7 @@
 use super::{SearchOutcome, SolverResult};
 use crate::limits::{SearchLimits, StopReason};
 use crate::progress::{ProgressReport, ProgressReporter};
+use crate::state::expand::ExpandCounts;
 use std::time::{Duration, Instant};
 
 /// Search counters that don't live in the visited set or the frontier.
@@ -23,6 +24,14 @@ impl Counters {
         self.pruned_freeze += other.pruned_freeze;
         self.tunnel_pushes += other.tunnel_pushes;
         self.corral_states += other.corral_states;
+    }
+
+    /// Adds the counts of one expansion.
+    pub(crate) fn add_expansion(&mut self, counts: &ExpandCounts) {
+        self.pruned_dead_square += counts.dead_square;
+        self.pruned_freeze += counts.freeze;
+        self.tunnel_pushes += counts.tunnel_pushes;
+        self.corral_states += usize::from(counts.corral);
     }
 
     pub(crate) fn report(&self, visited: usize, frontier: usize) -> ProgressReport {

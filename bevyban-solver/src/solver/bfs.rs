@@ -94,8 +94,7 @@ impl SokobanSolver for BfsSolver {
                     queue.push_back(Some(id));
                 }
             }
-            counters.pruned_dead_square += counts.dead_square;
-            counters.pruned_freeze += counts.freeze;
+            counters.add_expansion(&counts);
         }
 
         let stats = counters.report(tree.len(), queue.len());

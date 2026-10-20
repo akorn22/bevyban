@@ -149,10 +149,7 @@ impl<H: Heuristic, const TUNNELS: bool, const CORRALS: bool> Worker<H, TUNNELS, 
 
             self.successors.clear();
             let counts = self.expander.expand(&mut self.state, &mut self.successors);
-            counters.pruned_dead_square += counts.dead_square;
-            counters.pruned_freeze += counts.freeze;
-            counters.tunnel_pushes += counts.tunnel_pushes;
-            counters.corral_states += usize::from(counts.corral);
+            counters.add_expansion(&counts);
 
             if let Some(id) = node
                 && let parent = tree[id].parent()
