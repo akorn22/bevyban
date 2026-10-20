@@ -14,8 +14,8 @@ use crate::look::shapes::{PICK_DOT_INSET, PICK_OUTLINE_INSET, Shape};
 use crate::mode::{Mode, Pick};
 use crate::replay::{Playback, ReplayKind, ReplaySpeed, play_back, replay_input};
 use bevy::prelude::*;
+use bevyban_core::pathing::BoxPaths;
 use bevyban_core::{Direction, MoveState, Pos};
-use bevyban_solver::pathing::BoxPaths;
 use labels::{
     Labels, hide_labels, label_boxes, label_targets, place_labels, remove_labels, show_labels,
     start_hints, type_label,

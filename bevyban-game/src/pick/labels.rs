@@ -16,7 +16,7 @@ use crate::replay::{Playback, ReplayKind, ReplaySpeed};
 use bevy::input::keyboard::Key;
 use bevy::prelude::*;
 use bevyban_core::Pos;
-use bevyban_solver::pathing::pushable_boxes;
+use bevyban_core::pathing::pushable_boxes;
 
 /// The letters labels are made of: the home row first, then the top row,
 /// both without the letters that mean something else. `f` closes the labels,

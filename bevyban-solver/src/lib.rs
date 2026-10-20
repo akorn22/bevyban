@@ -3,7 +3,6 @@ mod deadlock;
 mod heuristic;
 mod level;
 pub mod limits;
-pub mod pathing;
 pub mod progress;
 mod reach;
 pub mod solver;

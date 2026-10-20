@@ -14,8 +14,8 @@ use crate::replay::{Playback, ReplayKind, ReplaySpeed, ReplaySteps, play_steps};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
+use bevyban_core::pathing::player_path;
 use bevyban_core::{Direction, MoveState, Pos};
-use bevyban_solver::pathing::player_path;
 
 /// What a click on a cell does.
 #[derive(Debug, PartialEq)]
