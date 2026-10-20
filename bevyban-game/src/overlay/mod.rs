@@ -116,7 +116,7 @@ impl Layer {
         self as usize
     }
 
-    fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Layer::DeadSquares => "Dead squares",
             Layer::FrozenBoxes => "Freeze deadlocks",

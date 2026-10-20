@@ -2,13 +2,16 @@
 //! actions and the keys bound to them.
 //!
 //! Every action has two slots for a key, so it can have a main key and a
-//! second one, e.g. an arrow and its vim letter. Presets fill one slot of
-//! the actions they cover, see `Preset`. The slots live in a `Keymap`
-//! resource per context, built from `KeySettings`, so they can change at run
-//! time; hint labels are made from whatever keys are bound.
+//! second one, e.g. an arrow and its vim letter. A context's first slots
+//! form its first column, the second slots its second; each column takes
+//! its keys from one of the context's presets, or none, or the player's own,
+//! see `Column`. The slots live in a `Keymap` resource per context, built
+//! from `KeySettings`, so they can change at run time; hint labels are made
+//! from whatever keys are bound.
 
 use crate::overlay::Layer;
 use crate::pick::labels::ALPHABET;
+use Keystroke::{Char, Code};
 use bevy::ecs::system::SystemParam;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyboardInput};
@@ -39,6 +42,7 @@ fn insert_keymaps(settings: &KeySettings, world: &mut World) {
     world.insert_resource(Keymap::new(&settings.solving));
     world.insert_resource(Keymap::new(&settings.replaying));
     world.insert_resource(Keymap::new(&settings.choosing));
+    world.insert_resource(Keymap::new(&settings.page));
 }
 
 /// Not when the settings were just inserted, as `build` used them already.
@@ -54,38 +58,50 @@ fn rebuild_keymaps(world: &mut World) {
 /// The two key slots of an action; either may be empty.
 pub type Slots = [Option<Keystroke>; 2];
 
-/// The keys of every context as the player set them, kept between runs, see
-/// `settings`. An action missing from its list, e.g. because nothing was
-/// saved yet, has its keys from `DEFAULT_LAYOUT`.
+/// Where one column of a context's keys comes from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Column<A> {
+    /// The keys of the context's preset of this name. It is looked up when
+    /// the keymap is built, so a later change to the preset reaches it.
+    Preset(String),
+    /// No keys.
+    None,
+    /// Keys the player chose.
+    Custom(Vec<(A, Keystroke)>),
+}
+
+/// The two columns of a context.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Columns<A>(pub [Column<A>; 2]);
+
+impl<A: Actions> Default for Columns<A> {
+    fn default() -> Self {
+        Self(A::DEFAULTS.map(|name| match name {
+            Some(name) => Column::Preset(name.to_string()),
+            None => Column::None,
+        }))
+    }
+}
+
+/// The keys of every context, kept between runs, see `settings`.
 #[derive(Resource, Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct KeySettings {
-    pub playing: Vec<(PlayingKey, Slots)>,
-    pub overlay: Vec<(OverlayKey, Slots)>,
-    pub picked: Vec<(PickedKey, Slots)>,
-    pub labels: Vec<(LabelsKey, Slots)>,
-    pub solving: Vec<(SolvingKey, Slots)>,
-    pub replaying: Vec<(ReplayingKey, Slots)>,
-    pub choosing: Vec<(ChoosingKey, Slots)>,
+    pub playing: Columns<PlayingKey>,
+    pub overlay: Columns<OverlayKey>,
+    pub picked: Columns<PickedKey>,
+    pub labels: Columns<LabelsKey>,
+    pub solving: Columns<SolvingKey>,
+    pub replaying: Columns<ReplayingKey>,
+    pub choosing: Columns<ChoosingKey>,
+    pub page: Columns<SettingsKey>,
 }
 
-impl KeySettings {
-    /// Puts the keys of `preset` into `slot` of the actions it covers, in
-    /// every context, and keeps all other keys.
-    pub fn apply(&mut self, preset: &Preset, slot: usize) {
-        fn apply<A: Actions>(saved: &mut Vec<(A, Slots)>, preset: &Preset, slot: usize) {
-            let mut keymap = Keymap::new(saved);
-            keymap.apply(A::keys_of(preset), slot);
-            *saved = keymap.slots;
-        }
-        apply(&mut self.playing, preset, slot);
-        apply(&mut self.overlay, preset, slot);
-        apply(&mut self.picked, preset, slot);
-        apply(&mut self.labels, preset, slot);
-        apply(&mut self.solving, preset, slot);
-        apply(&mut self.replaying, preset, slot);
-        apply(&mut self.choosing, preset, slot);
-    }
+/// Keys for some of a context's actions, to fill one column with.
+#[derive(Debug)]
+pub struct Preset<A: 'static> {
+    pub name: &'static str,
+    pub keys: &'static [(A, Keystroke)],
 }
 
 /// A key as the player presses it.
@@ -94,7 +110,8 @@ pub enum Keystroke {
     /// The key that types this character on the current layout, in either
     /// case, see `types`.
     Char(char),
-    /// A key by its place on the keyboard, for keys that don't type.
+    /// A key by its place on the keyboard, for keys that don't type. Enter
+    /// is either Enter key, see `is_code`.
     Code(KeyCode),
 }
 
@@ -102,11 +119,12 @@ impl Keystroke {
     /// How the key is written on a keycap: letters in upper case.
     pub fn label(self) -> String {
         match self {
-            Self::Char(c) => c.to_uppercase().collect(),
-            Self::Code(code) => match code {
+            Char(c) => c.to_uppercase().collect(),
+            Code(code) => match code {
                 KeyCode::Escape => "Esc".into(),
                 KeyCode::Enter | KeyCode::NumpadEnter => "Enter".into(),
                 KeyCode::Backspace => "Bksp".into(),
+                KeyCode::Delete => "Del".into(),
                 KeyCode::PageUp => "PgUp".into(),
                 KeyCode::PageDown => "PgDn".into(),
                 KeyCode::ArrowUp => "↑".into(),
@@ -136,6 +154,12 @@ fn types(key: &Key, c: char) -> bool {
         && chars.next().is_none()
 }
 
+/// Whether the physical key `pressed` counts as `code`: the keypad's Enter
+/// counts as Enter, as letters count in either case.
+fn is_code(code: KeyCode, pressed: KeyCode) -> bool {
+    pressed == code || (code == KeyCode::Enter && pressed == KeyCode::NumpadEnter)
+}
+
 /// A key bound to an action, one filled slot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Binding<A> {
@@ -158,8 +182,24 @@ pub trait Actions: Copy + Eq + Send + Sync + std::fmt::Debug + 'static {
     /// shown.
     const ROWS: &'static [Row<Self>];
 
-    /// The keys `preset` has for this context.
-    fn keys_of(preset: &Preset) -> &'static [(Self, Keystroke)];
+    /// The presets a column can take, in the order the settings page cycles
+    /// through them.
+    const PRESETS: &'static [Preset<Self>];
+
+    /// The presets of the two columns before the player changes them, by
+    /// name; `None` for an empty column.
+    const DEFAULTS: [Option<&'static str>; 2];
+
+    /// Keys the first column always has, whatever was saved, so the context
+    /// can't lock the player out; only the settings page's own have them.
+    const FIXED: Option<&'static Preset<Self>> = None;
+
+    /// Groups of actions of which at least one keeps a key: the ways out of
+    /// the context.
+    const REQUIRED: &'static [&'static [Self]] = &[];
+
+    /// What the action does, as the settings page names it.
+    fn name(self) -> String;
 
     /// Whether holding a key repeats the action, at the system's key repeat
     /// rate; see `Keys::presses`.
@@ -179,6 +219,12 @@ pub trait Actions: Copy + Eq + Send + Sync + std::fmt::Debug + 'static {
     }
 }
 
+/// The context's type name for messages, e.g. `PlayingKey`.
+fn context<A>() -> &'static str {
+    let name = std::any::type_name::<A>();
+    name.rsplit("::").next().unwrap_or(name)
+}
+
 /// The keys bound to the actions `A`: two slots for each of `A::ALL`.
 #[derive(Resource, Debug, Clone)]
 pub struct Keymap<A: Actions> {
@@ -186,52 +232,25 @@ pub struct Keymap<A: Actions> {
 }
 
 impl<A: Actions> Keymap<A> {
-    /// `DEFAULT_LAYOUT` with the `saved` slots on top. A saved key that
-    /// doesn't fit, such as one another action has, is dropped with a
-    /// warning.
-    pub fn new(saved: &[(A, Slots)]) -> Self {
-        let mut keymap = Self {
-            slots: A::ALL.iter().map(|&action| (action, [None; 2])).collect(),
-        };
-        for &(preset, slot) in DEFAULT_LAYOUT {
-            keymap.apply(A::keys_of(preset), slot);
-        }
-        for &(action, keys) in saved {
-            if let Some((_, slots)) = keymap.slots.iter_mut().find(|(a, _)| *a == action) {
-                *slots = keys;
-            }
-        }
+    /// The keys of `columns`, the first column taking `A::FIXED` if there is
+    /// one. Keys that don't fit, as hand-edited settings may hold, are
+    /// dropped, and a way out that ends up without a key gets its default
+    /// key back, both with a warning.
+    pub fn new(columns: &Columns<A>) -> Self {
+        let mut keymap = Self::new_unchecked(columns);
         keymap.drop_misfits();
+        keymap.restore_ways_out();
         keymap
     }
 
-    /// Puts `keys` into `slot` of their actions. A key wins over the same
-    /// key elsewhere, which is cleared.
-    fn apply(&mut self, keys: &[(A, Keystroke)], slot: usize) {
-        for &(action, key) in keys {
-            debug_assert!(A::allows(key), "{key:?} can't be bound in a preset");
-            for (other, slots) in &mut self.slots {
-                for (index, bound) in slots.iter_mut().enumerate() {
-                    let same_place = *other == action && index == slot;
-                    let clashes = *other == action || !other.apart(action);
-                    if *bound == Some(key) && !same_place && clashes {
-                        *bound = None;
-                    }
-                }
-            }
-            if let Some((_, slots)) = self.slots.iter_mut().find(|(a, _)| *a == action) {
-                slots[slot] = Some(key);
-            }
-        }
-    }
-
-    /// Clears keys that can't be bound here or that an action earlier in the
-    /// list already has, as hand-edited settings may hold.
+    /// Clears keys that can't be bound here or that are bound already: by
+    /// another action, unless the two are `apart`, or by the action's other
+    /// slot. First slots go first, so they win.
     fn drop_misfits(&mut self) {
         let mut taken: Vec<Binding<A>> = Vec::new();
-        for (action, slots) in &mut self.slots {
-            for bound in slots.iter_mut() {
-                let Some(key) = *bound else {
+        for slot in 0..2 {
+            for (action, slots) in &mut self.slots {
+                let Some(key) = slots[slot] else {
                     continue;
                 };
                 let clash = taken
@@ -240,7 +259,7 @@ impl<A: Actions> Keymap<A> {
                 let reason = if !A::allows(key) {
                     format!("{} can't be bound here", key.label())
                 } else if let Some(clash) = clash {
-                    format!("{} is bound to {:?}", key.label(), clash.action)
+                    format!("{} is bound to {}", key.label(), clash.action.name())
                 } else {
                     taken.push(Binding {
                         key,
@@ -248,9 +267,70 @@ impl<A: Actions> Keymap<A> {
                     });
                     continue;
                 };
-                warn!("Dropping {:?}'s key: {reason}", action);
-                *bound = None;
+                warn!(
+                    "Dropping a key of {} in {}: {reason}",
+                    action.name(),
+                    context::<A>()
+                );
+                slots[slot] = None;
             }
+        }
+    }
+
+    /// Gives every group of `A::REQUIRED` without any key the default keys
+    /// of its actions, where they are free.
+    fn restore_ways_out(&mut self) {
+        let defaults = Self::new_unchecked(&Columns::default());
+        for &group in A::REQUIRED {
+            if group.iter().any(|&action| self.slots(action) != [None; 2]) {
+                continue;
+            }
+            for &action in group {
+                for (slot, key) in defaults.slots(action).into_iter().enumerate() {
+                    let Some(key) = key else {
+                        continue;
+                    };
+                    if self.is_free(key, action) {
+                        warn!(
+                            "{} in {} needs a key; it gets {} back",
+                            action.name(),
+                            context::<A>(),
+                            key.label()
+                        );
+                        self.set(action, slot, Some(key));
+                    }
+                }
+            }
+        }
+    }
+
+    /// The keys of `columns` as they are.
+    fn new_unchecked(columns: &Columns<A>) -> Self {
+        let mut keymap = Self {
+            slots: A::ALL.iter().map(|&action| (action, [None; 2])).collect(),
+        };
+        for (slot, column) in columns.0.iter().enumerate() {
+            let keys = match A::FIXED {
+                Some(fixed) if slot == 0 => fixed.keys.to_vec(),
+                _ => column_keys(column, slot),
+            };
+            for (action, key) in keys {
+                keymap.set(action, slot, Some(key));
+            }
+        }
+        keymap
+    }
+
+    /// Whether `key` could go to `action` without clashing with another
+    /// action's.
+    fn is_free(&self, key: Keystroke, action: A) -> bool {
+        self.bindings()
+            .all(|b| b.key != key || (b.action != action && b.action.apart(action)))
+    }
+
+    fn set(&mut self, action: A, slot: usize, key: Option<Keystroke>) {
+        if let Some((_, slots)) = self.slots.iter_mut().find(|(a, _)| *a == action) {
+            slots[slot] = key;
         }
     }
 
@@ -313,6 +393,29 @@ impl<A: Actions> Keymap<A> {
             }
         }
         join_labels(&labels)
+    }
+}
+
+/// The keys `column` puts into slot `slot`. A preset the context doesn't
+/// have, e.g. one renamed since the settings were saved, falls back to the
+/// slot's default with a warning.
+fn column_keys<A: Actions>(column: &Column<A>, slot: usize) -> Vec<(A, Keystroke)> {
+    let preset = |name: &str| A::PRESETS.iter().find(|preset| preset.name == name);
+    match column {
+        Column::None => Vec::new(),
+        Column::Custom(keys) => keys.clone(),
+        Column::Preset(name) => match preset(name) {
+            Some(preset) => preset.keys.to_vec(),
+            None => {
+                warn!(
+                    "{} has no preset {name:?}; using the default",
+                    context::<A>()
+                );
+                A::DEFAULTS[slot]
+                    .and_then(preset)
+                    .map_or_else(Vec::new, |preset| preset.keys.to_vec())
+            }
+        },
     }
 }
 
@@ -409,8 +512,8 @@ impl<A: Actions> Keys<'_, '_, A> {
             }
             for binding in self.keymap.bindings() {
                 let matches = match binding.key {
-                    Keystroke::Char(c) => types(&event.logical_key, c),
-                    Keystroke::Code(code) => event.key_code == code,
+                    Char(c) => types(&event.logical_key, c),
+                    Code(code) => is_code(code, event.key_code),
                 };
                 if matches && (binding.action.repeats() || !event.repeat) {
                     actions.push(binding.action);
@@ -437,8 +540,11 @@ impl<A: Actions> Keys<'_, '_, A> {
 
     fn struck(&self, key: Keystroke) -> bool {
         match key {
-            Keystroke::Char(c) => self.typed.get_just_pressed().any(|key| types(key, c)),
-            Keystroke::Code(code) => self.codes.just_pressed(code),
+            Char(c) => self.typed.get_just_pressed().any(|key| types(key, c)),
+            Code(code) => self
+                .codes
+                .get_just_pressed()
+                .any(|&pressed| is_code(code, pressed)),
         }
     }
 }
@@ -481,10 +587,6 @@ impl Actions for PlayingKey {
         Self::Move(Direction::Right),
     ];
 
-    fn keys_of(preset: &Preset) -> &'static [(Self, Keystroke)] {
-        preset.playing
-    }
-
     // Moves and `PushesOnly` aren't shown: the bar has room for ten.
     const ROWS: &'static [Row<Self>] = &[
         Row {
@@ -524,6 +626,56 @@ impl Actions for PlayingKey {
             actions: &[Self::Levels],
         },
     ];
+    const PRESETS: &'static [Preset<Self>] = &[
+        Preset {
+            name: "standard",
+            keys: &[
+                (Self::Solve, Char('z')),
+                (Self::NextSolver, Char('s')),
+                (Self::NextHeuristic, Char('e')),
+                (Self::Undo, Char('u')),
+                (Self::Reset, Char('r')),
+                (Self::Push, Char('f')),
+                (Self::NextLevel, Char('n')),
+                (Self::PrevLevel, Char('m')),
+                (Self::Packs, Char('p')),
+                (Self::Levels, Char('g')),
+                (Self::PushesOnly, Char('w')),
+                (Self::Move(Direction::Up), Code(KeyCode::ArrowUp)),
+                (Self::Move(Direction::Down), Code(KeyCode::ArrowDown)),
+                (Self::Move(Direction::Left), Code(KeyCode::ArrowLeft)),
+                (Self::Move(Direction::Right), Code(KeyCode::ArrowRight)),
+            ],
+        },
+        Preset {
+            name: "vim",
+            keys: &[
+                (Self::Move(Direction::Up), Char('k')),
+                (Self::Move(Direction::Down), Char('j')),
+                (Self::Move(Direction::Left), Char('h')),
+                (Self::Move(Direction::Right), Char('l')),
+            ],
+        },
+    ];
+
+    const DEFAULTS: [Option<&'static str>; 2] = [Some("standard"), Some("vim")];
+
+    fn name(self) -> String {
+        match self {
+            Self::Solve => "Solve".into(),
+            Self::NextSolver => "Next solver".into(),
+            Self::NextHeuristic => "Next heuristic".into(),
+            Self::Undo => "Undo".into(),
+            Self::Reset => "Reset level".into(),
+            Self::Push => "Push by label".into(),
+            Self::NextLevel => "Next level".into(),
+            Self::PrevLevel => "Previous level".into(),
+            Self::Packs => "Packs".into(),
+            Self::Levels => "Levels".into(),
+            Self::PushesOnly => "Pushes only in replays".into(),
+            Self::Move(direction) => format!("Move {}", direction_name(direction)),
+        }
+    }
 }
 
 /// The analysis overlay's keys, while playing or replaying.
@@ -546,14 +698,31 @@ impl Actions for OverlayKey {
         Self::Layer(Layer::ALL[4]),
     ];
 
-    fn keys_of(preset: &Preset) -> &'static [(Self, Keystroke)] {
-        preset.overlay
-    }
-
     const ROWS: &'static [Row<Self>] = &[Row {
         text: "analysis",
         actions: &[Self::Panel],
     }];
+    const PRESETS: &'static [Preset<Self>] = &[Preset {
+        name: "standard",
+        // A layer's number is its place in the panel, from 1.
+        keys: &[
+            (Self::Panel, Code(KeyCode::Tab)),
+            (Self::Layer(Layer::ALL[0]), Char('1')),
+            (Self::Layer(Layer::ALL[1]), Char('2')),
+            (Self::Layer(Layer::ALL[2]), Char('3')),
+            (Self::Layer(Layer::ALL[3]), Char('4')),
+            (Self::Layer(Layer::ALL[4]), Char('5')),
+        ],
+    }];
+
+    const DEFAULTS: [Option<&'static str>; 2] = [Some("standard"), None];
+
+    fn name(self) -> String {
+        match self {
+            Self::Panel => "Open or close the panel".into(),
+            Self::Layer(layer) => layer.label().into(),
+        }
+    }
 }
 
 /// While a box picked with the mouse is marked, on top of `PlayingKey`,
@@ -575,10 +744,6 @@ impl Actions for PickedKey {
         Self::Drop,
     ];
 
-    fn keys_of(preset: &Preset) -> &'static [(Self, Keystroke)] {
-        preset.picked
-    }
-
     const ROWS: &'static [Row<Self>] = &[
         Row {
             text: "nudge",
@@ -594,6 +759,36 @@ impl Actions for PickedKey {
             actions: &[Self::Drop],
         },
     ];
+    const PRESETS: &'static [Preset<Self>] = &[
+        Preset {
+            name: "standard",
+            keys: &[
+                (Self::Nudge(Direction::Left), Code(KeyCode::ArrowLeft)),
+                (Self::Nudge(Direction::Down), Code(KeyCode::ArrowDown)),
+                (Self::Nudge(Direction::Up), Code(KeyCode::ArrowUp)),
+                (Self::Nudge(Direction::Right), Code(KeyCode::ArrowRight)),
+                (Self::Drop, Code(KeyCode::Escape)),
+            ],
+        },
+        Preset {
+            name: "vim",
+            keys: &[
+                (Self::Nudge(Direction::Left), Char('h')),
+                (Self::Nudge(Direction::Down), Char('j')),
+                (Self::Nudge(Direction::Up), Char('k')),
+                (Self::Nudge(Direction::Right), Char('l')),
+            ],
+        },
+    ];
+
+    const DEFAULTS: [Option<&'static str>; 2] = [Some("standard"), Some("vim")];
+
+    fn name(self) -> String {
+        match self {
+            Self::Nudge(direction) => format!("Nudge {}", direction_name(direction)),
+            Self::Drop => "Put the box down".into(),
+        }
+    }
 }
 
 /// While labels are shown: letters type them (see `labels`), so only keys
@@ -622,10 +817,6 @@ impl Actions for LabelsKey {
         Self::Nudge(Direction::Right),
     ];
 
-    fn keys_of(preset: &Preset) -> &'static [(Self, Keystroke)] {
-        preset.labels
-    }
-
     const ROWS: &'static [Row<Self>] = &[
         Row {
             text: "back",
@@ -649,10 +840,34 @@ impl Actions for LabelsKey {
             ],
         },
     ];
+    const PRESETS: &'static [Preset<Self>] = &[Preset {
+        name: "standard",
+        keys: &[
+            (Self::Back, Code(KeyCode::Escape)),
+            (Self::Close, Char('f')),
+            (Self::Erase, Code(KeyCode::Backspace)),
+            (Self::Nudge(Direction::Left), Code(KeyCode::ArrowLeft)),
+            (Self::Nudge(Direction::Down), Code(KeyCode::ArrowDown)),
+            (Self::Nudge(Direction::Up), Code(KeyCode::ArrowUp)),
+            (Self::Nudge(Direction::Right), Code(KeyCode::ArrowRight)),
+        ],
+    }];
+    const DEFAULTS: [Option<&'static str>; 2] = [Some("standard"), None];
+
+    const REQUIRED: &'static [&'static [Self]] = &[&[Self::Back, Self::Close]];
+
+    fn name(self) -> String {
+        match self {
+            Self::Back => "Back".into(),
+            Self::Close => "Close".into(),
+            Self::Erase => "Erase a letter".into(),
+            Self::Nudge(direction) => format!("Nudge {}", direction_name(direction)),
+        }
+    }
 
     /// Letters that type labels can't do anything else.
     fn allows(key: Keystroke) -> bool {
-        !matches!(key, Keystroke::Char(c) if ALPHABET.contains(&c.to_ascii_lowercase()))
+        !matches!(key, Char(c) if ALPHABET.contains(&c.to_ascii_lowercase()))
     }
 }
 
@@ -705,19 +920,6 @@ impl Actions for ChoosingKey {
         Self::Levels,
     ];
 
-    fn keys_of(preset: &Preset) -> &'static [(Self, Keystroke)] {
-        preset.choosing
-    }
-
-    /// Moving through the list; held digits don't repeat, as "1111" by
-    /// accident is no help.
-    fn repeats(self) -> bool {
-        matches!(
-            self,
-            Self::Up | Self::Down | Self::PageUp | Self::PageDown | Self::First | Self::Last
-        )
-    }
-
     // Home, End and Backspace aren't shown.
     const ROWS: &'static [Row<Self>] = &[
         Row {
@@ -764,6 +966,69 @@ impl Actions for ChoosingKey {
             actions: &[Self::Packs],
         },
     ];
+    const PRESETS: &'static [Preset<Self>] = &[
+        Preset {
+            name: "standard",
+            keys: &[
+                (Self::Up, Code(KeyCode::ArrowUp)),
+                (Self::Down, Code(KeyCode::ArrowDown)),
+                (Self::PageUp, Code(KeyCode::PageUp)),
+                (Self::PageDown, Code(KeyCode::PageDown)),
+                (Self::First, Code(KeyCode::Home)),
+                (Self::Last, Code(KeyCode::End)),
+                (Self::Digit(0), Char('0')),
+                (Self::Digit(1), Char('1')),
+                (Self::Digit(2), Char('2')),
+                (Self::Digit(3), Char('3')),
+                (Self::Digit(4), Char('4')),
+                (Self::Digit(5), Char('5')),
+                (Self::Digit(6), Char('6')),
+                (Self::Digit(7), Char('7')),
+                (Self::Digit(8), Char('8')),
+                (Self::Digit(9), Char('9')),
+                (Self::Open, Code(KeyCode::Enter)),
+                (Self::Play, Code(KeyCode::Enter)),
+                (Self::Erase, Code(KeyCode::Backspace)),
+                (Self::Close, Code(KeyCode::Escape)),
+                (Self::Packs, Char('p')),
+                (Self::Levels, Char('g')),
+            ],
+        },
+        Preset {
+            name: "vim",
+            keys: &[(Self::Up, Char('k')), (Self::Down, Char('j'))],
+        },
+    ];
+    const DEFAULTS: [Option<&'static str>; 2] = [Some("standard"), Some("vim")];
+
+    const REQUIRED: &'static [&'static [Self]] = &[&[Self::Close]];
+
+    fn name(self) -> String {
+        match self {
+            Self::Up => "Up".into(),
+            Self::Down => "Down".into(),
+            Self::PageUp => "Page up".into(),
+            Self::PageDown => "Page down".into(),
+            Self::First => "First".into(),
+            Self::Last => "Last".into(),
+            Self::Digit(digit) => format!("Digit {digit}"),
+            Self::Open => "Open pack".into(),
+            Self::Play => "Play level".into(),
+            Self::Erase => "Erase a digit".into(),
+            Self::Close => "Close".into(),
+            Self::Packs => "Packs".into(),
+            Self::Levels => "Levels".into(),
+        }
+    }
+
+    /// Moving through the list; held digits don't repeat, as "1111" by
+    /// accident is no help.
+    fn repeats(self) -> bool {
+        matches!(
+            self,
+            Self::Up | Self::Down | Self::PageUp | Self::PageDown | Self::First | Self::Last
+        )
+    }
 
     /// Packs open, levels play.
     fn apart(self, other: Self) -> bool {
@@ -783,14 +1048,29 @@ pub enum SolvingKey {
 impl Actions for SolvingKey {
     const ALL: &'static [Self] = &[Self::Cancel];
 
-    fn keys_of(preset: &Preset) -> &'static [(Self, Keystroke)] {
-        preset.solving
-    }
-
     const ROWS: &'static [Row<Self>] = &[Row {
         text: "cancel",
         actions: &[Self::Cancel],
     }];
+    const PRESETS: &'static [Preset<Self>] = &[
+        Preset {
+            name: "standard",
+            keys: &[(Self::Cancel, Code(KeyCode::Escape))],
+        },
+        Preset {
+            name: "solve key",
+            keys: &[(Self::Cancel, Char('z'))],
+        },
+    ];
+    const DEFAULTS: [Option<&'static str>; 2] = [Some("standard"), Some("solve key")];
+
+    const REQUIRED: &'static [&'static [Self]] = &[&[Self::Cancel]];
+
+    fn name(self) -> String {
+        match self {
+            Self::Cancel => "Cancel the search".into(),
+        }
+    }
 }
 
 /// While a replay plays or is paused.
@@ -817,10 +1097,6 @@ impl Actions for ReplayingKey {
         Self::PushesOnly,
     ];
 
-    fn keys_of(preset: &Preset) -> &'static [(Self, Keystroke)] {
-        preset.replaying
-    }
-
     const ROWS: &'static [Row<Self>] = &[
         Row {
             text: "stop",
@@ -843,182 +1119,138 @@ impl Actions for ReplayingKey {
             actions: &[Self::PushesOnly],
         },
     ];
-}
-
-/// Keys for some of the actions, to put into one slot of each, see
-/// `KeySettings::apply`. A preset can cover a single context or a single
-/// idea, like moving with the arrows, and leaves all other keys alone.
-pub struct Preset {
-    pub name: &'static str,
-    pub playing: &'static [(PlayingKey, Keystroke)],
-    pub overlay: &'static [(OverlayKey, Keystroke)],
-    pub picked: &'static [(PickedKey, Keystroke)],
-    pub labels: &'static [(LabelsKey, Keystroke)],
-    pub solving: &'static [(SolvingKey, Keystroke)],
-    pub replaying: &'static [(ReplayingKey, Keystroke)],
-    pub choosing: &'static [(ChoosingKey, Keystroke)],
-}
-
-/// The base of the presets below: no keys.
-const NO_KEYS: Preset = Preset {
-    name: "",
-    playing: &[],
-    overlay: &[],
-    picked: &[],
-    labels: &[],
-    solving: &[],
-    replaying: &[],
-    choosing: &[],
-};
-
-const UP: KeyCode = KeyCode::ArrowUp;
-const DOWN: KeyCode = KeyCode::ArrowDown;
-const LEFT: KeyCode = KeyCode::ArrowLeft;
-const RIGHT: KeyCode = KeyCode::ArrowRight;
-
-/// Moving, nudging and going through lists with the arrow keys.
-pub const ARROWS: Preset = {
-    use Direction::{Down, Left, Right, Up};
-    use Keystroke::Code;
-    Preset {
-        name: "arrows",
-        playing: &[
-            (PlayingKey::Move(Up), Code(UP)),
-            (PlayingKey::Move(Down), Code(DOWN)),
-            (PlayingKey::Move(Left), Code(LEFT)),
-            (PlayingKey::Move(Right), Code(RIGHT)),
-        ],
-        picked: &[
-            (PickedKey::Nudge(Up), Code(UP)),
-            (PickedKey::Nudge(Down), Code(DOWN)),
-            (PickedKey::Nudge(Left), Code(LEFT)),
-            (PickedKey::Nudge(Right), Code(RIGHT)),
-        ],
-        labels: &[
-            (LabelsKey::Nudge(Up), Code(UP)),
-            (LabelsKey::Nudge(Down), Code(DOWN)),
-            (LabelsKey::Nudge(Left), Code(LEFT)),
-            (LabelsKey::Nudge(Right), Code(RIGHT)),
-        ],
-        choosing: &[(ChoosingKey::Up, Code(UP)), (ChoosingKey::Down, Code(DOWN))],
-        ..NO_KEYS
-    }
-};
-
-/// The same with HJKL, as in vim. Not while labels are shown, where letters
-/// type labels.
-pub const VIM: Preset = {
-    use Direction::{Down, Left, Right, Up};
-    use Keystroke::Char;
-    Preset {
-        name: "vim",
-        playing: &[
-            (PlayingKey::Move(Up), Char('k')),
-            (PlayingKey::Move(Down), Char('j')),
-            (PlayingKey::Move(Left), Char('h')),
-            (PlayingKey::Move(Right), Char('l')),
-        ],
-        picked: &[
-            (PickedKey::Nudge(Up), Char('k')),
-            (PickedKey::Nudge(Down), Char('j')),
-            (PickedKey::Nudge(Left), Char('h')),
-            (PickedKey::Nudge(Right), Char('l')),
-        ],
-        choosing: &[(ChoosingKey::Up, Char('k')), (ChoosingKey::Down, Char('j'))],
-        ..NO_KEYS
-    }
-};
-
-/// Every key that isn't for moving: letters while playing, Esc to go back,
-/// and so on.
-pub const STANDARD: Preset = {
-    use Keystroke::{Char, Code};
-    Preset {
+    const PRESETS: &'static [Preset<Self>] = &[Preset {
         name: "standard",
-        playing: &[
-            (PlayingKey::Solve, Char('z')),
-            (PlayingKey::NextSolver, Char('s')),
-            (PlayingKey::NextHeuristic, Char('e')),
-            (PlayingKey::Undo, Char('u')),
-            (PlayingKey::Reset, Char('r')),
-            (PlayingKey::Push, Char('f')),
-            (PlayingKey::NextLevel, Char('n')),
-            (PlayingKey::PrevLevel, Char('m')),
-            (PlayingKey::Packs, Char('p')),
-            (PlayingKey::Levels, Char('g')),
-            (PlayingKey::PushesOnly, Char('w')),
+        keys: &[
+            (Self::Stop, Code(KeyCode::Escape)),
+            (Self::Finish, Char('f')),
+            (Self::Pause, Code(KeyCode::Space)),
+            (Self::Faster, Char('+')),
+            (Self::Slower, Char('-')),
+            (Self::PushesOnly, Char('w')),
         ],
-        // A layer's number is its place in the panel, from 1.
-        overlay: &[
-            (OverlayKey::Panel, Code(KeyCode::Tab)),
-            (OverlayKey::Layer(Layer::ALL[0]), Char('1')),
-            (OverlayKey::Layer(Layer::ALL[1]), Char('2')),
-            (OverlayKey::Layer(Layer::ALL[2]), Char('3')),
-            (OverlayKey::Layer(Layer::ALL[3]), Char('4')),
-            (OverlayKey::Layer(Layer::ALL[4]), Char('5')),
-        ],
-        picked: &[(PickedKey::Drop, Code(KeyCode::Escape))],
-        labels: &[
-            (LabelsKey::Back, Code(KeyCode::Escape)),
-            (LabelsKey::Close, Char('f')),
-            (LabelsKey::Erase, Code(KeyCode::Backspace)),
-        ],
-        solving: &[(SolvingKey::Cancel, Code(KeyCode::Escape))],
-        replaying: &[
-            (ReplayingKey::Stop, Code(KeyCode::Escape)),
-            (ReplayingKey::Finish, Char('f')),
-            (ReplayingKey::Pause, Code(KeyCode::Space)),
-            (ReplayingKey::Faster, Char('+')),
-            (ReplayingKey::Slower, Char('-')),
-            (ReplayingKey::PushesOnly, Char('w')),
-        ],
-        choosing: &[
-            (ChoosingKey::PageUp, Code(KeyCode::PageUp)),
-            (ChoosingKey::PageDown, Code(KeyCode::PageDown)),
-            (ChoosingKey::First, Code(KeyCode::Home)),
-            (ChoosingKey::Last, Code(KeyCode::End)),
-            (ChoosingKey::Digit(0), Char('0')),
-            (ChoosingKey::Digit(1), Char('1')),
-            (ChoosingKey::Digit(2), Char('2')),
-            (ChoosingKey::Digit(3), Char('3')),
-            (ChoosingKey::Digit(4), Char('4')),
-            (ChoosingKey::Digit(5), Char('5')),
-            (ChoosingKey::Digit(6), Char('6')),
-            (ChoosingKey::Digit(7), Char('7')),
-            (ChoosingKey::Digit(8), Char('8')),
-            (ChoosingKey::Digit(9), Char('9')),
-            (ChoosingKey::Open, Code(KeyCode::Enter)),
-            (ChoosingKey::Play, Code(KeyCode::Enter)),
-            (ChoosingKey::Close, Code(KeyCode::Escape)),
-            (ChoosingKey::Erase, Code(KeyCode::Backspace)),
-            (ChoosingKey::Packs, Char('p')),
-            (ChoosingKey::Levels, Char('g')),
-        ],
+    }];
+    const DEFAULTS: [Option<&'static str>; 2] = [Some("standard"), None];
+
+    const REQUIRED: &'static [&'static [Self]] = &[&[Self::Stop]];
+
+    fn name(self) -> String {
+        match self {
+            Self::Stop => "Stop".into(),
+            Self::Finish => "Finish".into(),
+            Self::Pause => "Pause".into(),
+            Self::Faster => "Faster".into(),
+            Self::Slower => "Slower".into(),
+            Self::PushesOnly => "Pushes only".into(),
+        }
     }
-};
+}
 
-/// Second keys for a few actions: the keypad's Enter, and the solve key
-/// again to cancel a search.
-pub const EXTRAS: Preset = {
-    use Keystroke::{Char, Code};
-    Preset {
-        name: "extras",
-        solving: &[(SolvingKey::Cancel, Char('z'))],
-        choosing: &[
-            (ChoosingKey::Open, Code(KeyCode::NumpadEnter)),
-            (ChoosingKey::Play, Code(KeyCode::NumpadEnter)),
+/// On the settings page. Its first column is fixed, so the page always
+/// works; the second can be the player's own, e.g. vim keys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SettingsKey {
+    Up,
+    Down,
+    /// The first key column, or the value before.
+    Left,
+    /// The second key column, or the value after.
+    Right,
+    NextSection,
+    /// Wait for a key to bind, or take the next preset or value.
+    Change,
+    /// Clear the key under the cursor.
+    Clear,
+    Close,
+}
+
+impl Actions for SettingsKey {
+    const ALL: &'static [Self] = &[
+        Self::Up,
+        Self::Down,
+        Self::Left,
+        Self::Right,
+        Self::NextSection,
+        Self::Change,
+        Self::Clear,
+        Self::Close,
+    ];
+
+    const ROWS: &'static [Row<Self>] = &[
+        Row {
+            text: "move",
+            actions: &[Self::Up, Self::Down, Self::Left, Self::Right],
+        },
+        Row {
+            text: "section",
+            actions: &[Self::NextSection],
+        },
+        Row {
+            text: "change",
+            actions: &[Self::Change],
+        },
+        Row {
+            text: "clear",
+            actions: &[Self::Clear],
+        },
+        Row {
+            text: "close",
+            actions: &[Self::Close],
+        },
+    ];
+
+    const PRESETS: &'static [Preset<Self>] = &[Preset {
+        name: "vim",
+        keys: &[
+            (Self::Up, Char('k')),
+            (Self::Down, Char('j')),
+            (Self::Left, Char('h')),
+            (Self::Right, Char('l')),
         ],
-        ..NO_KEYS
+    }];
+    const DEFAULTS: [Option<&'static str>; 2] = [None, Some("vim")];
+    const FIXED: Option<&'static Preset<Self>> = Some(&Preset {
+        name: "fixed",
+        keys: &[
+            (Self::Up, Code(KeyCode::ArrowUp)),
+            (Self::Down, Code(KeyCode::ArrowDown)),
+            (Self::Left, Code(KeyCode::ArrowLeft)),
+            (Self::Right, Code(KeyCode::ArrowRight)),
+            (Self::NextSection, Code(KeyCode::Tab)),
+            (Self::Change, Code(KeyCode::Enter)),
+            (Self::Clear, Code(KeyCode::Delete)),
+            (Self::Close, Code(KeyCode::Escape)),
+        ],
+    });
+
+    fn name(self) -> String {
+        match self {
+            Self::Up => "Up".into(),
+            Self::Down => "Down".into(),
+            Self::Left => "Left".into(),
+            Self::Right => "Right".into(),
+            Self::NextSection => "Next section".into(),
+            Self::Change => "Change".into(),
+            Self::Clear => "Clear a key".into(),
+            Self::Close => "Close".into(),
+        }
     }
-};
 
-/// Every preset, e.g. for the settings page.
-pub const PRESETS: [&Preset; 4] = [&STANDARD, &ARROWS, &VIM, &EXTRAS];
+    /// Moving through the page.
+    fn repeats(self) -> bool {
+        matches!(self, Self::Up | Self::Down | Self::Left | Self::Right)
+    }
+}
 
-/// The keys before the player changes any: each preset with the slot it
-/// fills.
-pub const DEFAULT_LAYOUT: &[(&Preset, usize)] =
-    &[(&STANDARD, 0), (&ARROWS, 0), (&VIM, 1), (&EXTRAS, 1)];
+/// A direction as action names use it, e.g. "Move up".
+fn direction_name(direction: Direction) -> &'static str {
+    match direction {
+        Direction::Up => "up",
+        Direction::Down => "down",
+        Direction::Left => "left",
+        Direction::Right => "right",
+    }
+}
 
 /// `Direction` by name in the settings file; it lives in core, which has no
 /// serde.
@@ -1034,9 +1266,9 @@ enum DirectionName {
 #[cfg(test)]
 mod tests {
     use super::{
-        ARROWS, Actions, ChoosingKey, DEFAULT_LAYOUT, KeySettings, Keymap, Keystroke, LabelsKey,
-        OverlayKey, PRESETS, PickedKey, PlayingKey, ReplayingKey, SolvingKey, VIM, join_labels,
-        types,
+        Actions, ChoosingKey, Column, Columns, KeySettings, Keymap, Keystroke, LabelsKey,
+        OverlayKey, PickedKey, PlayingKey, ReplayingKey, SettingsKey, SolvingKey, is_code,
+        join_labels, types,
     };
     use crate::overlay::Layer;
     use bevy::input::keyboard::Key;
@@ -1044,17 +1276,17 @@ mod tests {
     use bevyban_core::Direction;
 
     fn standard<A: Actions>() -> Keymap<A> {
-        Keymap::new(&[])
+        Keymap::new(&Columns::default())
     }
 
-    /// The default layout gives every action a key and no key twice, and
-    /// every preset only has keys its contexts allow.
+    /// The defaults give every action a key and no key twice, presets only
+    /// have keys the context allows, and every action has its own name.
     fn assert_fits<A: Actions>() {
-        let keymap = standard::<A>();
+        let defaults = Keymap::<A>::new_unchecked(&Columns::default());
         for &action in A::ALL {
-            assert!(keymap.slots(action) != [None; 2], "{action:?} has no key");
+            assert_ne!(defaults.slots(action), [None; 2], "{action:?} has no key");
         }
-        let bindings: Vec<_> = keymap.bindings().collect();
+        let bindings: Vec<_> = defaults.bindings().collect();
         for (i, a) in bindings.iter().enumerate() {
             for b in &bindings[i + 1..] {
                 assert!(
@@ -1064,8 +1296,8 @@ mod tests {
                 );
             }
         }
-        for preset in PRESETS {
-            for &(action, key) in A::keys_of(preset) {
+        for preset in A::PRESETS.iter().chain(A::FIXED) {
+            for &(action, key) in preset.keys {
                 assert!(
                     A::allows(key),
                     "{} binds {key:?} to {action:?}",
@@ -1073,10 +1305,23 @@ mod tests {
                 );
             }
         }
+        for name in A::DEFAULTS.into_iter().flatten() {
+            assert!(
+                A::PRESETS.iter().any(|p| p.name == name),
+                "no preset {name}"
+            );
+        }
+        for (i, a) in A::ALL.iter().enumerate() {
+            assert!(!a.name().is_empty());
+            assert!(
+                A::ALL[i + 1..].iter().all(|b| b.name() != a.name()),
+                "{a:?}"
+            );
+        }
     }
 
     #[test]
-    fn default_layout_and_presets_fit_every_context() {
+    fn defaults_and_presets_fit_every_context() {
         assert_fits::<PlayingKey>();
         assert_fits::<OverlayKey>();
         assert_fits::<PickedKey>();
@@ -1084,61 +1329,100 @@ mod tests {
         assert_fits::<SolvingKey>();
         assert_fits::<ReplayingKey>();
         assert_fits::<ChoosingKey>();
+        assert_fits::<SettingsKey>();
     }
 
     #[test]
-    fn default_layout_has_both_arrows_and_vim_keys() {
+    fn defaults_are_the_familiar_keys() {
         let up = PlayingKey::Move(Direction::Up);
         assert_eq!(standard::<PlayingKey>().label(up), "↑/K");
         assert_eq!(standard::<SolvingKey>().label(SolvingKey::Cancel), "Esc/Z");
-        assert!(
-            DEFAULT_LAYOUT
-                .iter()
-                .any(|&(preset, _)| preset.name == "vim")
-        );
+        assert_eq!(standard::<SettingsKey>().label(SettingsKey::Down), "↓/J");
     }
 
     #[test]
-    fn a_preset_fills_one_slot_and_keeps_the_rest() {
+    fn a_column_takes_a_preset_none_or_custom_keys() {
         let up = PlayingKey::Move(Direction::Up);
-        let mut settings = KeySettings::default();
-        // Vim's K moves from the second slot to the first, over the arrow.
-        settings.apply(&VIM, 0);
-        let keymap = Keymap::new(&settings.playing);
-        assert_eq!(keymap.slots(up), [Some(Keystroke::Char('k')), None]);
-        assert_eq!(keymap.label(PlayingKey::Solve), "Z");
+        let x = Keystroke::Char('x');
+        let columns = Columns([
+            Column::Custom(vec![(PlayingKey::Solve, x)]),
+            Column::Preset("standard".into()),
+        ]);
+        let keymap = Keymap::new(&columns);
+        assert_eq!(
+            keymap.slots(PlayingKey::Solve),
+            [Some(x), Some(Keystroke::Char('z'))]
+        );
+        assert_eq!(keymap.label(up), "↑");
 
-        settings.apply(&ARROWS, 1);
-        let keymap = Keymap::new(&settings.playing);
-        assert_eq!(keymap.label(up), "K/↑");
-    }
-
-    #[test]
-    fn a_preset_key_moves_away_from_other_actions() {
-        let mut keymap = standard::<PlayingKey>();
-        keymap.apply(&[(PlayingKey::Solve, Keystroke::Char('u'))], 1);
-        assert_eq!(keymap.label(PlayingKey::Solve), "Z/U");
+        let keymap = Keymap::new(&Columns([Column::Preset("vim".into()), Column::None]));
+        assert_eq!(keymap.label(up), "K");
         assert_eq!(keymap.label(PlayingKey::Undo), "");
     }
 
     #[test]
-    fn saved_slots_replace_the_defaults() {
-        let saved = [(PlayingKey::Solve, [Some(Keystroke::Char('x')), None])];
+    fn an_unknown_preset_falls_back_to_the_default() {
+        let columns = Columns([Column::Preset("gone".into()), Column::None]);
+        assert_eq!(Keymap::new(&columns).label(PlayingKey::Undo), "U");
+    }
+
+    #[test]
+    fn the_fixed_column_ignores_what_was_saved() {
+        let saved = Columns([Column::None, Column::None]);
+        assert_eq!(Keymap::new(&saved).label(SettingsKey::Change), "Enter");
+
+        // A second key can't take a fixed one.
+        let enter = Keystroke::Code(KeyCode::Enter);
+        let saved = Columns([
+            Column::None,
+            Column::Custom(vec![(SettingsKey::Clear, enter)]),
+        ]);
         let keymap = Keymap::new(&saved);
-        assert_eq!(keymap.label(PlayingKey::Solve), "X");
+        assert_eq!(
+            keymap.slots(SettingsKey::Clear),
+            [Some(Keystroke::Code(KeyCode::Delete)), None]
+        );
+    }
+
+    #[test]
+    fn keys_that_dont_fit_are_dropped() {
+        // A key that types labels.
+        let a = Keystroke::Char('a');
+        let saved = Columns([
+            Column::Preset("standard".into()),
+            Column::Custom(vec![(LabelsKey::Erase, a)]),
+        ]);
+        assert_eq!(Keymap::new(&saved).label(LabelsKey::Erase), "Bksp");
+
+        // Undo's key in the second column.
+        let u = Keystroke::Char('u');
+        let saved = Columns([
+            Column::Preset("standard".into()),
+            Column::Custom(vec![(PlayingKey::Solve, u)]),
+        ]);
+        let keymap = Keymap::new(&saved);
+        assert_eq!(keymap.label(PlayingKey::Solve), "Z");
         assert_eq!(keymap.label(PlayingKey::Undo), "U");
     }
 
     #[test]
-    fn saved_keys_that_dont_fit_are_dropped() {
-        // A key that types labels.
-        let saved = [(LabelsKey::Close, [Some(Keystroke::Char('a')), None])];
-        assert_eq!(Keymap::new(&saved).label(LabelsKey::Close), "");
+    fn a_way_out_without_a_key_gets_it_back() {
+        let saved = Columns([Column::None, Column::None]);
+        let keymap = Keymap::new(&saved);
+        assert_eq!(keymap.label(ReplayingKey::Stop), "Esc");
+        assert_eq!(keymap.label(ReplayingKey::Pause), "");
 
-        // The same key in both slots.
-        let x = Some(Keystroke::Char('x'));
-        let saved = [(PlayingKey::Solve, [x, x])];
-        assert_eq!(Keymap::new(&saved).slots(PlayingKey::Solve), [x, None]);
+        // One of Back and Close is enough.
+        let f = Keystroke::Char('f');
+        let saved = Columns([Column::Custom(vec![(LabelsKey::Close, f)]), Column::None]);
+        assert_eq!(Keymap::new(&saved).label(LabelsKey::Back), "");
+    }
+
+    #[test]
+    fn both_enter_keys_are_enter() {
+        assert!(is_code(KeyCode::Enter, KeyCode::NumpadEnter));
+        assert!(is_code(KeyCode::Enter, KeyCode::Enter));
+        assert!(!is_code(KeyCode::NumpadEnter, KeyCode::Enter));
     }
 
     #[test]
@@ -1150,12 +1434,13 @@ mod tests {
 
     #[test]
     fn key_settings_round_trip() {
-        let mut settings = KeySettings::default();
-        settings.apply(&VIM, 0);
-        settings.replaying = vec![(
-            ReplayingKey::Pause,
-            [Some(Keystroke::Code(KeyCode::KeyP)), None],
-        )];
+        let settings = KeySettings {
+            playing: Columns([
+                Column::Preset("vim".into()),
+                Column::Custom(vec![(PlayingKey::Solve, Keystroke::Code(KeyCode::KeyX))]),
+            ]),
+            ..Default::default()
+        };
         let text = ron::to_string(&settings).unwrap();
         assert_eq!(ron::from_str::<KeySettings>(&text).unwrap(), settings);
     }

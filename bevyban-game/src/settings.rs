@@ -127,7 +127,7 @@ fn write(path: &Path, settings: &SettingsFile) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::SettingsFile;
-    use crate::keymap::{ARROWS, KeySettings};
+    use crate::keymap::{Column, KeySettings};
     use crate::replay::{ReplaySpeed, ReplaySteps};
     use crate::solving::{SolverKind, SolverSettings};
     use bevyban_solver::solver::HeuristicKind;
@@ -147,7 +147,7 @@ mod tests {
             replay_steps: ReplaySteps::PushesOnly,
             keys: KeySettings::default(),
         };
-        settings.keys.apply(&ARROWS, 1);
+        settings.keys.picked.0[1] = Column::None;
         let text = ron::to_string(&settings).unwrap();
         assert_eq!(ron::from_str::<SettingsFile>(&text).unwrap(), settings);
     }
