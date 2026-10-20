@@ -257,7 +257,7 @@ impl Keystroke {
                 KeyCode::ArrowRight => "→".into(),
                 other => format!("{other:?}"),
             },
-            Self::Shifted(code) => format!("⇧{}", Self::Code(code).label()),
+            Shifted(code) => format!("⇧{}", Code(code).label()),
         }
     }
 }
@@ -1478,9 +1478,9 @@ enum DirectionName {
 mod tests {
     use super::Keystroke::{Char, Code, Shifted};
     use super::{
-        Actions, ChoosingKey, Column, Columns, KeySettings, Keymap, Keystroke, LabelsKey,
-        OverlayKey, PickedKey, PlayingKey, ReplayingKey, SettingsKey, SolvingKey, hit, is_code,
-        join_labels, types,
+        Actions, ChoosingKey, Column, Columns, KeySettings, Keymap, LabelsKey, OverlayKey,
+        PickedKey, PlayingKey, ReplayingKey, SettingsKey, SolvingKey, hit, is_code, join_labels,
+        types,
     };
     use crate::overlay::Layer;
     use bevy::input::keyboard::Key;
@@ -1555,16 +1555,13 @@ mod tests {
     #[test]
     fn a_column_takes_a_preset_none_or_custom_keys() {
         let up = PlayingKey::Move(Direction::Up);
-        let x = Keystroke::Char('x');
+        let x = Char('x');
         let columns = Columns([
             Column::Custom(vec![(PlayingKey::Solve, x)]),
             Column::Preset("standard".into()),
         ]);
         let keymap = Keymap::new(&columns);
-        assert_eq!(
-            keymap.slots(PlayingKey::Solve),
-            [Some(x), Some(Keystroke::Char('z'))]
-        );
+        assert_eq!(keymap.slots(PlayingKey::Solve), [Some(x), Some(Char('z'))]);
         assert_eq!(keymap.label(up), "↑");
 
         let keymap = Keymap::new(&Columns([Column::Preset("vim".into()), Column::Empty]));
@@ -1584,7 +1581,7 @@ mod tests {
         assert_eq!(Keymap::new(&saved).label(SettingsKey::Change), "Enter");
 
         // A second key can't take a fixed one.
-        let enter = Keystroke::Code(KeyCode::Enter);
+        let enter = Code(KeyCode::Enter);
         let saved = Columns([
             Column::Empty,
             Column::Custom(vec![(SettingsKey::Clear, enter)]),
@@ -1592,14 +1589,14 @@ mod tests {
         let keymap = Keymap::new(&saved);
         assert_eq!(
             keymap.slots(SettingsKey::Clear),
-            [Some(Keystroke::Code(KeyCode::Delete)), None]
+            [Some(Code(KeyCode::Delete)), None]
         );
     }
 
     #[test]
     fn keys_that_dont_fit_are_dropped() {
         // A key that types labels.
-        let a = Keystroke::Char('a');
+        let a = Char('a');
         let saved = Columns([
             Column::Preset("standard".into()),
             Column::Custom(vec![(LabelsKey::Erase, a)]),
@@ -1607,7 +1604,7 @@ mod tests {
         assert_eq!(Keymap::new(&saved).label(LabelsKey::Erase), "Bksp");
 
         // Undo's key in the second column.
-        let u = Keystroke::Char('u');
+        let u = Char('u');
         let saved = Columns([
             Column::Preset("standard".into()),
             Column::Custom(vec![(PlayingKey::Solve, u)]),
@@ -1625,7 +1622,7 @@ mod tests {
         assert_eq!(keymap.label(ReplayingKey::Pause), "");
 
         // One of Back and Close is enough.
-        let f = Keystroke::Char('f');
+        let f = Char('f');
         let saved = Columns([Column::Custom(vec![(LabelsKey::Close, f)]), Column::Empty]);
         assert_eq!(Keymap::new(&saved).label(LabelsKey::Back), "");
     }
@@ -1774,7 +1771,7 @@ mod tests {
         let settings = KeySettings {
             playing: Columns([
                 Column::Preset("vim".into()),
-                Column::Custom(vec![(PlayingKey::Solve, Keystroke::Code(KeyCode::KeyX))]),
+                Column::Custom(vec![(PlayingKey::Solve, Code(KeyCode::KeyX))]),
             ]),
             ..Default::default()
         };
