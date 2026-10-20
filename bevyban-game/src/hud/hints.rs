@@ -7,6 +7,7 @@ use crate::mode::{Mode, Pick};
 use crate::pick::labels::Labels;
 use bevy::ecs::relationship::RelatedSpawnerCommands;
 use bevy::prelude::*;
+use bevy::text::LetterSpacing;
 
 /// The grid of key hints in the bottom bar, filled for the current mode.
 #[derive(Component)]
@@ -74,6 +75,24 @@ pub fn update_key_hints(
 /// How far keycap text moves down, in ems, to centre capitals on the cap
 pub const KEYCAP_TEXT_DROP: f32 = 0.11;
 
+/// Space between arrows in a keycap: Fira Code's arrows fill their cells,
+/// and it has no thin space, so `←↓↑→` would touch.
+const ARROW_SPACING: f32 = 2.0;
+
+/// `key` cut into runs of arrows (`true`) and of everything else, e.g.
+/// `←↓↑→/HJKL` into `←↓↑→` and `/HJKL`.
+fn arrow_runs(key: &str) -> Vec<(String, bool)> {
+    let mut runs: Vec<(String, bool)> = Vec::new();
+    for c in key.chars() {
+        let arrow = matches!(c, '←' | '↑' | '→' | '↓');
+        match runs.last_mut() {
+            Some((run, kind)) if *kind == arrow => run.push(c),
+            _ => runs.push((c.to_string(), arrow)),
+        }
+    }
+    runs
+}
+
 /// One cell of the key hints: a keycap and its action.
 pub fn spawn_key_hint(grid: &mut RelatedSpawnerCommands<ChildOf>, key: &str, action: &str) {
     let small_font = || TextFont {
@@ -95,22 +114,49 @@ pub fn spawn_key_hint(grid: &mut RelatedSpawnerCommands<ChildOf>, key: &str, act
             },
             BackgroundColor(KEYCAP_COLOR),
         ))
-        .with_child((
-            Text::new(key.to_owned()),
-            small_font(),
-            TextColor(KEY_COLOR),
-            // Fira Code's line box has more room below the baseline (0.31 em)
-            // than above capitals (0.22 em), so they sit high on the keycap.
-            // Moving the text down centers them without resizing the cap.
-            Node {
-                top: px(SMALL_FONT_SIZE * KEYCAP_TEXT_DROP),
-                ..default()
-            },
-        ));
+        .with_children(|cap| {
+            cap.spawn((
+                Text::default(),
+                small_font(),
+                // Fira Code's line box has more room below the baseline
+                // (0.31 em) than above capitals (0.22 em), so they sit high on
+                // the keycap. Moving the text down centers them without
+                // resizing the cap.
+                Node {
+                    top: px(SMALL_FONT_SIZE * KEYCAP_TEXT_DROP),
+                    ..default()
+                },
+            ))
+            .with_children(|text| {
+                for (run, arrows) in arrow_runs(key) {
+                    text.spawn((
+                        TextSpan::new(run),
+                        small_font(),
+                        TextColor(KEY_COLOR),
+                        LetterSpacing::Px(if arrows { ARROW_SPACING } else { 0.0 }),
+                    ));
+                }
+            });
+        });
         hint.spawn((
             Text::new(action.to_owned()),
             small_font(),
             TextColor(HINT_COLOR),
         ));
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::arrow_runs;
+
+    #[test]
+    fn arrows_are_their_own_runs() {
+        let run = |text: &str, arrows| (text.to_string(), arrows);
+        assert_eq!(
+            arrow_runs("←↓↑→/HJKL"),
+            [run("←↓↑→", true), run("/HJKL", false)]
+        );
+        assert_eq!(arrow_runs("Enter"), [run("Enter", false)]);
+    }
 }
