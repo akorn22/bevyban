@@ -9,6 +9,7 @@ use crate::level::{CurrentLevel, History, LevelPack, LevelPacks, StaticLevel};
 use crate::mode::{Mode, Replay};
 use crate::replay::{Playback, ReplayKind, ReplaySpeed, ReplaySteps};
 use crate::solving::{ProgressStats, SolutionTask, SolverSettings, check_for_solution};
+use bevy::asset::uuid_handle;
 use bevy::prelude::*;
 use bevyban_core::MoveType;
 use camera::{TilePixels, fit_camera, scale_ui, spawn_camera};
@@ -52,6 +53,17 @@ pub const BAR_COLOR: Color = Color::srgba(0.08, 0.08, 0.1, 0.85);
 pub const HINT_COLOR: Color = Color::srgb(0.6, 0.6, 0.65);
 pub const FONT_SIZE: f32 = 15.0;
 pub const SMALL_FONT_SIZE: f32 = 13.0;
+
+/// The look of the panels that cover the board, the chooser and the settings
+/// page: a darkened window with the panel between the HUD bars.
+pub const BACKDROP_COLOR: Color = Color::srgba(0.0, 0.0, 0.0, 0.8);
+pub const PANEL_COLOR: Color = Color::srgb(0.12, 0.12, 0.14);
+/// The lines that divide a panel.
+pub const RULE_COLOR: Color = Color::srgb(0.2, 0.2, 0.24);
+/// The highlighted row of a list.
+pub const CURSOR_COLOR: Color = Color::srgb(0.25, 0.25, 0.32);
+/// Space between a panel and the HUD bars or window edges.
+pub const PANEL_MARGIN: f32 = 12.0;
 
 pub fn update_hud(
     static_lvl: If<Res<StaticLevel>>,
@@ -334,11 +346,48 @@ pub fn spawn_hud(mut commands: Commands) {
 /// "Fran?ois".
 const FONT: &[u8] = include_bytes!("../../assets/fonts/FiraCode-Medium.ttf");
 
-/// Puts `FONT` in place of Bevy's default font, which all text here uses.
+/// Fira Code's SemiBold, for headings, see `BOLD`.
+const BOLD_FONT: &[u8] = include_bytes!("../../assets/fonts/FiraCode-SemiBold.ttf");
+
+/// The heavier font for headings, e.g. `TextFont { font: BOLD.into(), .. }`.
+pub const BOLD: Handle<Font> = uuid_handle!("255aa930-0a62-49c8-bbcb-a27c19977319");
+
+/// Puts `FONT` in place of Bevy's default font, which all text here uses,
+/// and loads `BOLD_FONT` for `BOLD`.
 fn use_full_font(mut fonts: ResMut<Assets<Font>>) {
     fonts
         .insert(AssetId::default(), Font::from_bytes(FONT.to_vec()))
         .expect("the default font handle can be replaced");
+    fonts
+        .insert(&BOLD, Font::from_bytes(BOLD_FONT.to_vec()))
+        .expect("the bold font handle is free");
+}
+
+/// Keeps the panel of the backdrop marked `M` between the HUD bars, whose
+/// heights change with the window (the bottom one wraps), so it never covers
+/// them.
+pub fn fit_between_bars<M: Component>(
+    bars: Query<(&HudBar, &ComputedNode)>,
+    mut backdrop: Query<&mut Node, With<M>>,
+) {
+    let Ok(mut node) = backdrop.single_mut() else {
+        return;
+    };
+    let (mut top, mut bottom) = (px(PANEL_MARGIN), px(PANEL_MARGIN));
+    for (bar, computed) in &bars {
+        let height = px(computed.size().y * computed.inverse_scale_factor() + PANEL_MARGIN);
+        match bar {
+            HudBar::Top => top = height,
+            HudBar::Bottom => bottom = height,
+            // The analysis panel is hidden behind these panels.
+            HudBar::Right => {}
+        }
+    }
+    // Only write on change, so change detection stays quiet.
+    if node.padding.top != top || node.padding.bottom != bottom {
+        node.padding.top = top;
+        node.padding.bottom = bottom;
+    }
 }
 
 #[cfg(test)]

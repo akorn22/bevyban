@@ -11,7 +11,7 @@
 
 use crate::overlay::Layer;
 use crate::pick::labels::ALPHABET;
-use Keystroke::{Char, Code};
+use Keystroke::{Char, Code, Shifted};
 use bevy::ecs::system::SystemParam;
 use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyboardInput};
@@ -113,6 +113,8 @@ pub enum Keystroke {
     /// A key by its place on the keyboard, for keys that don't type. Enter
     /// is either Enter key, see `is_code`.
     Code(KeyCode),
+    /// The same with Shift held, e.g. Shift+Tab, see `hit`.
+    Shifted(KeyCode),
 }
 
 impl Keystroke {
@@ -133,6 +135,7 @@ impl Keystroke {
                 KeyCode::ArrowRight => "→".into(),
                 other => format!("{other:?}"),
             },
+            Self::Shifted(code) => format!("⇧{}", Self::Code(code).label()),
         }
     }
 }
@@ -158,6 +161,24 @@ fn types(key: &Key, c: char) -> bool {
 /// counts as Enter, as letters count in either case.
 fn is_code(code: KeyCode, pressed: KeyCode) -> bool {
     pressed == code || (code == KeyCode::Enter && pressed == KeyCode::NumpadEnter)
+}
+
+/// Whether `key` is struck, given what was `typed`, which physical keys
+/// were `pressed`, and whether Shift is held. While Shift is held, a plain
+/// key doesn't count if its shifted one is bound too (`has_shifted`), so
+/// Tab and Shift+Tab can do different things.
+fn hit(
+    key: Keystroke,
+    shift: bool,
+    has_shifted: impl Fn(KeyCode) -> bool,
+    typed: impl Fn(char) -> bool,
+    pressed: impl Fn(KeyCode) -> bool,
+) -> bool {
+    match key {
+        Char(c) => typed(c),
+        Code(code) => pressed(code) && !(shift && has_shifted(code)),
+        Shifted(code) => shift && pressed(code),
+    }
 }
 
 /// A key bound to an action, one filled slot.
@@ -429,6 +450,7 @@ pub struct Keymaps<'w> {
     pub labels: Res<'w, Keymap<LabelsKey>>,
     pub solving: Res<'w, Keymap<SolvingKey>>,
     pub replaying: Res<'w, Keymap<ReplayingKey>>,
+    pub page: Res<'w, Keymap<SettingsKey>>,
 }
 
 /// Labels joined by `/`, except that a run of three or more one-character
@@ -505,16 +527,18 @@ impl<A: Actions> Keys<'_, '_, A> {
     /// actions that repeat. Unlike `just` and `pressed`, this sees several presses
     /// in one frame, and presses queued while the system didn't run.
     pub fn presses(&mut self) -> Vec<A> {
+        let events: Vec<KeyboardInput> = self.events.read().cloned().collect();
         let mut actions = Vec::new();
-        for event in self.events.read() {
+        for event in events {
             if event.state != ButtonState::Pressed {
                 continue;
             }
             for binding in self.keymap.bindings() {
-                let matches = match binding.key {
-                    Char(c) => types(&event.logical_key, c),
-                    Code(code) => is_code(code, event.key_code),
-                };
+                let matches = self.hit(
+                    binding.key,
+                    |c| types(&event.logical_key, c),
+                    |code| is_code(code, event.key_code),
+                );
                 if matches && (binding.action.repeats() || !event.repeat) {
                     actions.push(binding.action);
                 }
@@ -539,13 +563,29 @@ impl<A: Actions> Keys<'_, '_, A> {
     }
 
     fn struck(&self, key: Keystroke) -> bool {
-        match key {
-            Char(c) => self.typed.get_just_pressed().any(|key| types(key, c)),
-            Code(code) => self
-                .codes
-                .get_just_pressed()
-                .any(|&pressed| is_code(code, pressed)),
-        }
+        self.hit(
+            key,
+            |c| self.typed.get_just_pressed().any(|key| types(key, c)),
+            |code| {
+                self.codes
+                    .get_just_pressed()
+                    .any(|&pressed| is_code(code, pressed))
+            },
+        )
+    }
+
+    /// `hit` with this context's keys and the Shift keys' state.
+    fn hit(
+        &self,
+        key: Keystroke,
+        typed: impl Fn(char) -> bool,
+        pressed: impl Fn(KeyCode) -> bool,
+    ) -> bool {
+        let shift = self
+            .codes
+            .any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+        let has_shifted = |code| self.keymap.bindings().any(|b| b.key == Shifted(code));
+        hit(key, shift, has_shifted, typed, pressed)
     }
 }
 
@@ -593,13 +633,11 @@ impl Actions for PlayingKey {
             text: "solve",
             actions: &[Self::Solve],
         },
+        // One row for both, which leaves room for the settings key, see
+        // `update_key_hints`.
         Row {
             text: "solver",
-            actions: &[Self::NextSolver],
-        },
-        Row {
-            text: "heuristic",
-            actions: &[Self::NextHeuristic],
+            actions: &[Self::NextSolver, Self::NextHeuristic],
         },
         Row {
             text: "undo",
@@ -902,6 +940,12 @@ impl Actions for ChoosingKey {
         Self::PageDown,
         Self::First,
         Self::Last,
+        Self::Open,
+        Self::Play,
+        Self::Erase,
+        Self::Close,
+        Self::Packs,
+        Self::Levels,
         Self::Digit(0),
         Self::Digit(1),
         Self::Digit(2),
@@ -912,12 +956,6 @@ impl Actions for ChoosingKey {
         Self::Digit(7),
         Self::Digit(8),
         Self::Digit(9),
-        Self::Open,
-        Self::Play,
-        Self::Erase,
-        Self::Close,
-        Self::Packs,
-        Self::Levels,
     ];
 
     // Home, End and Backspace aren't shown.
@@ -1157,6 +1195,7 @@ pub enum SettingsKey {
     /// The second key column, or the value after.
     Right,
     NextSection,
+    PreviousSection,
     /// Wait for a key to bind, or take the next preset or value.
     Change,
     /// Clear the key under the cursor.
@@ -1171,6 +1210,7 @@ impl Actions for SettingsKey {
         Self::Left,
         Self::Right,
         Self::NextSection,
+        Self::PreviousSection,
         Self::Change,
         Self::Clear,
         Self::Close,
@@ -1183,7 +1223,7 @@ impl Actions for SettingsKey {
         },
         Row {
             text: "section",
-            actions: &[Self::NextSection],
+            actions: &[Self::NextSection, Self::PreviousSection],
         },
         Row {
             text: "change",
@@ -1217,6 +1257,7 @@ impl Actions for SettingsKey {
             (Self::Left, Code(KeyCode::ArrowLeft)),
             (Self::Right, Code(KeyCode::ArrowRight)),
             (Self::NextSection, Code(KeyCode::Tab)),
+            (Self::PreviousSection, Shifted(KeyCode::Tab)),
             (Self::Change, Code(KeyCode::Enter)),
             (Self::Clear, Code(KeyCode::Delete)),
             (Self::Close, Code(KeyCode::Escape)),
@@ -1230,6 +1271,7 @@ impl Actions for SettingsKey {
             Self::Left => "Left".into(),
             Self::Right => "Right".into(),
             Self::NextSection => "Next section".into(),
+            Self::PreviousSection => "Previous section".into(),
             Self::Change => "Change".into(),
             Self::Clear => "Clear a key".into(),
             Self::Close => "Close".into(),
@@ -1265,9 +1307,10 @@ enum DirectionName {
 
 #[cfg(test)]
 mod tests {
+    use super::Keystroke::{Code, Shifted};
     use super::{
         Actions, ChoosingKey, Column, Columns, KeySettings, Keymap, Keystroke, LabelsKey,
-        OverlayKey, PickedKey, PlayingKey, ReplayingKey, SettingsKey, SolvingKey, is_code,
+        OverlayKey, PickedKey, PlayingKey, ReplayingKey, SettingsKey, SolvingKey, hit, is_code,
         join_labels, types,
     };
     use crate::overlay::Layer;
@@ -1419,6 +1462,51 @@ mod tests {
     }
 
     #[test]
+    fn shift_picks_the_shifted_key() {
+        let tab = |pressed: KeyCode| move |code| code == pressed;
+        let no_char = |_| false;
+        let both = |code| code == KeyCode::Tab;
+        let neither = |_| false;
+        // Tab alone, Shift+Tab with both bound, Shift+Tab with only Tab.
+        assert!(hit(
+            Code(KeyCode::Tab),
+            false,
+            both,
+            no_char,
+            tab(KeyCode::Tab)
+        ));
+        assert!(!hit(
+            Code(KeyCode::Tab),
+            true,
+            both,
+            no_char,
+            tab(KeyCode::Tab)
+        ));
+        assert!(hit(
+            Shifted(KeyCode::Tab),
+            true,
+            both,
+            no_char,
+            tab(KeyCode::Tab)
+        ));
+        assert!(!hit(
+            Shifted(KeyCode::Tab),
+            false,
+            both,
+            no_char,
+            tab(KeyCode::Tab)
+        ));
+        assert!(hit(
+            Code(KeyCode::Tab),
+            true,
+            neither,
+            no_char,
+            tab(KeyCode::Tab)
+        ));
+        assert_eq!(Shifted(KeyCode::Tab).label(), "⇧Tab");
+    }
+
+    #[test]
     fn both_enter_keys_are_enter() {
         assert!(is_code(KeyCode::Enter, KeyCode::NumpadEnter));
         assert!(is_code(KeyCode::Enter, KeyCode::Enter));
@@ -1494,7 +1582,7 @@ mod tests {
             .into_iter()
             .map(|(keys, _)| keys)
             .collect();
-        assert_eq!(keys, ["Z", "S", "E", "U", "R", "F", "N/M", "P", "G"]);
+        assert_eq!(keys, ["Z", "S/E", "U", "R", "F", "N/M", "P", "G"]);
     }
 
     #[test]

@@ -225,7 +225,7 @@ fn end_solving(mut commands: Commands) {
 }
 
 /// All cores but one, at least one.
-fn all_but_one_core() -> NonZeroUsize {
+pub fn all_but_one_core() -> NonZeroUsize {
     let cores = std::thread::available_parallelism().map_or(1, NonZeroUsize::get);
     NonZeroUsize::new(cores - 1).unwrap_or(NonZeroUsize::MIN)
 }

@@ -5,7 +5,10 @@ pub mod list;
 pub mod preview;
 
 use crate::hud::hints::spawn_key_hint;
-use crate::hud::{FONT_SIZE, HINT_COLOR, HudBar, SMALL_FONT_SIZE};
+use crate::hud::{
+    BACKDROP_COLOR, FONT_SIZE, HINT_COLOR, PANEL_COLOR, PANEL_MARGIN, RULE_COLOR, SMALL_FONT_SIZE,
+    fit_between_bars,
+};
 use crate::keymap::{ChoosingKey, Keymap, Keys};
 use crate::level::{CurrentLevel, LevelPack, LevelPacks, LoadLevel, load_level};
 use crate::mode::{Choosing, List, Mode};
@@ -29,20 +32,13 @@ impl Plugin for ChooserPlugin {
                     update_chooser,
                     update_preview,
                     update_chooser_key_hints,
-                    fit_chooser,
+                    fit_between_bars::<ChooserBackdrop>,
                 )
                     .chain()
                     .run_if(in_state(Choosing)),
             );
     }
 }
-
-const BACKDROP_COLOR: Color = Color::srgba(0.0, 0.0, 0.0, 0.8);
-const PANEL_COLOR: Color = Color::srgb(0.12, 0.12, 0.14);
-/// The line between the panel's content and its key hints.
-const RULE_COLOR: Color = Color::srgb(0.2, 0.2, 0.24);
-/// Space between the panel and the HUD bars or window edges.
-const PANEL_MARGIN: f32 = 12.0;
 
 /// What the overlay highlights and where its lists are scrolled.
 #[derive(Resource, Debug, Default)]
@@ -209,32 +205,6 @@ pub fn spawn_chooser(mut commands: Commands) {
                     ));
                 });
         });
-}
-
-/// Keeps the panel between the HUD bars, whose heights change with the
-/// window (the bottom one wraps), so it never covers them.
-pub fn fit_chooser(
-    bars: Query<(&HudBar, &ComputedNode)>,
-    mut backdrop: Query<&mut Node, With<ChooserBackdrop>>,
-) {
-    let Ok(mut node) = backdrop.single_mut() else {
-        return;
-    };
-    let (mut top, mut bottom) = (px(PANEL_MARGIN), px(PANEL_MARGIN));
-    for (bar, computed) in &bars {
-        let height = px(computed.size().y * computed.inverse_scale_factor() + PANEL_MARGIN);
-        match bar {
-            HudBar::Top => top = height,
-            HudBar::Bottom => bottom = height,
-            // The analysis panel is hidden while choosing.
-            HudBar::Right => {}
-        }
-    }
-    // Only write on change, so change detection stays quiet.
-    if node.padding.top != top || node.padding.bottom != bottom {
-        node.padding.top = top;
-        node.padding.bottom = bottom;
-    }
 }
 
 /// Shows the keys of the open list at the bottom of the panel.

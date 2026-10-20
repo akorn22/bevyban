@@ -41,11 +41,17 @@ pub fn update_key_hints(
             .labels
             .hints_where(|action| box_picked || !matches!(action, LabelsKey::Nudge(_))),
         Mode::Playing if box_picked => keymaps.picked.hints(),
-        Mode::Playing => [keymaps.playing.hints(), keymaps.overlay.hints()].concat(),
+        // F10 is the same everywhere, so it's in no keymap.
+        Mode::Playing => [
+            keymaps.playing.hints(),
+            keymaps.overlay.hints(),
+            vec![("F10".to_string(), "settings")],
+        ]
+        .concat(),
         Mode::Solving => keymaps.solving.hints(),
         Mode::Replaying => keymaps.replaying.hints(),
         // The overlay shows its own, see `update_chooser_key_hints`.
-        Mode::Choosing(_) => Vec::new(),
+        Mode::Choosing(_) | Mode::Settings => Vec::new(),
     };
     if shown.as_ref() == Some(&hints) {
         return;

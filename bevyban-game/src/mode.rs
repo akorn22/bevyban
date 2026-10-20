@@ -14,6 +14,8 @@ pub enum Mode {
     Replaying,
     /// The overlay lists packs or levels to pick from, see `Selection`.
     Choosing(List),
+    /// The settings page, see `settings::page`.
+    Settings,
 }
 
 /// The list the overlay shows while `Mode::Choosing`.

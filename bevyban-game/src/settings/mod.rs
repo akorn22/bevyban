@@ -3,6 +3,8 @@
 //! happens (a key in the game or, later, the settings page).
 //! see: https://github.com/ron-rs/ron
 
+pub mod page;
+
 use crate::keymap::KeySettings;
 use crate::replay::{ReplaySpeed, ReplaySteps};
 use crate::solving::SolverSettings;
@@ -27,6 +29,7 @@ impl Plugin for SettingsPlugin {
             .insert_resource(replay_speed)
             .insert_resource(replay_steps)
             .insert_resource(keys)
+            .add_plugins(page::PagePlugin)
             .add_systems(Last, save.run_if(changed));
     }
 }

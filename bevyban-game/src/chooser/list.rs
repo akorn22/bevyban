@@ -4,15 +4,13 @@
 
 use super::preview::{PreviewCaption, level_caption, pack_caption};
 use super::{ChooserTitle, Selection, box_count, font, highlighted, level_title};
-use crate::hud::{HINT_COLOR, SEPARATOR, SMALL_FONT_SIZE};
+use crate::hud::{CURSOR_COLOR, HINT_COLOR, SEPARATOR, SMALL_FONT_SIZE};
 use crate::level::{LevelPack, LevelPacks};
 use crate::mode::{List, Mode};
 use bevy::prelude::*;
 use bevyban_core::LevelIR;
 
 const ROW_HEIGHT: f32 = 22.0;
-
-const CURSOR_COLOR: Color = Color::srgb(0.25, 0.25, 0.32);
 
 /// The part of the overlay the rows go into.
 #[derive(Component)]

@@ -179,7 +179,8 @@ pub enum Panel {
     Open,
 }
 
-/// The panel is on screen: open, and not covered by the chooser.
+/// The panel is on screen: open, and not covered by the chooser or the
+/// settings page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PanelShown;
 
@@ -187,7 +188,8 @@ impl ComputedStates for PanelShown {
     type SourceStates = (Panel, Mode);
 
     fn compute((panel, mode): (Panel, Mode)) -> Option<Self> {
-        (panel == Panel::Open && !matches!(mode, Mode::Choosing(_))).then_some(PanelShown)
+        let covered = matches!(mode, Mode::Choosing(_) | Mode::Settings);
+        (panel == Panel::Open && !covered).then_some(PanelShown)
     }
 }
 
