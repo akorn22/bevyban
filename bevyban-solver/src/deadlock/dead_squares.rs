@@ -38,14 +38,8 @@ fn pull_distances(map: &StaticLevel, targets: impl IntoIterator<Item = usize>) -
 
     while let Some(box_pos) = queue.pop_front() {
         for dir in Direction::DIRS {
-            // In the forward direction:
-            //
-            // player -> box -> destination
-            //
-            // So if `box_pos` is the destination, the previous
-            // box position is behind it and the player needs to
-            // stand beyond it.
-
+            // A push in `dir` ends on `box_pos` from one cell back, with the
+            // player one cell further back.
             let Some(box_from) = map.neighbour(Pos(box_pos), -dir) else {
                 continue;
             };

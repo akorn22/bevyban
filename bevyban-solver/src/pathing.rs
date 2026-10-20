@@ -103,7 +103,6 @@ impl BoxPaths {
     fn search(&mut self, level: &StaticLevel) {
         let mut pathfinder = PlayerPathfinder::new(level);
         let mut queue = BinaryHeap::new();
-        // The other boxes plus the moving one where it currently is.
         let mut blocked = self.others.clone();
 
         blocked.insert(self.start.0);
@@ -129,7 +128,6 @@ impl BoxPaths {
                 self.relax(&mut queue, to, dir, (pushes + 1, moves + 1), Origin::Push);
             }
 
-            // The player stands behind the box, so it's on the map.
             let player = self.behind(cell, dir).expect("the player is on the map");
             blocked.insert(cell.0);
             let distances = pathfinder.distances(level, &blocked, player);

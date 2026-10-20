@@ -138,7 +138,6 @@ impl<const TUNNELS: bool, const CORRALS: bool> Expander<TUNNELS, CORRALS> {
         for &box_pos in &self.box_cells {
             let around = data.ring.around(box_pos);
             for direction in Direction::DIRS {
-                // Player must stand behind the box, on a reachable cell.
                 let Some(from) = around.get(ring::slot(-direction)) else {
                     continue;
                 };
@@ -146,7 +145,6 @@ impl<const TUNNELS: bool, const CORRALS: bool> Expander<TUNNELS, CORRALS> {
                     continue;
                 }
 
-                // The box can't move into a wall.
                 let Some(to) = around.get(ring::slot(direction)) else {
                     continue;
                 };
@@ -194,7 +192,6 @@ impl<const TUNNELS: bool, const CORRALS: bool> Expander<TUNNELS, CORRALS> {
                     hash: state.zobrist,
                 });
 
-                // Back to the parent for the next push.
                 state.set_canonical_player(parent_player, &data.zobrist);
                 state.move_box(Pos(to), Pos(box_pos), &data.zobrist);
                 debug_assert_eq!(state.zobrist, parent_hash);

@@ -174,8 +174,9 @@ impl Iterator for PlayerPath<'_> {
 
 impl ExactSizeIterator for PlayerPath<'_> {}
 
-/// Turns the chain of pushes ending at `last_node` into the full move list,
-/// walking backwards from the final state.
+/// Turns the chain of pushes ending at `last_node` into the full move list.
+/// Walks backwards from the final state, undoing the pushes, so it collects
+/// the steps reversed and opposite, and turns them around at the end.
 pub(crate) fn reconstruct_path<T>(
     last_node: Option<NodeId>,
     final_state: &State,
@@ -207,7 +208,6 @@ pub(crate) fn reconstruct_path<T>(
         let box_before = walk(node.from(), node.push(), 1);
         let box_after = walk(box_before, node.push(), node.pushes().get());
 
-        // Undo the pushes.
         path.extend(std::iter::repeat_n(
             node.push().opposite(),
             node.pushes().get().into(),
@@ -226,8 +226,6 @@ pub(crate) fn reconstruct_path<T>(
                 walk(parent.from(), parent.push(), parent.pushes().get())
             }
 
-            // For the root push, the previous player position is
-            // the actual initial player position.
             None => initial_player_pos,
         };
 
@@ -246,7 +244,6 @@ pub(crate) fn reconstruct_path<T>(
         }
     }
 
-    // Reconstruction was backwards.
     path.reverse();
     for dir in &mut path {
         *dir = dir.opposite();

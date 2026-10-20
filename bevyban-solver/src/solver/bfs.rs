@@ -49,17 +49,13 @@ impl SokobanSolver for BfsSolver {
 
         let mut counters = Counters::default();
 
-        // Every state seen so far, with the pushes for reconstruction
         let Some(mut tree) = SearchTree::new(Arc::clone(self.expander.shared_data()), &init, ())
         else {
-            // A box on a dead square: nothing to search.
             return control.finish(SearchOutcome::Unsolvable, counters.report(0, 0));
         };
-        // Created but unexplored states, `None` for the initial one
         let mut queue = VecDeque::<Option<NodeId>>::new();
         queue.push_back(None);
 
-        // The state being expanded, loaded from the tree, and its successors.
         let mut state = init;
         let mut successors = Vec::new();
 
