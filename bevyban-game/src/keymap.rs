@@ -83,6 +83,128 @@ impl<A: Actions> Default for Columns<A> {
     }
 }
 
+/// Editing a context's keys, as the settings page does. A change that
+/// would break something is refused with the reason, for the page to show;
+/// one that moved another key says so. Every column a change touches
+/// becomes `Column::Custom`, except one a preset was just chosen for.
+impl<A: Actions> Columns<A> {
+    /// Puts `key` into `slot` of `action`, or clears it for `None`. If
+    /// another action has the key, the two swap: it gets the key `action`
+    /// had there.
+    pub fn set_key(
+        &mut self,
+        action: A,
+        slot: usize,
+        key: Option<Keystroke>,
+    ) -> Result<Option<String>, String> {
+        if A::FIXED.is_some() && slot == 0 {
+            return Err("Key 1 of the page is fixed.".into());
+        }
+        let mut keymap = Keymap::new(self);
+        let old = keymap.slots(action)[slot];
+        let mut touched = vec![slot];
+        let mut note = None;
+        if let Some(key) = key {
+            if !A::allows(key) {
+                return Err(format!("{} types labels here.", key.label()));
+            }
+            if let Some(fixed) = A::FIXED
+                && fixed.keys.iter().any(|&(_, fixed)| fixed == key)
+            {
+                return Err(format!("{} is a fixed key of the page.", key.label()));
+            }
+            if let Some((other, other_slot)) = keymap.holder(key, action, slot) {
+                keymap.set(other, other_slot, old);
+                touched.push(other_slot);
+                note = Some(match old {
+                    _ if other == action => {
+                        format!("{} moved here from key {}.", key.label(), other_slot + 1)
+                    }
+                    Some(old) => format!(
+                        "{} was {}'s key, so {} now has {}.",
+                        key.label(),
+                        other.name(),
+                        other.name(),
+                        old.label()
+                    ),
+                    None => format!("{} was {}'s key.", key.label(), other.name()),
+                });
+            }
+        }
+        keymap.set(action, slot, key);
+        if let Some(way_out) = keymap.way_out_without_key() {
+            return Err(format!("{way_out} is the way out here, so it keeps a key."));
+        }
+        for slot in touched {
+            self.0[slot] = Column::Custom(keymap.column(slot));
+        }
+        Ok(note)
+    }
+
+    /// What `slot` can take next, `step` places on from what it has: the
+    /// context's presets but the one of the other column, then `None`. A
+    /// custom column starts over from the first preset.
+    pub fn next_choice(&self, slot: usize, step: isize) -> Column<A> {
+        let other = match &self.0[1 - slot] {
+            Column::Preset(name) => Some(name.as_str()),
+            _ => None,
+        };
+        let mut choices: Vec<Column<A>> = A::PRESETS
+            .iter()
+            .filter(|preset| Some(preset.name) != other)
+            .map(|preset| Column::Preset(preset.name.into()))
+            .collect();
+        choices.push(Column::None);
+        match choices.iter().position(|choice| *choice == self.0[slot]) {
+            Some(index) => {
+                let index = (index as isize + step).rem_euclid(choices.len() as isize);
+                choices[index as usize].clone()
+            }
+            None => choices[0].clone(),
+        }
+    }
+
+    /// Gives `slot` the keys of `choice`, a preset or none. The other column
+    /// loses the keys that would clash with them; a fixed one keeps its
+    /// keys, and the chosen column drops those instead.
+    pub fn choose(&mut self, slot: usize, choice: Column<A>) -> Result<Option<String>, String> {
+        if A::FIXED.is_some() && slot == 0 {
+            return Err("Key 1 of the page is fixed.".into());
+        }
+        let other = 1 - slot;
+        let current = Keymap::new(self);
+        let mut next = self.clone();
+        next.0[slot] = choice;
+        let chosen = column_keys(&next.0[slot], slot);
+        let clashes = |&(action, key): &(A, Keystroke)| {
+            chosen
+                .iter()
+                .any(|&(by, new)| new == key && (by == action || !by.apart(action)))
+        };
+        let mut note = None;
+        let lost: Vec<String> = current
+            .column(other)
+            .iter()
+            .filter(|binding| clashes(binding))
+            .map(|&(_, key)| key.label())
+            .collect();
+        if !lost.is_empty() && !(A::FIXED.is_some() && other == 0) {
+            let kept = current
+                .column(other)
+                .into_iter()
+                .filter(|b| !clashes(b))
+                .collect();
+            next.0[other] = Column::Custom(kept);
+            note = Some(format!("Key {} gave up {}.", other + 1, lost.join(", ")));
+        }
+        if let Some(way_out) = Keymap::new_unchecked(&next).way_out_without_key() {
+            return Err(format!("{way_out} is the way out here, so it keeps a key."));
+        }
+        *self = next;
+        Ok(note)
+    }
+}
+
 /// The keys of every context, kept between runs, see `settings`.
 #[derive(Resource, Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -222,6 +344,11 @@ pub trait Actions: Copy + Eq + Send + Sync + std::fmt::Debug + 'static {
     /// What the action does, as the settings page names it.
     fn name(self) -> String;
 
+    /// Whether the settings page lists the action, to rebind it.
+    fn listed(self) -> bool {
+        true
+    }
+
     /// Whether holding a key repeats the action, at the system's key repeat
     /// rate; see `Keys::presses`.
     fn repeats(self) -> bool {
@@ -349,6 +476,43 @@ impl<A: Actions> Keymap<A> {
             .all(|b| b.key != key || (b.action != action && b.action.apart(action)))
     }
 
+    /// The action and slot other than `action`'s `slot` that has `key` in a
+    /// way that clashes: the action's other slot, or another action that
+    /// isn't `apart` from it.
+    pub fn holder(&self, key: Keystroke, action: A, slot: usize) -> Option<(A, usize)> {
+        self.slots.iter().find_map(|&(other, keys)| {
+            (0..2).find_map(|other_slot| {
+                let elsewhere = other != action || other_slot != slot;
+                let clashes = other == action || !other.apart(action);
+                (keys[other_slot] == Some(key) && elsewhere && clashes)
+                    .then_some((other, other_slot))
+            })
+        })
+    }
+
+    /// The keys of column `slot`, in the order of `A::ALL`.
+    fn column(&self, slot: usize) -> Vec<(A, Keystroke)> {
+        self.slots
+            .iter()
+            .filter_map(|&(action, keys)| Some((action, keys[slot]?)))
+            .collect()
+    }
+
+    /// A way out, see `A::REQUIRED`, that has no key, by name: e.g. "Back or
+    /// Close".
+    fn way_out_without_key(&self) -> Option<String> {
+        A::REQUIRED
+            .iter()
+            .find(|group| group.iter().all(|&action| self.slots(action) == [None; 2]))
+            .map(|group| {
+                group
+                    .iter()
+                    .map(|action| action.name())
+                    .collect::<Vec<_>>()
+                    .join(" or ")
+            })
+    }
+
     fn set(&mut self, action: A, slot: usize, key: Option<Keystroke>) {
         if let Some((_, slots)) = self.slots.iter_mut().find(|(a, _)| *a == action) {
             slots[slot] = key;
@@ -450,7 +614,6 @@ pub struct Keymaps<'w> {
     pub labels: Res<'w, Keymap<LabelsKey>>,
     pub solving: Res<'w, Keymap<SolvingKey>>,
     pub replaying: Res<'w, Keymap<ReplayingKey>>,
-    pub page: Res<'w, Keymap<SettingsKey>>,
 }
 
 /// Labels joined by `/`, except that a run of three or more one-character
@@ -1059,6 +1222,12 @@ impl Actions for ChoosingKey {
         }
     }
 
+    /// The digits go to a number in the list; there's no other use for
+    /// them, so they aren't rebound.
+    fn listed(self) -> bool {
+        !matches!(self, Self::Digit(_))
+    }
+
     /// Moving through the list; held digits don't repeat, as "1111" by
     /// accident is no help.
     fn repeats(self) -> bool {
@@ -1106,7 +1275,7 @@ impl Actions for SolvingKey {
 
     fn name(self) -> String {
         match self {
-            Self::Cancel => "Cancel the search".into(),
+            Self::Cancel => "Cancel search".into(),
         }
     }
 }
@@ -1307,7 +1476,7 @@ enum DirectionName {
 
 #[cfg(test)]
 mod tests {
-    use super::Keystroke::{Code, Shifted};
+    use super::Keystroke::{Char, Code, Shifted};
     use super::{
         Actions, ChoosingKey, Column, Columns, KeySettings, Keymap, Keystroke, LabelsKey,
         OverlayKey, PickedKey, PlayingKey, ReplayingKey, SettingsKey, SolvingKey, hit, is_code,
@@ -1459,6 +1628,79 @@ mod tests {
         let f = Keystroke::Char('f');
         let saved = Columns([Column::Custom(vec![(LabelsKey::Close, f)]), Column::None]);
         assert_eq!(Keymap::new(&saved).label(LabelsKey::Back), "");
+    }
+
+    #[test]
+    fn a_taken_key_swaps() {
+        let mut columns = Columns::<PlayingKey>::default();
+        let note = columns.set_key(PlayingKey::Solve, 0, Some(Char('u')));
+        assert_eq!(
+            note,
+            Ok(Some("U was Undo's key, so Undo now has Z.".into()))
+        );
+        let keymap = Keymap::new(&columns);
+        assert_eq!(keymap.label(PlayingKey::Solve), "U");
+        assert_eq!(keymap.label(PlayingKey::Undo), "Z");
+        assert!(matches!(columns.0[0], Column::Custom(_)));
+        assert_eq!(columns.0[1], Column::Preset("vim".into()));
+
+        // The action's own other key moves over.
+        let up = PlayingKey::Move(Direction::Up);
+        let note = columns.set_key(up, 0, Some(Char('k')));
+        assert_eq!(note, Ok(Some("K moved here from key 2.".into())));
+        assert_eq!(Keymap::new(&columns).label(up), "K/↑");
+    }
+
+    #[test]
+    fn keys_clear_but_ways_out_keep_one() {
+        let mut columns = Columns::<PlayingKey>::default();
+        assert_eq!(columns.set_key(PlayingKey::Undo, 0, None), Ok(None));
+        assert_eq!(Keymap::new(&columns).label(PlayingKey::Undo), "");
+
+        let mut columns = Columns::<ReplayingKey>::default();
+        let refused = columns.set_key(ReplayingKey::Stop, 0, None);
+        assert_eq!(
+            refused,
+            Err("Stop is the way out here, so it keeps a key.".into())
+        );
+        assert_eq!(columns, Columns::default());
+    }
+
+    #[test]
+    fn keys_that_cant_be_bound_are_refused() {
+        let mut labels = Columns::<LabelsKey>::default();
+        assert!(
+            labels
+                .set_key(LabelsKey::Close, 1, Some(Char('a')))
+                .is_err()
+        );
+
+        let mut page = Columns::<SettingsKey>::default();
+        let enter = Some(Code(KeyCode::Enter));
+        let refused = page.set_key(SettingsKey::Clear, 1, enter);
+        assert_eq!(refused, Err("Enter is a fixed key of the page.".into()));
+        assert!(page.set_key(SettingsKey::Clear, 0, None).is_err());
+    }
+
+    #[test]
+    fn presets_cycle_without_the_other_columns() {
+        let columns = Columns::<PlayingKey>::default();
+        // Key 1 has standard, so key 2 only has vim and none.
+        assert_eq!(columns.next_choice(1, 1), Column::None);
+        assert_eq!(columns.next_choice(1, 2), Column::Preset("vim".into()));
+        assert_eq!(columns.next_choice(0, 1), Column::None);
+    }
+
+    #[test]
+    fn a_chosen_preset_takes_its_keys_from_the_other_column() {
+        let mut columns = Columns::<SolvingKey>::default();
+        let note = columns.choose(0, Column::Preset("solve key".into()));
+        assert_eq!(note, Ok(Some("Key 2 gave up Z.".into())));
+        assert_eq!(Keymap::new(&columns).label(SolvingKey::Cancel), "Z");
+
+        let mut columns = Columns::<ReplayingKey>::default();
+        let refused = columns.choose(0, Column::None);
+        assert!(refused.is_err());
     }
 
     #[test]

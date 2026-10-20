@@ -188,12 +188,12 @@ pub fn update_chooser(
 }
 
 /// Rows kept in view above and below the cursor, like vim's `scrolloff`.
-const SCROLL_MARGIN: usize = 3;
+pub const SCROLL_MARGIN: usize = 3;
 
 /// The first row in view once the cursor moved: scrolls as little as
 /// possible while keeping `SCROLL_MARGIN` rows around the cursor, except at
 /// the ends of the list.
-fn scroll_for(cursor: usize, scroll: usize, visible: usize, len: usize) -> usize {
+pub fn scroll_for(cursor: usize, scroll: usize, visible: usize, len: usize) -> usize {
     // Short lists get a smaller margin, so the cursor always fits.
     let margin = SCROLL_MARGIN.min(visible.saturating_sub(1) / 2);
     let lowest = (cursor + margin + 1).saturating_sub(visible);
