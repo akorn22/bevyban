@@ -252,7 +252,7 @@ mod tests {
 ",
         )
         .unwrap()[0]
-            .to_solver_level();
+            .to_level();
         let level = StaticLevel(level);
         let picked = PickedBox::new(&level, state, Pos(10), PickedWith::Mouse);
         assert_eq!(

@@ -474,7 +474,7 @@ mod tests {
 
     /// Up to `limit` solvable states of the level, in breadth-first order.
     fn reachable_states(level: &LevelIR, limit: usize) -> (Expander, Vec<State>) {
-        let (level, start) = level.to_solver_level();
+        let (level, start) = level.to_level();
         let mut expander = Expander::new(Arc::new(LevelData::new(&level)));
         let mut fresh = MinMatching::new(expander.shared_data());
 

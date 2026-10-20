@@ -174,7 +174,8 @@ impl Neg for Direction {
 }
 
 impl LevelIR {
-    pub fn to_solver_level(&self) -> (StaticLevel, MoveState) {
+    /// The level's walls and goals, and its start position.
+    pub fn to_level(&self) -> (StaticLevel, MoveState) {
         let mut static_lvl = StaticLevel::new(self.width, self.height);
         let mut boxes = FixedBitSet::with_capacity(self.width * self.height);
         let mut player = Pos(0);

@@ -4,7 +4,7 @@ use bevyban_core::{LevelIR, MoveState, StaticLevel, parse_sok};
 
 /// The first level of `xsb`.
 pub(crate) fn level(xsb: &str) -> (StaticLevel, MoveState) {
-    parse_sok(xsb).unwrap()[0].to_solver_level()
+    parse_sok(xsb).unwrap()[0].to_level()
 }
 
 /// The levels of `file` in the game's level folder.

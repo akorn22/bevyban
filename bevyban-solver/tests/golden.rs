@@ -31,7 +31,7 @@ fn microban_matches_golden_stats() {
     .unwrap();
 
     for (i, expected) in MICROBAN.iter().enumerate() {
-        let (level, start) = levels[i].to_solver_level();
+        let (level, start) = levels[i].to_level();
         let mut solver = SolverConfig::Bfs(BfsConfig::new(&level)).create();
         let result = solver.solve(&start, &SearchLimits::default(), &mut NoopReporter);
         let (moves, pushes) = validate_solution(&level, &start, result.solution().expect("solved"))
@@ -64,7 +64,7 @@ fn xsokoban_matches_golden_stats() {
     .unwrap();
 
     for (i, expected) in XSOKOBAN.iter().enumerate() {
-        let (level, start) = levels[i].to_solver_level();
+        let (level, start) = levels[i].to_level();
         let mut solver = SolverConfig::Bfs(BfsConfig::new(&level)).create();
         let result = solver.solve(&start, &SearchLimits::default(), &mut NoopReporter);
         let (moves, pushes) = validate_solution(&level, &start, result.solution().expect("solved"))
@@ -98,7 +98,7 @@ fn assert_astar_push_optimal(file: &str, golden: &[Golden]) {
     for heuristic in HeuristicKind::ALL {
         for (tunnels, corrals) in [(false, false), (true, false), (false, true), (true, true)] {
             for (i, &(_, bfs_pushes, ..)) in golden.iter().enumerate() {
-                let (level, start) = levels[i].to_solver_level();
+                let (level, start) = levels[i].to_level();
                 let config = AStarConfig::new(&level)
                     .with_heuristic(heuristic)
                     .with_tunnels(tunnels)
@@ -144,7 +144,7 @@ fn microban_corrals_keep_push_counts() {
 
     let mut compared = 0;
     for (i, level) in levels.iter().enumerate() {
-        let (level, start) = level.to_solver_level();
+        let (level, start) = level.to_level();
         let pushes = |corrals| {
             let config = AStarConfig::new(&level).with_corrals(corrals);
             let result =
@@ -174,7 +174,7 @@ fn astar_is_the_same_with_any_number_of_threads() {
     .unwrap();
 
     for i in (0..MICROBAN.len()).chain([138]) {
-        let (level, start) = levels[i].to_solver_level();
+        let (level, start) = levels[i].to_level();
         let run = |threads: usize| {
             let config = AStarConfig::new(&level)
                 .with_threads(std::num::NonZeroUsize::new(threads).unwrap());

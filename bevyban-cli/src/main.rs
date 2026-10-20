@@ -163,7 +163,7 @@ fn main() {
 
     for level_number in levels {
         let index = level_number - 1;
-        let (level, init) = pack[index].to_solver_level();
+        let (level, init) = pack[index].to_level();
 
         eprintln!("Solving level {level_number}/{}...", pack.len());
 

@@ -320,7 +320,7 @@ mod tests {
 ",
         )
         .unwrap()[0]
-            .to_solver_level();
+            .to_level();
         (StaticLevel(level), state)
     }
 

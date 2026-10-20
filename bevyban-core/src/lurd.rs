@@ -102,7 +102,7 @@ mod tests {
     use crate::state::{Direction, MoveState, StaticLevel};
 
     fn level(xsb: &str) -> (StaticLevel, MoveState) {
-        parse_sok(xsb).unwrap()[0].to_solver_level()
+        parse_sok(xsb).unwrap()[0].to_level()
     }
 
     /// The demo levels and solutions of the SOK format description.

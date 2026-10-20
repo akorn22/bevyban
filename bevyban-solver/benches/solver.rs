@@ -117,7 +117,7 @@ fn load_level(pack: Pack, level: usize) -> (StaticLevel, MoveState) {
     )
     .expect("The file should parse");
 
-    levels[level - 1].to_solver_level()
+    levels[level - 1].to_level()
 }
 
 type CreateSolver = Box<dyn Fn(&StaticLevel) -> Box<dyn SokobanSolver>>;

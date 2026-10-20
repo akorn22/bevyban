@@ -12,7 +12,7 @@ fn big_level() -> (StaticLevel, MoveState) {
         &std::fs::read_to_string("../bevyban-game/assets/levels/XSokoban_90.xsb").unwrap(),
     )
     .unwrap();
-    levels[0].to_solver_level()
+    levels[0].to_level()
 }
 
 fn configs(level: &StaticLevel) -> [SolverConfig<'_>; 2] {

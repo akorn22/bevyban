@@ -157,7 +157,7 @@ mod tests {
         let mut deadlocks = 0;
 
         for level in levels {
-            let (level, start) = level.to_solver_level();
+            let (level, start) = level.to_level();
             let mut expander = Expander::<TUNNELS>::new(Arc::new(LevelData::new(&level)));
             let mut heuristic = H::new(expander.shared_data());
             let mut fresh = H::new(expander.shared_data());

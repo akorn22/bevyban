@@ -419,7 +419,7 @@ mod tests {
     use std::collections::BinaryHeap;
 
     fn level(xsb: &str) -> (StaticLevel, MoveState) {
-        parse_sok(xsb).unwrap()[0].to_solver_level()
+        parse_sok(xsb).unwrap()[0].to_level()
     }
 
     /// Plays `path`, returning the end state and its `(pushes, moves)`.
