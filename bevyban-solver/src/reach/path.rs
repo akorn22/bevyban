@@ -12,7 +12,7 @@ pub(crate) struct PlayerPathfinder {
     parent: Vec<Pos>,
     parent_dir: Vec<Direction>,
     visited: Stamps,
-    /// Moves from the start, for cells marked in `visited` by `distances`.
+    /// Moves from the start, for cells marked in `visited`.
     distance: Vec<u32>,
 
     path: Vec<Direction>,
@@ -41,66 +41,46 @@ impl PlayerPathfinder {
     ) -> Option<PlayerPath<'_>> {
         self.path.clear();
 
-        if start == goal {
-            return Some(PlayerPath {
-                path: &self.path,
-                index: 0,
-            });
-        }
-
-        self.visited.next();
-
-        self.queue.clear();
-        self.queue.push(start);
-        self.visited.mark(start.0);
-
-        let mut head = 0;
-
-        while head < self.queue.len() {
-            let pos = self.queue[head];
-            head += 1;
-
-            for dir in Direction::DIRS {
-                let Some(next) = map.neighbour(pos, dir) else {
-                    continue;
-                };
-
-                if self.visited.is_marked(next.0) {
-                    continue;
-                }
-
-                if map.walls.contains(next.0) || boxes.contains(next.0) {
-                    continue;
-                }
-
-                self.visited.mark(next.0);
-                self.parent[next.0] = pos;
-                self.parent_dir[next.0] = dir;
-
-                if next == goal {
-                    self.build_path(start, goal);
-
-                    return Some(PlayerPath {
-                        path: &self.path,
-                        index: 0,
-                    });
-                }
-
-                self.queue.push(next);
+        if start != goal {
+            if !self.search(map, boxes, start, Some(goal)) {
+                return None;
             }
+            self.build_path(start, goal);
         }
 
-        None
+        Some(PlayerPath {
+            path: &self.path,
+            index: 0,
+        })
     }
 
     /// Walking distances from `start` to every cell the player can reach with
-    /// the boxes fixed, by the same breadth-first search as `find`.
+    /// the boxes fixed.
     pub(crate) fn distances(
         &mut self,
         map: &StaticLevel,
         boxes: &FixedBitSet,
         start: Pos,
     ) -> Distances<'_> {
+        self.search(map, boxes, start, None);
+
+        Distances {
+            distance: &self.distance,
+            visited: &self.visited,
+        }
+    }
+
+    /// Breadth-first search from `start` over the cells the player can walk
+    /// to with the boxes fixed, recording for each cell its distance and the
+    /// step that reached it. Stops once it reaches `goal`, and returns
+    /// whether it did.
+    fn search(
+        &mut self,
+        map: &StaticLevel,
+        boxes: &FixedBitSet,
+        start: Pos,
+        goal: Option<Pos>,
+    ) -> bool {
         self.visited.next();
 
         self.queue.clear();
@@ -127,15 +107,19 @@ impl PlayerPathfinder {
                 }
 
                 self.visited.mark(next.0);
+                self.parent[next.0] = pos;
+                self.parent_dir[next.0] = dir;
                 self.distance[next.0] = self.distance[pos.0] + 1;
+
+                if Some(next) == goal {
+                    return true;
+                }
+
                 self.queue.push(next);
             }
         }
 
-        Distances {
-            distance: &self.distance,
-            visited: &self.visited,
-        }
+        false
     }
 
     fn build_path(&mut self, start: Pos, goal: Pos) {
