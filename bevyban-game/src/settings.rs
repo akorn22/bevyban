@@ -3,6 +3,7 @@
 //! happens (a key in the game or, later, the settings page).
 //! see: https://github.com/ron-rs/ron
 
+use crate::keymap::KeySettings;
 use crate::replay::{ReplaySpeed, ReplaySteps};
 use crate::solving::SolverSettings;
 use bevy::prelude::*;
@@ -19,11 +20,13 @@ impl Plugin for SettingsPlugin {
             solver,
             replay_speed,
             replay_steps,
+            keys,
         } = path().map(|path| load(&path)).unwrap_or_default();
 
         app.insert_resource(solver)
             .insert_resource(replay_speed)
             .insert_resource(replay_steps)
+            .insert_resource(keys)
             .add_systems(Last, save.run_if(changed));
     }
 }
@@ -36,6 +39,7 @@ struct SettingsFile {
     solver: SolverSettings,
     replay_speed: ReplaySpeed,
     replay_steps: ReplaySteps,
+    keys: KeySettings,
 }
 
 /// Where the settings live, e.g. `~/.config/bevyban/settings.ron`, if the
@@ -78,17 +82,20 @@ fn changed(
     solver: Res<SolverSettings>,
     replay_speed: Res<ReplaySpeed>,
     replay_steps: Res<ReplaySteps>,
+    keys: Res<KeySettings>,
 ) -> bool {
     let changed = |added: bool, changed: bool| changed && !added;
     changed(solver.is_added(), solver.is_changed())
         || changed(replay_speed.is_added(), replay_speed.is_changed())
         || changed(replay_steps.is_added(), replay_steps.is_changed())
+        || changed(keys.is_added(), keys.is_changed())
 }
 
 fn save(
     solver: Res<SolverSettings>,
     replay_speed: Res<ReplaySpeed>,
     replay_steps: Res<ReplaySteps>,
+    keys: Res<KeySettings>,
 ) {
     let Some(path) = path() else {
         return;
@@ -97,6 +104,7 @@ fn save(
         solver: *solver,
         replay_speed: *replay_speed,
         replay_steps: *replay_steps,
+        keys: keys.clone(),
     };
     if let Err(error) = write(&path, &settings) {
         warn!("Can't save the settings to {}: {error}", path.display());
@@ -119,6 +127,7 @@ fn write(path: &Path, settings: &SettingsFile) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::SettingsFile;
+    use crate::keymap::{ARROWS, KeySettings};
     use crate::replay::{ReplaySpeed, ReplaySteps};
     use crate::solving::{SolverKind, SolverSettings};
     use bevyban_solver::solver::HeuristicKind;
@@ -126,7 +135,7 @@ mod tests {
 
     #[test]
     fn settings_round_trip() {
-        let settings = SettingsFile {
+        let mut settings = SettingsFile {
             solver: SolverSettings {
                 solver: SolverKind::Bfs,
                 heuristic: HeuristicKind::SimpleLowerBound,
@@ -136,7 +145,9 @@ mod tests {
             },
             replay_speed: ReplaySpeed::from(50),
             replay_steps: ReplaySteps::PushesOnly,
+            keys: KeySettings::default(),
         };
+        settings.keys.apply(&ARROWS, 1);
         let text = ron::to_string(&settings).unwrap();
         assert_eq!(ron::from_str::<SettingsFile>(&text).unwrap(), settings);
     }

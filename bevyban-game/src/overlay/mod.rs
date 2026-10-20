@@ -93,7 +93,7 @@ impl Plugin for OverlayPlugin {
 }
 
 /// Something the solver knows that the overlay can draw.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Layer {
     DeadSquares,
     FrozenBoxes,
