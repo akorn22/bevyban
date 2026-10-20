@@ -7,6 +7,9 @@ use super::{ChooserTitle, Selection, box_count, font, highlighted, level_title};
 use crate::hud::{CURSOR_COLOR, HINT_COLOR, SEPARATOR, SMALL_FONT_SIZE};
 use crate::level::{LevelPack, LevelPacks};
 use crate::mode::{List, Mode};
+use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
+use bevy::picking::events::PointerPress;
+use bevy::picking::pointer::PointerButton;
 use bevy::prelude::*;
 use bevyban_core::LevelIR;
 
@@ -19,6 +22,23 @@ pub struct ChooserList;
 /// The `n`th row in view.
 #[derive(Component)]
 pub struct ChooserRow(usize);
+
+/// The row in view the left button was last pressed on, for
+/// `chooser_input`, which takes it.
+#[derive(Resource, Debug, Default)]
+pub struct ClickedRow(pub Option<usize>);
+
+/// Whole rows to move for a turn of the mouse wheel, keeping what's left of
+/// a row in `rest` for the next turn. Turning down moves down.
+pub fn wheel_rows(rest: &mut f32, wheel: &MouseWheel) -> isize {
+    *rest -= match wheel.unit {
+        MouseScrollUnit::Line => wheel.y,
+        MouseScrollUnit::Pixel => wheel.y / ROW_HEIGHT,
+    };
+    let rows = rest.trunc();
+    *rest -= rows;
+    rows as isize
+}
 
 /// The text of a row's cell.
 #[derive(Component)]
@@ -55,6 +75,14 @@ fn spawn_row(list: &mut ChildSpawnerCommands, row: usize) {
         BackgroundColor(Color::NONE),
         ChooserRow(row),
     ))
+    // Clicks on the cells bubble up to the row.
+    .observe(
+        move |press: On<PointerPress>, mut clicked: ResMut<ClickedRow>| {
+            if press.button == PointerButton::Primary {
+                clicked.0 = Some(row);
+            }
+        },
+    )
     .with_children(|cells| {
         for (column, width, color) in columns {
             let name = matches!(column, Column::Name);
@@ -231,7 +259,32 @@ fn level_cell(column: Column, index: usize, level: &LevelIR) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::scroll_for;
+    use super::{ROW_HEIGHT, scroll_for, wheel_rows};
+    use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
+    use bevy::input::touch::TouchPhase;
+    use bevy::prelude::Entity;
+
+    fn turn(unit: MouseScrollUnit, y: f32) -> MouseWheel {
+        MouseWheel {
+            unit,
+            x: 0.0,
+            y,
+            window: Entity::PLACEHOLDER,
+            phase: TouchPhase::Moved,
+        }
+    }
+
+    #[test]
+    fn the_wheel_moves_whole_rows() {
+        let mut rest = 0.0;
+        // A notch down is a row down.
+        assert_eq!(wheel_rows(&mut rest, &turn(MouseScrollUnit::Line, -1.0)), 1);
+        assert_eq!(wheel_rows(&mut rest, &turn(MouseScrollUnit::Line, 2.0)), -2);
+        // Touchpads send pixels: half a row waits for the other half.
+        let half = turn(MouseScrollUnit::Pixel, -ROW_HEIGHT / 2.0);
+        assert_eq!(wheel_rows(&mut rest, &half), 0);
+        assert_eq!(wheel_rows(&mut rest, &half), 1);
+    }
 
     #[test]
     fn scrolling_keeps_rows_around_the_cursor() {

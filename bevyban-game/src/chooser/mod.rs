@@ -12,10 +12,11 @@ use crate::hud::{
 use crate::keymap::{ChoosingKey, Keymap, Keys};
 use crate::level::{CurrentLevel, LevelPack, LevelPacks, LoadLevel, load_level};
 use crate::mode::{Choosing, List, Mode};
+use bevy::input::mouse::MouseWheel;
 use bevy::prelude::*;
 use bevyban_core::LevelIR;
 use bevyban_core::level::{Occupant, Tile};
-use list::{ChooserList, update_chooser};
+use list::{ChooserList, ClickedRow, update_chooser, wheel_rows};
 use preview::{PreviewArea, PreviewCaption, update_preview};
 
 pub struct ChooserPlugin;
@@ -24,6 +25,7 @@ impl Plugin for ChooserPlugin {
     fn build(&self, app: &mut App) {
         app.add_computed_state::<Choosing>()
             .init_resource::<Selection>()
+            .init_resource::<ClickedRow>()
             .add_systems(OnEnter(Choosing), spawn_chooser)
             .add_systems(
                 Update,
@@ -286,20 +288,39 @@ pub fn chooser_input(
     packs: Res<LevelPacks>,
     assets: Res<Assets<LevelPack>>,
     current: Option<Res<CurrentLevel>>,
+    mouse: (
+        Res<ButtonInput<MouseButton>>,
+        ResMut<ClickedRow>,
+        MessageReader<MouseWheel>,
+        Local<f32>,
+    ),
     mut commands: Commands,
 ) {
     let Mode::Choosing(shown) = *mode.get() else {
         return;
     };
+    let (buttons, mut clicked, mut wheel, mut wheel_rest) = mouse;
     // Presses from before the overlay opened or the list changed are still
-    // queued, e.g. the arrow that last moved the player.
+    // queued, e.g. the arrow that last moved the player, and so are clicks.
     let presses = keys.presses();
-    let presses = if mode.is_changed() {
-        Vec::new()
+    let clicked_row = clicked.0.take();
+    let turned: isize = wheel
+        .read()
+        .map(|turn| wheel_rows(&mut wheel_rest, turn))
+        .sum();
+    let (presses, clicked_row, turned, back) = if mode.is_changed() {
+        (Vec::new(), None, 0, false)
     } else {
-        presses
+        // The right button goes back, from the levels to the packs and from
+        // the packs out of the overlay.
+        let back = buttons.just_pressed(MouseButton::Right);
+        (presses, clicked_row, turned, back)
     };
     let pressed = |action| presses.contains(&action);
+    if back && shown == List::Packs {
+        next_mode.set(Mode::Playing);
+        return;
+    }
 
     // Esc and Backspace first undo a typed number.
     if pressed(ChoosingKey::Close) {
@@ -324,6 +345,7 @@ pub fn chooser_input(
     };
     let page = selection.visible.max(1);
 
+    let scroll = selection.scroll;
     let Selection {
         pack, level, go_to, ..
     } = &mut *selection;
@@ -351,10 +373,25 @@ pub fn chooser_input(
     if let Some(n) = *go_to {
         *cursor = n - 1;
     }
+    if turned != 0 {
+        *go_to = None;
+        *cursor = cursor.saturating_add_signed(turned);
+    }
+    // A click highlights its row; a click on the highlighted row opens or
+    // plays it, like Enter.
+    let mut chosen = false;
+    if let Some(row) = clicked_row {
+        let index = scroll + row;
+        if index < len {
+            *go_to = None;
+            chosen = index == *cursor;
+            *cursor = index;
+        }
+    }
     *cursor = (*cursor).min(len.saturating_sub(1));
 
     match shown {
-        List::Packs if pressed(ChoosingKey::Open) || pressed(ChoosingKey::Levels) => {
+        List::Packs if pressed(ChoosingKey::Open) || pressed(ChoosingKey::Levels) || chosen => {
             // Back in the current pack, start at the current level.
             selection.level = match current.as_deref() {
                 Some(current) if current.pack == selection.pack => current.level,
@@ -363,10 +400,10 @@ pub fn chooser_input(
             next_mode.set(selection.switch(List::Levels));
         }
         // Backspace with a typed number only removed a digit.
-        List::Levels if pressed(ChoosingKey::Packs) || (backspace && !had_go_to) => {
+        List::Levels if pressed(ChoosingKey::Packs) || (backspace && !had_go_to) || back => {
             next_mode.set(selection.switch(List::Packs));
         }
-        List::Levels if pressed(ChoosingKey::Play) && len > 0 => {
+        List::Levels if (pressed(ChoosingKey::Play) || chosen) && len > 0 => {
             commands.insert_resource(LoadLevel {
                 pack: selection.pack,
                 level: selection.level,
