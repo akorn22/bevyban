@@ -1,3 +1,5 @@
+use bevyban_core::Pos;
+
 /// Per-cell visited markers that can be cleared in O(1).
 ///
 /// A cell counts as marked when its stamp equals the current generation, so
@@ -31,30 +33,31 @@ impl Stamps {
     }
 
     #[inline]
-    pub(crate) fn mark(&mut self, cell: usize) {
-        self.marks[cell] = self.current;
+    pub(crate) fn mark(&mut self, cell: Pos) {
+        self.marks[cell.0] = self.current;
     }
 
     #[inline]
-    pub(crate) fn is_marked(&self, cell: usize) -> bool {
-        self.marks[cell] == self.current
+    pub(crate) fn is_marked(&self, cell: Pos) -> bool {
+        self.marks[cell.0] == self.current
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::Stamps;
+    use bevyban_core::Pos;
 
     #[test]
     fn next_unmarks_everything() {
         let mut stamps = Stamps::new(4);
         stamps.next();
-        stamps.mark(1);
-        assert!(stamps.is_marked(1));
-        assert!(!stamps.is_marked(0));
+        stamps.mark(Pos(1));
+        assert!(stamps.is_marked(Pos(1)));
+        assert!(!stamps.is_marked(Pos(0)));
 
         stamps.next();
-        assert!(!stamps.is_marked(1));
+        assert!(!stamps.is_marked(Pos(1)));
     }
 
     #[test]
@@ -62,18 +65,18 @@ mod tests {
         let mut stamps = Stamps::new(2);
         // Generation 1 marks cell 0.
         stamps.next();
-        stamps.mark(0);
+        stamps.mark(Pos(0));
 
         // Jump to the last generation before the wrap.
         stamps.current = u32::MAX;
-        stamps.mark(1);
-        assert!(stamps.is_marked(1));
+        stamps.mark(Pos(1));
+        assert!(stamps.is_marked(Pos(1)));
 
         // Wrapping skips 0 and lands on 1 again; without the clear,
         // cell 0 would look marked.
         stamps.next();
         assert_eq!(stamps.current, 1);
-        assert!(!stamps.is_marked(0));
-        assert!(!stamps.is_marked(1));
+        assert!(!stamps.is_marked(Pos(0)));
+        assert!(!stamps.is_marked(Pos(1)));
     }
 }

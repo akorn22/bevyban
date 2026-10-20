@@ -335,8 +335,9 @@ impl BoxPacking {
     }
 
     /// The cells of a box set packed by `pack`, in increasing order.
-    fn unpack<'a>(&'a self, packed: &'a [u64]) -> impl Iterator<Item = usize> + 'a {
-        self.bits(packed).map(|bit| usize::from(self.cell[bit]))
+    fn unpack<'a>(&'a self, packed: &'a [u64]) -> impl Iterator<Item = Pos> + 'a {
+        self.bits(packed)
+            .map(|bit| Pos(usize::from(self.cell[bit])))
     }
 
     /// The set bit numbers of a packed box set, in increasing order.

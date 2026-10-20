@@ -15,24 +15,24 @@ pub(crate) const UNREACHABLE: u32 = u32::MAX;
 /// see: http://sokobano.de/wiki/index.php?title=How_to_detect_deadlocks#Detecting_simple_deadlocks
 /// see: http://sokobano.de/wiki/index.php?title=Solver#Simple_Lower_Bound
 pub(crate) fn compute_goal_distances(map: &StaticLevel) -> Vec<u32> {
-    pull_distances(map, map.goals.ones())
+    pull_distances(map, map.goals.ones().map(Pos))
 }
 
 /// Like `compute_goal_distances`, but only towards `goal`.
-pub(crate) fn compute_distances_to(map: &StaticLevel, goal: usize) -> Vec<u32> {
+pub(crate) fn compute_distances_to(map: &StaticLevel, goal: Pos) -> Vec<u32> {
     pull_distances(map, [goal])
 }
 
 /// Pushes from each cell to the nearest of `targets`, found by pulling boxes
 /// backwards from all of them at once (a multi-source BFS).
-fn pull_distances(map: &StaticLevel, targets: impl IntoIterator<Item = usize>) -> Vec<u32> {
+fn pull_distances(map: &StaticLevel, targets: impl IntoIterator<Item = Pos>) -> Vec<u32> {
     let size = map.width * map.height;
 
     let mut distances = vec![UNREACHABLE; size];
     let mut queue = VecDeque::new();
 
     for target in targets {
-        distances[target] = 0;
+        distances[target.0] = 0;
         queue.push_back(target);
     }
 
@@ -40,7 +40,7 @@ fn pull_distances(map: &StaticLevel, targets: impl IntoIterator<Item = usize>) -
         for dir in Direction::DIRS {
             // A push in `dir` ends on `box_pos` from one cell back, with the
             // player one cell further back.
-            let Some(box_from) = map.neighbour(Pos(box_pos), -dir) else {
+            let Some(box_from) = map.neighbour(box_pos, -dir) else {
                 continue;
             };
 
@@ -53,8 +53,8 @@ fn pull_distances(map: &StaticLevel, targets: impl IntoIterator<Item = usize>) -
             }
 
             if distances[box_from.0] == UNREACHABLE {
-                distances[box_from.0] = distances[box_pos] + 1;
-                queue.push_back(box_from.0);
+                distances[box_from.0] = distances[box_pos.0] + 1;
+                queue.push_back(box_from);
             }
         }
     }

@@ -25,7 +25,7 @@ pub(crate) struct MinMatching {
     distance: Vec<u32>,
     /// Cells of the last expanded state's boxes, one per row. A row keeps its
     /// cell until that box moves, so the matching can be carried over.
-    boxes: Vec<usize>,
+    boxes: Vec<Pos>,
     /// `row_of_cell[cell]`: the row of the box on `cell`, for cells in `boxes`.
     row_of_cell: Vec<usize>,
     /// The boxes of `boxes` as a set, to diff against the next expanded state.
@@ -34,7 +34,7 @@ pub(crate) struct MinMatching {
     /// are being estimated, and the starting point for the next one.
     parent: Hungarian,
     /// Cells of the evaluated state's boxes, one per row.
-    evaluated_boxes: Vec<usize>,
+    evaluated_boxes: Vec<Pos>,
     /// Matching of the evaluated state or successor.
     work: Hungarian,
 }
@@ -43,9 +43,9 @@ pub(crate) struct MinMatching {
 fn pair_cost<'a>(
     distance: &'a [u32],
     goals: usize,
-    boxes: &'a [usize],
+    boxes: &'a [Pos],
 ) -> impl Fn(usize, usize) -> i64 + 'a {
-    move |b, g| match distance[boxes[b] * goals + g] {
+    move |b, g| match distance[boxes[b].0 * goals + g] {
         UNREACHABLE => NO_PATH,
         d => i64::from(d),
     }
@@ -64,7 +64,7 @@ impl Heuristic for MinMatching {
         let per_goal: Vec<Vec<u32>> = level
             .goals
             .ones()
-            .map(|goal| compute_distances_to(level, goal))
+            .map(|goal| compute_distances_to(level, Pos(goal)))
             .collect();
         let goals = per_goal.len();
 
@@ -90,7 +90,7 @@ impl Heuristic for MinMatching {
 
     fn evaluate(&mut self, state: &State) -> Option<u32> {
         self.evaluated_boxes.clear();
-        self.evaluated_boxes.extend(state.boxes().ones());
+        self.evaluated_boxes.extend(state.boxes().ones().map(Pos));
         if self.evaluated_boxes.len() > self.goals {
             return None;
         }
@@ -130,7 +130,7 @@ impl Heuristic for MinMatching {
     fn warm_start(&mut self, snapshot: &MatchingSnapshot) {
         self.boxes.clone_from(&snapshot.boxes);
         for (row, &cell) in self.boxes.iter().enumerate() {
-            self.row_of_cell[cell] = row;
+            self.row_of_cell[cell.0] = row;
         }
         self.solved_boxes.clone_from(&snapshot.solved_boxes);
         self.parent.copy_solution(&snapshot.parent);
@@ -141,10 +141,10 @@ impl MinMatching {
     /// The goal of each box in the matching of the last state `evaluate`
     /// found an estimate for, as `(box cell, goal column, pushes)`. Goal
     /// columns count the level's goals in cell order.
-    pub(crate) fn assignment(&self) -> impl Iterator<Item = (usize, usize, u32)> + '_ {
+    pub(crate) fn assignment(&self) -> impl Iterator<Item = (Pos, usize, u32)> + '_ {
         self.evaluated_boxes.iter().enumerate().map(|(row, &cell)| {
             let goal = self.work.col_of(row + 1) - 1;
-            (cell, goal, self.distance[cell * self.goals + goal])
+            (cell, goal, self.distance[cell.0 * self.goals + goal])
         })
     }
 }
@@ -153,7 +153,7 @@ impl MinMatching {
 /// the Hungarian potentials and assignment.
 #[derive(Default)]
 pub(crate) struct MatchingSnapshot {
-    boxes: Vec<usize>,
+    boxes: Vec<Pos>,
     solved_boxes: FixedBitSet,
     parent: Hungarian,
 }
@@ -162,9 +162,9 @@ impl MinMatching {
     /// Solves the matching of `boxes` from scratch into `parent`.
     fn solve_parent(&mut self, boxes: &FixedBitSet) -> i64 {
         self.boxes.clear();
-        self.boxes.extend(boxes.ones());
+        self.boxes.extend(boxes.ones().map(Pos));
         for (row, &cell) in self.boxes.iter().enumerate() {
-            self.row_of_cell[cell] = row;
+            self.row_of_cell[cell.0] = row;
         }
 
         let cost = pair_cost(&self.distance, self.goals, &self.boxes);
@@ -181,7 +181,7 @@ impl MinMatching {
         let arrived = boxes.difference(&self.solved_boxes);
         for (old, new) in gone.zip(arrived) {
             let row = self.row_of_cell[old];
-            self.boxes[row] = new;
+            self.boxes[row] = Pos(new);
             self.row_of_cell[new] = row;
 
             let cost = pair_cost(&self.distance, self.goals, &self.boxes);
@@ -215,7 +215,7 @@ impl SuccessorHeuristic for MatchingSuccessors<'_> {
         let goals = *goals;
 
         let row = row_of_cell[successor.box_from.0];
-        debug_assert_eq!(boxes[row], successor.box_from.0);
+        debug_assert_eq!(boxes[row], successor.box_from);
 
         // Consistency keeps the successor's estimate at h - k or more after k
         // pushes, and the parent's assignment reaches h - k when the box got k
@@ -227,7 +227,7 @@ impl SuccessorHeuristic for MatchingSuccessors<'_> {
             return Some(self.h - pushes);
         }
 
-        boxes[row] = successor.box_to.0;
+        boxes[row] = successor.box_to;
 
         let total = {
             let cost = pair_cost(distance, goals, boxes);
@@ -240,7 +240,7 @@ impl SuccessorHeuristic for MatchingSuccessors<'_> {
             }
         };
 
-        boxes[row] = successor.box_from.0;
+        boxes[row] = successor.box_from;
         estimate(total)
     }
 }

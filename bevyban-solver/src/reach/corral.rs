@@ -2,7 +2,7 @@ use crate::level::LevelData;
 use crate::level::ring::{self, ORTHO};
 use crate::reach::Region;
 use crate::reach::stamps::Stamps;
-use bevyban_core::Direction;
+use bevyban_core::{Direction, Pos};
 use fixedbitset::FixedBitSet;
 
 /// Finds PI-corrals: areas the player can't reach whose boxes can only be
@@ -25,15 +25,15 @@ pub(crate) struct CorralFinder {
     pocket_of: Vec<u32>,
     /// Cells of every pocket, pocket after pocket: pocket `p` owns
     /// `pocket_cells[pocket_starts[p]..pocket_starts[p + 1]]`.
-    pocket_cells: Vec<usize>,
+    pocket_cells: Vec<Pos>,
     pocket_starts: Vec<usize>,
     /// Pockets of the corral being checked, as a list and per pocket.
     corral: Vec<u32>,
     in_corral: Vec<bool>,
     /// Boxes of the corral being checked, as marks and as cells.
     is_corral_box: Stamps,
-    corral_boxes: Vec<usize>,
-    stack: Vec<usize>,
+    corral_boxes: Vec<Pos>,
+    stack: Vec<Pos>,
 }
 
 /// Why a corral isn't a PI-corral yet.
@@ -71,7 +71,7 @@ impl CorralFinder {
         data: &LevelData,
         boxes: &FixedBitSet,
         region: &Region<'_>,
-    ) -> Option<&[usize]> {
+    ) -> Option<&[Pos]> {
         self.label_pockets(data, boxes, region);
 
         (0..self.pocket_count()).find(|&seed| self.grow_pi_corral(seed, data, boxes, region))?;
@@ -80,7 +80,7 @@ impl CorralFinder {
     }
 
     /// The cells of the PI-corral the last successful `find` returned.
-    pub(crate) fn cells(&self) -> impl Iterator<Item = usize> + '_ {
+    pub(crate) fn cells(&self) -> impl Iterator<Item = Pos> + '_ {
         self.corral
             .iter()
             .flat_map(|&pocket| self.pocket(pocket).iter().copied())
@@ -90,14 +90,14 @@ impl CorralFinder {
         u32::try_from(self.pocket_starts.len()).expect("fewer than u32::MAX pockets") - 1
     }
 
-    fn pocket(&self, pocket: u32) -> &[usize] {
+    fn pocket(&self, pocket: u32) -> &[Pos] {
         let pocket = pocket as usize;
         &self.pocket_cells[self.pocket_starts[pocket]..self.pocket_starts[pocket + 1]]
     }
 
     /// Whether `cell` is floor of the corral being checked.
-    fn in_corral(&self, cell: usize) -> bool {
-        self.labeled.is_marked(cell) && self.in_corral[self.pocket_of[cell] as usize]
+    fn in_corral(&self, cell: Pos) -> bool {
+        self.labeled.is_marked(cell) && self.in_corral[self.pocket_of[cell.0] as usize]
     }
 
     /// Labels every pocket next to a box. A pocket next to no box is sealed
@@ -109,13 +109,15 @@ impl CorralFinder {
         self.pocket_starts.clear();
         self.pocket_starts.push(0);
 
-        for b in boxes.ones() {
+        for b in boxes.ones().map(Pos) {
             let around = ring.around(b);
             for slot in ORTHO {
                 let Some(start) = around.get(slot) else {
                     continue;
                 };
-                if boxes.contains(start) || region.contains(start) || self.labeled.is_marked(start)
+                if boxes.contains(start.0)
+                    || region.contains(start)
+                    || self.labeled.is_marked(start)
                 {
                     continue;
                 }
@@ -126,14 +128,14 @@ impl CorralFinder {
                 self.labeled.mark(start);
                 self.stack.push(start);
                 while let Some(cell) = self.stack.pop() {
-                    self.pocket_of[cell] = pocket;
+                    self.pocket_of[cell.0] = pocket;
                     self.pocket_cells.push(cell);
                     let around = ring.around(cell);
                     for slot in ORTHO {
                         let Some(next) = around.get(slot) else {
                             continue;
                         };
-                        if !boxes.contains(next) && !self.labeled.is_marked(next) {
+                        if !boxes.contains(next.0) && !self.labeled.is_marked(next) {
                             self.labeled.mark(next);
                             self.stack.push(next);
                         }
@@ -177,11 +179,12 @@ impl CorralFinder {
         // Nothing to do if every corral box is on a goal and no goal inside
         // is empty (corral cells never hold a box).
         let goals = &data.level.goals;
-        self.corral_boxes.iter().any(|&b| !goals.contains(b))
-            || self
-                .corral
-                .iter()
-                .any(|&pocket| self.pocket(pocket).iter().any(|&cell| goals.contains(cell)))
+        self.corral_boxes.iter().any(|&b| !goals.contains(b.0))
+            || self.corral.iter().any(|&pocket| {
+                self.pocket(pocket)
+                    .iter()
+                    .any(|&cell| goals.contains(cell.0))
+            })
     }
 
     /// Marks the boxes next to the corral's cells and lists them.
@@ -199,7 +202,7 @@ impl CorralFinder {
                     let Some(next) = around.get(slot) else {
                         continue;
                     };
-                    if boxes.contains(next) && !self.is_corral_box.is_marked(next) {
+                    if boxes.contains(next.0) && !self.is_corral_box.is_marked(next) {
                         self.is_corral_box.mark(next);
                         self.corral_boxes.push(next);
                     }
@@ -235,7 +238,7 @@ impl CorralFinder {
                 if self.in_corral(player)
                     || self.is_corral_box.is_marked(player)
                     || self.is_corral_box.is_marked(to)
-                    || !data.goal_reachable.contains(to)
+                    || !data.goal_reachable.contains(to.0)
                 {
                     continue;
                 }
@@ -266,18 +269,18 @@ impl CorralFinder {
 
     /// A pocket outside the corral that `cell` is in or, for a box, that it
     /// borders. `None` for floor the player can reach, which no merge fixes.
-    fn pocket_to_merge(&self, data: &LevelData, boxes: &FixedBitSet, cell: usize) -> Option<u32> {
+    fn pocket_to_merge(&self, data: &LevelData, boxes: &FixedBitSet, cell: Pos) -> Option<u32> {
         if self.labeled.is_marked(cell) {
-            return Some(self.pocket_of[cell]);
+            return Some(self.pocket_of[cell.0]);
         }
-        if !boxes.contains(cell) {
+        if !boxes.contains(cell.0) {
             return None;
         }
         let around = data.ring.around(cell);
         ORTHO.into_iter().find_map(|slot| {
             let next = around.get(slot)?;
-            (self.labeled.is_marked(next) && !self.in_corral[self.pocket_of[next] as usize])
-                .then(|| self.pocket_of[next])
+            (self.labeled.is_marked(next) && !self.in_corral[self.pocket_of[next.0] as usize])
+                .then(|| self.pocket_of[next.0])
         })
     }
 }
@@ -288,7 +291,6 @@ mod tests {
     use crate::level::LevelData;
     use crate::reach::ScratchBuffer;
     use crate::test_helper::level;
-    use bevyban_core::Pos;
 
     /// The boxes of the level's PI-corral at its start, as (x, y).
     fn find(xsb: &str) -> Option<Vec<(usize, usize)>> {
@@ -299,7 +301,7 @@ mod tests {
 
         let mut finder = CorralFinder::new(data.size());
         let found = finder.find(&data, &start.boxes, &region)?;
-        Some(found.iter().map(|&cell| level.xy(Pos(cell))).collect())
+        Some(found.iter().map(|&cell| level.xy(cell)).collect())
     }
 
     #[test]

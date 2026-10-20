@@ -72,10 +72,10 @@ impl Ring {
 
     /// The neighbours of `cell`, looked up once for several slots.
     #[inline(always)]
-    pub(crate) fn around(&self, cell: usize) -> Around<'_> {
+    pub(crate) fn around(&self, cell: Pos) -> Around<'_> {
         Around {
-            free: self.static_free[cell],
-            idx: &self.idx[cell],
+            free: self.static_free[cell.0],
+            idx: &self.idx[cell.0],
         }
     }
 
@@ -105,8 +105,8 @@ impl Around<'_> {
     /// The neighbour in ring slot `slot`, or `None` if it is a wall or off
     /// the map.
     #[inline(always)]
-    pub(crate) fn get(self, slot: usize) -> Option<usize> {
-        (self.free & (1 << slot) != 0).then(|| self.idx[slot] as usize)
+    pub(crate) fn get(self, slot: usize) -> Option<Pos> {
+        (self.free & (1 << slot) != 0).then(|| Pos(self.idx[slot] as usize))
     }
 }
 

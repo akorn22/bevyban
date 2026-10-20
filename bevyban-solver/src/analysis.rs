@@ -88,11 +88,11 @@ impl Analysis {
         state
             .boxes
             .ones()
+            .map(Pos)
             .filter(|&cell| {
                 self.freeze
                     .check_for_deadlock(&self.data, &state.boxes, cell)
             })
-            .map(Pos)
             .collect()
     }
 
@@ -104,11 +104,9 @@ impl Analysis {
         let boxes = self
             .corral
             .find(&self.data, &state.boxes, &region)?
-            .iter()
-            .map(|&cell| Pos(cell))
-            .collect();
-        let mut cells: Vec<Pos> = self.corral.cells().map(Pos).collect();
-        cells.sort_unstable_by_key(|cell| cell.0);
+            .to_vec();
+        let mut cells: Vec<Pos> = self.corral.cells().collect();
+        cells.sort_unstable();
         Some(Corral { cells, boxes })
     }
 
@@ -121,7 +119,7 @@ impl Analysis {
             .matching
             .assignment()
             .map(|(cell, goal, pushes)| Pair {
-                box_at: Pos(cell),
+                box_at: cell,
                 goal: self.goals[goal],
                 pushes,
             })

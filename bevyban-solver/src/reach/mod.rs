@@ -11,7 +11,7 @@ use fixedbitset::FixedBitSet;
 pub(crate) struct ScratchBuffer {
     /// Reusable DFS stack for flood-fill reachability calculations.
     /// Capacity is retained between calculations to avoid repeated allocations.
-    stack: Vec<usize>,
+    stack: Vec<Pos>,
 
     /// Player region of the state currently being expanded.
     reachable: Stamps,
@@ -80,7 +80,7 @@ pub(crate) struct Region<'a> {
 
 impl Region<'_> {
     #[inline]
-    pub(crate) fn contains(&self, cell: usize) -> bool {
+    pub(crate) fn contains(&self, cell: Pos) -> bool {
         self.cells.is_marked(cell)
     }
 
@@ -95,7 +95,7 @@ impl Region<'_> {
 /// the player can reach, used as the region's identity.
 pub(crate) struct ToCanonical<'a> {
     ring: &'a Ring,
-    stack: &'a mut Vec<usize>,
+    stack: &'a mut Vec<Pos>,
     visited: &'a mut Stamps,
 }
 
@@ -119,7 +119,7 @@ impl ToCanonical<'_> {
             region.contains(cell)
         });
 
-        Pos(lowest.0.min(region.canonical.0))
+        lowest.min(region.canonical)
     }
 }
 
@@ -130,19 +130,19 @@ impl ToCanonical<'_> {
 #[inline(always)]
 fn flood_fill(
     ring: &Ring,
-    stack: &mut Vec<usize>,
+    stack: &mut Vec<Pos>,
     visited: &mut Stamps,
     boxes: &FixedBitSet,
     start: Pos,
-    skip: impl Fn(usize) -> bool,
+    skip: impl Fn(Pos) -> bool,
 ) -> Pos {
     visited.next();
 
     stack.clear();
-    stack.push(start.0);
-    visited.mark(start.0);
+    stack.push(start);
+    visited.mark(start);
 
-    let mut lowest = start.0;
+    let mut lowest = start;
 
     while let Some(pos) = stack.pop() {
         lowest = lowest.min(pos);
@@ -153,7 +153,7 @@ fn flood_fill(
                 continue;
             };
 
-            if boxes.contains(next) || skip(next) || visited.is_marked(next) {
+            if boxes.contains(next.0) || skip(next) || visited.is_marked(next) {
                 continue;
             }
 
@@ -162,5 +162,5 @@ fn flood_fill(
         }
     }
 
-    Pos(lowest)
+    lowest
 }

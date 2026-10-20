@@ -1,6 +1,6 @@
 use crate::level::LevelData;
 use crate::level::ring;
-use bevyban_core::Direction;
+use bevyban_core::{Direction, Pos};
 use fixedbitset::FixedBitSet;
 
 /// Detects freeze deadlocks: boxes that can never be pushed again because
@@ -22,7 +22,7 @@ use fixedbitset::FixedBitSet;
 #[derive(Default)]
 pub(crate) struct FreezeCheck {
     /// Boxes whose check is in progress.
-    path: Vec<usize>,
+    path: Vec<Pos>,
 }
 
 impl FreezeCheck {
@@ -32,7 +32,7 @@ impl FreezeCheck {
         &mut self,
         data: &LevelData,
         boxes: &FixedBitSet,
-        cell: usize,
+        cell: Pos,
     ) -> bool {
         debug_assert!(self.path.is_empty());
         let mut check = Check {
@@ -77,14 +77,14 @@ impl Axis {
 struct Check<'a> {
     data: &'a LevelData,
     boxes: &'a FixedBitSet,
-    path: &'a mut Vec<usize>,
+    path: &'a mut Vec<Pos>,
 }
 
 impl Check<'_> {
     /// `None` if the box on `cell` may still move along `axis`. Otherwise,
     /// whether it or any box blocking it is off a goal.
-    fn blocked(&mut self, cell: usize, axis: Axis) -> Option<bool> {
-        let off_goal = !self.data.level.goals.contains(cell);
+    fn blocked(&mut self, cell: Pos, axis: Axis) -> Option<bool> {
+        let off_goal = !self.data.level.goals.contains(cell.0);
         let around = self.data.ring.around(cell);
         let [a, b] = axis.sides();
 
@@ -94,17 +94,16 @@ impl Check<'_> {
         };
 
         // Dead squares on both sides: moving the box would be a deadlock too.
-        let neighbours = [a, b];
         let live = &self.data.goal_reachable;
-        if !live.contains(neighbours[0]) && !live.contains(neighbours[1]) {
+        if !live.contains(a.0) && !live.contains(b.0) {
             return Some(off_goal);
         }
 
         // A neighbouring box that is blocked along the other axis.
         self.path.push(cell);
         let mut result = None;
-        for neighbour in neighbours {
-            if !self.boxes.contains(neighbour) {
+        for neighbour in [a, b] {
+            if !self.boxes.contains(neighbour.0) {
                 continue;
             }
             if self.path.contains(&neighbour) {
@@ -139,8 +138,8 @@ mod tests {
             .expect("one box is marked with *");
         let (level, start) = level(&xsb.replace('*', "$"));
         let data = LevelData::new(&level);
-        let cell = level.cell(marked.0, marked.1).0;
-        assert!(start.boxes.contains(cell));
+        let cell = level.cell(marked.0, marked.1);
+        assert!(start.boxes.contains(cell.0));
         // A search never puts boxes on dead squares.
         assert!(start.boxes.ones().all(|b| data.goal_reachable.contains(b)));
 
@@ -198,7 +197,7 @@ mod tests {
 ",
         );
         let data = LevelData::new(&level);
-        let cell = level.width + 4;
+        let cell = level.cell(4, 1);
 
         assert!(!FreezeCheck::default().check_for_deadlock(&data, &start.boxes, cell));
     }

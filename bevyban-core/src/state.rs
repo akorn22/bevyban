@@ -3,7 +3,8 @@ use crate::level::{Occupant, Tile};
 use fixedbitset::FixedBitSet;
 use std::ops::Neg;
 
-#[derive(Debug, Clone, Copy, Eq, PartialEq, Hash, Default)]
+/// A cell of a level, as its index in row-major order.
+#[derive(Debug, Clone, Copy, Eq, PartialEq, Ord, PartialOrd, Hash, Default)]
 pub struct Pos(pub usize);
 
 impl Pos {

@@ -85,7 +85,7 @@ impl PlayerPathfinder {
 
         self.queue.clear();
         self.queue.push(start);
-        self.visited.mark(start.0);
+        self.visited.mark(start);
         self.distance[start.0] = 0;
 
         let mut head = 0;
@@ -99,14 +99,14 @@ impl PlayerPathfinder {
                     continue;
                 };
 
-                if self.visited.is_marked(next.0)
+                if self.visited.is_marked(next)
                     || map.walls.contains(next.0)
                     || boxes.contains(next.0)
                 {
                     continue;
                 }
 
-                self.visited.mark(next.0);
+                self.visited.mark(next);
                 self.parent[next.0] = pos;
                 self.parent_dir[next.0] = dir;
                 self.distance[next.0] = self.distance[pos.0] + 1;
@@ -144,9 +144,7 @@ impl Distances<'_> {
     /// Moves to walk to `cell`, or `None` if the player can't get there.
     #[inline]
     pub(crate) fn to(&self, cell: Pos) -> Option<u32> {
-        self.visited
-            .is_marked(cell.0)
-            .then(|| self.distance[cell.0])
+        self.visited.is_marked(cell).then(|| self.distance[cell.0])
     }
 }
 

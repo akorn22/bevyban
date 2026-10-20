@@ -66,14 +66,14 @@ impl State {
     pub(crate) fn assign(
         &mut self,
         canonical_player: Pos,
-        boxes: impl IntoIterator<Item = usize>,
+        boxes: impl IntoIterator<Item = Pos>,
         zobrist: &Zobrist,
     ) {
         let mut hash = zobrist.player[canonical_player.0];
         self.boxes.clear();
         for cell in boxes {
-            self.boxes.insert(cell);
-            hash ^= zobrist.boxes[cell];
+            self.boxes.insert(cell.0);
+            hash ^= zobrist.boxes[cell.0];
         }
 
         self.canonical_player = canonical_player;

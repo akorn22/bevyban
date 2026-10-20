@@ -68,7 +68,7 @@ pub(crate) struct Expander<const TUNNELS: bool = false, const CORRALS: bool = fa
     scratch: ScratchBuffer,
     /// Box cells of the state being expanded, so pushes can be applied to the
     /// state while iterating over them.
-    box_cells: Vec<usize>,
+    box_cells: Vec<Pos>,
     freeze: FreezeCheck,
     corrals: CorralFinder,
 }
@@ -132,7 +132,7 @@ impl<const TUNNELS: bool, const CORRALS: bool> Expander<TUNNELS, CORRALS> {
                 self.box_cells.extend_from_slice(corral_boxes);
                 counts.corral = true;
             }
-            _ => self.box_cells.extend(state.boxes().ones()),
+            _ => self.box_cells.extend(state.boxes().ones().map(Pos)),
         }
 
         for &box_pos in &self.box_cells {
@@ -171,13 +171,12 @@ impl<const TUNNELS: bool, const CORRALS: bool> Expander<TUNNELS, CORRALS> {
                 // The new player region can only be built incrementally from
                 // the parent region when the box didn't split it.
                 let can_use_incremental = !region.contains(to)
-                    || (Pos(to) != region.canonical()
-                        && data.ring.is_non_separating(state.boxes(), Pos(to)));
+                    || (to != region.canonical() && data.ring.is_non_separating(state.boxes(), to));
 
                 let canonical = if can_use_incremental {
-                    canonicalizer.incremental(&region, state.boxes(), Pos(box_pos))
+                    canonicalizer.incremental(&region, state.boxes(), box_pos)
                 } else {
-                    canonicalizer.full(state.boxes(), Pos(box_pos))
+                    canonicalizer.full(state.boxes(), box_pos)
                 };
 
                 state.set_canonical_player(canonical, &data.zobrist);
@@ -185,15 +184,15 @@ impl<const TUNNELS: bool, const CORRALS: bool> Expander<TUNNELS, CORRALS> {
                 successors.push(Successor {
                     push: direction,
                     pushes,
-                    from: Pos(from),
-                    box_from: Pos(box_pos),
-                    box_to: Pos(to),
+                    from,
+                    box_from: box_pos,
+                    box_to: to,
                     player: canonical,
                     hash: state.zobrist,
                 });
 
                 state.set_canonical_player(parent_player, &data.zobrist);
-                state.move_box(Pos(to), Pos(box_pos), &data.zobrist);
+                state.move_box(to, box_pos, &data.zobrist);
                 debug_assert_eq!(state.zobrist, parent_hash);
             }
         }
@@ -223,19 +222,19 @@ fn try_push(
     data: &LevelData,
     freeze: &mut FreezeCheck,
     state: &mut State,
-    from: usize,
-    to: usize,
+    from: Pos,
+    to: Pos,
 ) -> Result<(), Rejected> {
-    if state.boxes().contains(to) {
+    if state.boxes().contains(to.0) {
         return Err(Rejected::Blocked);
     }
-    if !data.goal_reachable.contains(to) {
+    if !data.goal_reachable.contains(to.0) {
         return Err(Rejected::DeadSquare);
     }
 
-    state.move_box(Pos(from), Pos(to), &data.zobrist);
+    state.move_box(from, to, &data.zobrist);
     if freeze.check_for_deadlock(data, state.boxes(), to) {
-        state.move_box(Pos(to), Pos(from), &data.zobrist);
+        state.move_box(to, from, &data.zobrist);
         return Err(Rejected::Freeze);
     }
     Ok(())
@@ -254,16 +253,16 @@ fn push_through_tunnel(
     freeze: &mut FreezeCheck,
     state: &mut State,
     direction: Direction,
-    box_from: usize,
-    to: usize,
-) -> (usize, NonZeroU8) {
+    box_from: Pos,
+    to: Pos,
+) -> (Pos, NonZeroU8) {
     let ahead = ring::slot(direction);
     let (mut player, mut to) = (box_from, to);
     let mut pushes = NonZeroU8::MIN;
 
     while pushes.get() < u8::MAX
-        && ring::is_tunnel_push(data.ring.static_free[player], direction)
-        && !data.level.goals.contains(to)
+        && ring::is_tunnel_push(data.ring.static_free[player.0], direction)
+        && !data.level.goals.contains(to.0)
     {
         let Some(next) = data.ring.around(to).get(ahead) else {
             break;
