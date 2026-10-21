@@ -17,9 +17,6 @@ other packs belong to their authors and come from the
 collection on SourceForge, so they are gitignored and have to be copied in by
 hand. The tests and benchmarks need `Microban_155.xsb` and `XSokoban_90.xsb`.
 
-Only part of the collection is used so far: many of its files have comment
-blocks the `.xsb` parser doesn't accept yet, and some aren't UTF-8.
-
 ## Running
 
 ### Game
