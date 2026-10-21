@@ -2,30 +2,33 @@
 //! as small numbers in the squares' corners.
 
 use super::panel::Status;
-use super::{Drawn, Layer, Layers, LevelAnalysis, Pinned};
-use crate::board::{Grid, TILE_SIZE};
+use super::{Drawn, Layer, Layers, LevelAnalysis};
+use crate::board::{Grid, TILE_SIZE, Z_PLAYER};
 use crate::hud::camera::TilePixels;
-use crate::level::{History, StaticLevel};
+use crate::level::{History, LevelRoot, StaticLevel};
 use crate::look::palette::DISTANCE_COLOR;
 use bevy::prelude::*;
+use bevy::sprite::Anchor;
 use bevy::window::PrimaryWindow;
 use bevyban_core::Pos;
 
-/// The UI layer the distances are drawn on, under the rest of the UI.
+/// A square's distance, written on the board.
 #[derive(Component)]
-pub(super) struct DistanceLayer;
+pub(super) struct DistanceMark;
 
 /// The numbers' font size in 48ths of a tile, and the smallest size worth
 /// showing: below it, the numbers would only be noise.
 const FONT_OF_48: f32 = 10.0;
 const MIN_FONT_SIZE: f32 = 7.0;
 
-/// The font size and the squares' distances that are drawn.
-type Numbers = (f32, Vec<(Pos, u32)>);
+/// The level's root, the tile size in physical pixels and the squares'
+/// distances that are drawn.
+type Numbers = (Option<Entity>, f32, Vec<(Pos, u32)>);
 
 /// Writes the distance in the top left corner of every square a box can get
-/// to a goal from, except goals and squares under boxes. The font follows
-/// the tile size, so the numbers are rebuilt when it changes.
+/// to a goal from, except goals and squares under boxes. The numbers are on
+/// the board, so the camera moves them with it, but their font follows the
+/// tile size, so they're rebuilt when it changes.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn show_distances(
     layers: Res<Layers>,
@@ -34,17 +37,18 @@ pub(super) fn show_distances(
     history: Res<History>,
     tile_pixels: Res<TilePixels>,
     window: Query<&Window, With<PrimaryWindow>>,
-    ui_scale: Res<UiScale>,
-    distance_layers: Query<Entity, With<DistanceLayer>>,
+    marks: Query<Entity, With<DistanceMark>>,
+    root: Query<Entity, With<LevelRoot>>,
     mut drawn: Local<Drawn<Numbers>>,
     mut commands: Commands,
 ) {
     let Ok(window) = window.single() else {
         return;
     };
-    // From physical pixels to UI units.
-    let tile = tile_pixels.0 / window.scale_factor() / ui_scale.0;
-    let font_size = (tile * FONT_OF_48 / 48.0).round();
+    let pixels = window.scale_factor();
+    let tile = tile_pixels.0;
+    // In window pixels, which text is laid out in.
+    let font_size = (tile / pixels * FONT_OF_48 / 48.0).round();
     let grid = Grid::of(&static_lvl);
     let position = history.current();
     let numbers: Vec<(Pos, u32)> = if layers.is_on(Layer::Distances) && font_size >= MIN_FONT_SIZE {
@@ -57,52 +61,43 @@ pub(super) fn show_distances(
     } else {
         Vec::new()
     };
-    // The numbers aren't on the board, so they don't go with the level's
-    // root.
-    if !drawn.update((font_size, numbers.clone())) {
+    // A new level has a new root, whose numbers are drawn anew.
+    if !drawn.update((root.single().ok(), tile, numbers.clone())) {
         return;
     }
-    for layer in &distance_layers {
-        commands.entity(layer).despawn();
+    for mark in &marks {
+        commands.entity(mark).despawn();
     }
-    if numbers.is_empty() {
+    let Ok(root) = root.single() else {
         return;
-    }
+    };
+    // Text is drawn at window pixels per unit, so it's scaled down by the
+    // camera's zoom to keep one texel per physical pixel and stay sharp.
+    let per_pixel = TILE_SIZE / tile;
+    let scale = Vec3::splat(per_pixel * pixels);
+    // The inset is in whole physical pixels, so the text starts on one: the
+    // camera puts the squares' corners on pixels.
     let corner = Vec2::new(-TILE_SIZE / 2.0, TILE_SIZE / 2.0);
-    let inset = Vec2::new(4.0, 2.0) * tile / 48.0;
-    commands
-        .spawn((
-            DistanceLayer,
-            Node {
-                position_type: PositionType::Absolute,
-                width: percent(100),
-                height: percent(100),
-                ..default()
-            },
-            // Under the bars, the panel and the chooser.
-            GlobalZIndex(-1),
-        ))
-        .with_children(|distance_layer| {
-            for &(cell, distance) in &numbers {
-                let center = grid.center(cell);
-                distance_layer.spawn((
-                    Pinned {
-                        point: center + corner,
-                        offset: inset,
-                    },
-                    Node {
-                        position_type: PositionType::Absolute,
-                        ..default()
-                    },
-                    Text::new(distance.to_string()),
-                    TextFont {
-                        font_size: FontSize::Px(font_size),
-                        ..default()
-                    },
-                    TextColor(DISTANCE_COLOR),
-                ));
-            }
-        });
+    let inset = (Vec2::new(4.0, -2.0) * tile / 48.0).round() * per_pixel;
+    commands.entity(root).with_children(|board| {
+        for &(cell, distance) in &numbers {
+            board.spawn((
+                DistanceMark,
+                Text2d::new(distance.to_string()),
+                TextFont {
+                    font_size: FontSize::Px(font_size),
+                    ..default()
+                },
+                TextColor(DISTANCE_COLOR),
+                Anchor::TOP_LEFT,
+                // Over everything on the squares, the player too.
+                Transform::from_translation(
+                    (grid.center(cell) + corner + inset).extend(Z_PLAYER + 0.5),
+                )
+                .with_scale(scale),
+            ));
+        }
+    });
 }
 
 pub(super) fn distances_status() -> Status {

@@ -77,7 +77,7 @@ impl Plugin for OverlayPlugin {
                                 .or_else(resource_changed::<TilePixels>),
                         ),
                     ),
-                    place_pinned.after(show_match_counts).after(show_distances),
+                    place_pinned.after(show_match_counts),
                     show_frozen_boxes.after(analyse).before(fit_shapes).run_if(
                         resource_exists::<PositionAnalysis>.and_then(
                             resource_changed::<Layers>
