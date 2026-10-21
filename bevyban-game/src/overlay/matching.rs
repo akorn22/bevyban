@@ -9,7 +9,8 @@ use crate::hud::hints::KEYCAP_TEXT_DROP;
 use crate::hud::{ADVANCE_OF_FONT, LINE_OF_FONT};
 use crate::level::{LevelRoot, StaticLevel};
 use crate::look::palette::{LABEL_COLOR, MATCH_COLOR, MATCH_FRAME_COLOR};
-use bevy::gizmos::config::{GizmoConfigGroup, GizmoConfigStore, GizmoLineStyle};
+use bevy::asset::RenderAssetUsages;
+use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use bevy::sprite::Anchor;
 use bevy::window::PrimaryWindow;
@@ -17,69 +18,55 @@ use bevyban_core::Pos;
 use bevyban_solver::analysis::Matching;
 use std::f32::consts::FRAC_PI_2;
 
-/// The dashed lines from boxes to their matched goals.
-#[derive(Default, Reflect, GizmoConfigGroup)]
-pub struct MatchLines;
-
-/// The small solid rings where those lines end.
-#[derive(Default, Reflect, GizmoConfigGroup)]
-pub struct MatchRings;
-
-/// Line widths follow the tile size, so the lines keep their weight.
-pub(super) fn fit_match_gizmos(tile_pixels: Res<TilePixels>, mut store: ResMut<GizmoConfigStore>) {
-    if !tile_pixels.is_changed() {
-        return;
-    }
-    let width = (tile_pixels.0 / 24.0).max(1.5);
-    let (lines, _) = store.config_mut::<MatchLines>();
-    lines.line.width = width;
-    lines.line.style = GizmoLineStyle::Dashed {
-        gap_scale: 2.5,
-        line_scale: 3.0,
-    };
-    let (rings, _) = store.config_mut::<MatchRings>();
-    rings.line.width = width;
-}
-
-/// Draws a dashed line from each box off its goal to its matched goal,
-/// from the box's center to a ring on the goal. Gizmos last one frame, so
-/// this runs every frame. They're drawn over everything, so the line
-/// leaves out the stretch under the count's frame.
-pub(super) fn draw_matching(
-    position: Res<PositionAnalysis>,
-    static_lvl: Res<StaticLevel>,
-    tile_pixels: Res<TilePixels>,
-    window: Query<&Window, With<PrimaryWindow>>,
-    mut lines: Gizmos<MatchLines>,
-    mut rings: Gizmos<MatchRings>,
-) {
-    let (Some(matching), Ok(window)) = (&position.matching, window.single()) else {
-        return;
-    };
-    let grid = Grid::of(&static_lvl);
-    let center = |cell: Pos| grid.center(cell);
-    let ring = 0.12 * TILE_SIZE;
-    for pair in matching.pairs.iter().filter(|pair| pair.pushes > 0) {
-        let (from, to) = (center(pair.box_at), center(pair.goal));
-        let direction = (to - from).normalize();
-        let end = to - direction * ring;
-        let exit = tile_exit(from, to);
-        let frame = CountFrame::new(pair.pushes, tile_pixels.0, window.scale_factor());
-        let gap = direction * frame.reach(direction);
-        // Each part only if it's still there around the frame.
-        if (exit - gap - from).dot(direction) > 0.0 {
-            lines.line_2d(from, exit - gap, MATCH_COLOR);
-        }
-        if (end - exit - gap).dot(direction) > 0.0 {
-            lines.line_2d(exit + gap, end, MATCH_COLOR);
-        }
-        rings.circle_2d(Isometry2d::from_translation(to), ring, MATCH_COLOR);
-    }
-}
-
-/// A push count and its frame on the board.
+/// Marks the matching on the board: a line, a ring or a count.
 #[derive(Component)]
-pub(super) struct MatchCountMark;
+pub(super) struct MatchMark;
+
+/// The lines' and rings' width in 48ths of a tile, and the narrowest they
+/// get, in physical pixels.
+const LINE_OF_48: f32 = 2.0;
+const MIN_LINE_WIDTH: f32 = 1.5;
+
+/// The lines' dashes and the gaps between them, in line widths.
+const DASH_OF_LINE: f32 = 3.0;
+const GAP_OF_LINE: f32 = 2.5;
+
+/// The rings' radius, to the middle of their line.
+const RING_RADIUS: f32 = 0.12 * TILE_SIZE;
+
+/// A dashed line from `from` to `to`, `width` wide, starting with a dash; the
+/// last one is cut short at `to`. All in world units.
+fn dashed_line(from: Vec2, to: Vec2, width: f32) -> Mesh {
+    let along = (to - from).normalize_or_zero();
+    let across = along.perp() * width / 2.0;
+    let length = from.distance(to);
+    let (dash, period) = (DASH_OF_LINE * width, (DASH_OF_LINE + GAP_OF_LINE) * width);
+    let mut positions = Vec::new();
+    let mut indices = Vec::new();
+    let mut start = 0.0;
+    while start < length {
+        let (a, b) = (
+            from + along * start,
+            from + along * (start + dash).min(length),
+        );
+        let first = positions.len() as u32;
+        positions.extend(
+            [a - across, b - across, b + across, a + across].map(|p| p.extend(0.0).to_array()),
+        );
+        indices.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
+        start += period;
+    }
+    let normals = vec![[0.0, 0.0, 1.0]; positions.len()];
+    let uvs = vec![[0.0, 0.0]; positions.len()];
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::default(),
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
+    .with_inserted_indices(Indices::U32(indices))
+}
 
 /// The counts' font size in 48ths of a tile, and the smallest size they
 /// get: unlike the distances, a count is worth reading on a small board.
@@ -134,22 +121,6 @@ impl CountFrame {
         }
     }
 
-    /// How far from its center the frame reaches in `direction`, a unit
-    /// vector: where a ray from the center leaves the pill, the points
-    /// within its radius of the straight middle part.
-    fn reach(&self, direction: Vec2) -> f32 {
-        let radius = self.size.y / 2.0;
-        let half_length = self.size.x / 2.0 - radius;
-        let (x, y) = (direction.x.abs(), direction.y.abs());
-        // Out through the straight top or bottom edge...
-        if y > 0.0 && radius / y * x <= half_length {
-            return radius / y;
-        }
-        // ...or through a round end: |t * direction - (half_length, 0)| =
-        // radius, solved for t.
-        half_length * x + (radius * radius - half_length * half_length * y * y).sqrt()
-    }
-
     /// A pill of `size`, lying down.
     fn pill(size: Vec2) -> Mesh {
         let radius = size.y / 2.0;
@@ -166,25 +137,27 @@ fn tile_exit(from: Vec2, to: Vec2) -> Vec2 {
     from + along * (TILE_SIZE / 2.0) / along.x.abs().max(along.y.abs())
 }
 
-/// The level's root, the tile size in physical pixels and the matching
-/// whose counts are drawn.
-type Counts = (Option<Entity>, f32, Option<Matching>);
+/// The level's root, the tile size in physical pixels and the matching that
+/// is drawn.
+type Drawing = (Option<Entity>, f32, Option<Matching>);
 
-/// Puts each line's push count, framed, where the line leaves the box's
-/// tile. The counts are on the board, so the camera moves them with it, but
-/// they follow the tile size, so they're rebuilt when it changes.
+/// Draws a dashed line from each box off its goal to its matched goal, from
+/// the box's center to a ring on the goal, and puts the line's push count,
+/// framed, where it leaves the box's tile. The marks are on the board, so
+/// the camera moves them with it, but they follow the tile size, so they're
+/// rebuilt when it changes.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn show_match_counts(
+pub(super) fn show_matching(
     layers: Res<Layers>,
     position: Res<PositionAnalysis>,
     static_lvl: Res<StaticLevel>,
     tile_pixels: Res<TilePixels>,
     window: Query<&Window, With<PrimaryWindow>>,
-    marks: Query<Entity, With<MatchCountMark>>,
+    marks: Query<Entity, With<MatchMark>>,
     root: Query<Entity, With<LevelRoot>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<ColorMaterial>>,
-    mut drawn: Local<Drawn<Counts>>,
+    mut drawn: Local<Drawn<Drawing>>,
     mut commands: Commands,
 ) {
     let Ok(window) = window.single() else {
@@ -194,7 +167,7 @@ pub(super) fn show_match_counts(
         .matching
         .clone()
         .filter(|_| layers.is_on(Layer::Matching));
-    // A new level has a new root, whose counts are drawn anew.
+    // A new level has a new root, whose marks are drawn anew.
     let tile = tile_pixels.0;
     if !drawn.update((root.single().ok(), tile, shown.clone())) {
         return;
@@ -208,19 +181,41 @@ pub(super) fn show_match_counts(
     let pixels = window.scale_factor();
     let grid = Grid::of(&static_lvl);
     let center = |cell: Pos| grid.center(cell);
+    let line_color = materials.add(MATCH_COLOR);
     let frame_color = materials.add(MATCH_FRAME_COLOR);
     let fill_color = materials.add(LABEL_COLOR);
+    let width = (tile * LINE_OF_48 / 48.0).max(MIN_LINE_WIDTH) * TILE_SIZE / tile;
+    let ring = meshes.add(Annulus::new(
+        RING_RADIUS - width / 2.0,
+        RING_RADIUS + width / 2.0,
+    ));
     commands.entity(root).with_children(|board| {
         for pair in matching.pairs.iter().filter(|pair| pair.pushes > 0) {
+            let (from, to) = (center(pair.box_at), center(pair.goal));
+            let end = to - (to - from).normalize() * RING_RADIUS;
+            // Above walls, as they cross them, but under the counts.
+            board.spawn((
+                MatchMark,
+                // Dashed from the ring, so the line always touches it.
+                Mesh2d(meshes.add(dashed_line(end, from, width))),
+                MeshMaterial2d(line_color.clone()),
+                Transform::from_xyz(0.0, 0.0, Z_WALL + 0.55),
+            ));
+            board.spawn((
+                MatchMark,
+                Mesh2d(ring.clone()),
+                MeshMaterial2d(line_color.clone()),
+                Transform::from_translation(to.extend(Z_WALL + 0.55)),
+            ));
             let frame = CountFrame::new(pair.pushes, tile, pixels);
-            let at = tile_exit(center(pair.box_at), center(pair.goal));
+            let at = tile_exit(from, to);
             let fill = frame.size - 2.0 * frame.border;
             // Text is drawn at window pixels per unit, so it's scaled down by
             // the camera's zoom to keep one texel per physical pixel.
             let text_scale = Vec3::splat(frame.per_pixel * pixels);
             board
                 .spawn((
-                    MatchCountMark,
+                    MatchMark,
                     Mesh2d(meshes.add(CountFrame::pill(frame.size))),
                     MeshMaterial2d(frame_color.clone()),
                     // Above walls, as it can stick out of the box's tile.
@@ -267,9 +262,10 @@ pub(super) fn matching_status(matching: Option<&Matching>) -> Status {
 
 #[cfg(test)]
 mod tests {
-    use super::{CountFrame, tile_exit};
+    use super::{CountFrame, dashed_line, tile_exit};
     use crate::board::TILE_SIZE;
     use bevy::math::Vec2;
+    use bevy::mesh::{Mesh, VertexAttributeValues};
 
     #[test]
     fn counts_sit_on_the_box_tile_edge() {
@@ -287,21 +283,21 @@ mod tests {
     }
 
     #[test]
-    fn lines_stop_at_the_count_frame() {
-        // Two digits make the frame wider than high, with round ends.
-        let frame = CountFrame::new(12, 96.0, 1.0);
-        let (width, height) = (frame.size.x, frame.size.y);
-        assert!(width > height);
-        assert_eq!(frame.reach(Vec2::X), width / 2.0);
-        assert_eq!(frame.reach(Vec2::NEG_Y), height / 2.0);
-        // Steep lines leave through the flat side, shallow ones through a
-        // round end, at the radius from its center.
-        let steep = Vec2::new(0.1, 1.0).normalize();
-        assert!((frame.reach(steep) * steep.y - height / 2.0).abs() < 1e-4);
-        let shallow = Vec2::new(1.0, 0.2).normalize();
-        let end = Vec2::new(width / 2.0 - height / 2.0, 0.0);
-        let distance = (frame.reach(shallow) * shallow - end).length();
-        assert!((distance - height / 2.0).abs() < 1e-4);
+    fn dashes_start_at_one_end_and_stop_at_the_other() {
+        let width = 2.0;
+        let (from, to) = (Vec2::new(0.0, 0.0), Vec2::new(36.0, 0.0));
+        let mesh = dashed_line(from, to, width);
+        let Some(VertexAttributeValues::Float32x3(positions)) =
+            mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            panic!("no positions");
+        };
+        // A dash and a gap are 11 long: 4 dashes, the last one cut to 3.
+        assert_eq!(positions.len(), 4 * 4);
+        let xs: Vec<f32> = positions.iter().map(|p| p[0]).collect();
+        assert_eq!(xs.iter().cloned().fold(f32::INFINITY, f32::min), 0.0);
+        assert_eq!(xs.iter().cloned().fold(f32::NEG_INFINITY, f32::max), 36.0);
+        assert!(positions.iter().all(|p| p[1].abs() == width / 2.0));
     }
 
     #[test]

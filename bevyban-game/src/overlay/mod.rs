@@ -22,7 +22,7 @@ use corral::show_corral;
 use dead::{fit_hatch, setup_hatch, show_dead_squares};
 use distances::show_distances;
 use freeze::{setup_badge, show_frozen_boxes};
-use matching::{MatchLines, MatchRings, draw_matching, fit_match_gizmos, show_match_counts};
+use matching::show_matching;
 use panel::{despawn_panel, spawn_panel, update_panel};
 
 pub struct OverlayPlugin;
@@ -31,8 +31,6 @@ impl Plugin for OverlayPlugin {
     fn build(&self, app: &mut App) {
         let playing_or_replaying = in_state(Mode::Playing).or_else(in_state(Mode::Replaying));
         app.init_resource::<Layers>()
-            .init_gizmo_group::<MatchLines>()
-            .init_gizmo_group::<MatchRings>()
             .init_state::<Panel>()
             .add_computed_state::<PanelShown>()
             .add_systems(Startup, (setup_hatch, setup_badge))
@@ -58,10 +56,7 @@ impl Plugin for OverlayPlugin {
                                 .or_else(resource_changed::<PositionAnalysis>),
                         ),
                     ),
-                    (fit_match_gizmos, draw_matching).chain().run_if(
-                        resource_exists::<PositionAnalysis>.and_then(layer_on(Layer::Matching)),
-                    ),
-                    show_match_counts.after(analyse).run_if(
+                    show_matching.after(analyse).run_if(
                         resource_exists::<PositionAnalysis>.and_then(
                             resource_changed::<Layers>
                                 .or_else(resource_changed::<PositionAnalysis>)
@@ -163,11 +158,6 @@ impl Layers {
     fn explains(&self, layer: Layer) -> bool {
         self.explained == Some(layer)
     }
-}
-
-/// A run condition: whether `layer` is on.
-fn layer_on(layer: Layer) -> impl Fn(Res<Layers>) -> bool + Clone {
-    move |layers| layers.is_on(layer)
 }
 
 /// Whether the player has the side panel open.
