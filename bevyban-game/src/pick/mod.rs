@@ -149,13 +149,10 @@ pub struct PickMark;
 pub fn show_pick(
     static_lvl: Res<StaticLevel>,
     picked: Res<PickedBox>,
-    marks: Query<Entity, With<PickMark>>,
     root: Query<Entity, With<LevelRoot>>,
     mut commands: Commands,
 ) {
-    for mark in &marks {
-        commands.entity(mark).despawn();
-    }
+    commands.despawn_all::<With<PickMark>>();
     let Ok(root) = root.single() else {
         return;
     };
@@ -178,10 +175,8 @@ pub fn show_pick(
 }
 
 /// Removes the picked box and its marks.
-pub fn end_pick(marks: Query<Entity, With<PickMark>>, mut commands: Commands) {
-    for mark in &marks {
-        commands.entity(mark).despawn();
-    }
+pub fn end_pick(mut commands: Commands) {
+    commands.despawn_all::<With<PickMark>>();
     commands.remove_resource::<PickedBox>();
 }
 

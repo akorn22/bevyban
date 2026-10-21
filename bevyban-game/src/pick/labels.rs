@@ -264,15 +264,12 @@ pub fn show_labels(
     tile_pixels: Res<TilePixels>,
     ui_scale: Res<UiScale>,
     window: Query<&Window, With<PrimaryWindow>>,
-    marks: Query<Entity, With<LabelMark>>,
     root: Query<Entity, With<LevelRoot>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<ColorMaterial>>,
     mut commands: Commands,
 ) {
-    for mark in &marks {
-        commands.entity(mark).despawn();
-    }
+    commands.despawn_all::<With<LabelMark>>();
     let (Ok(window), Ok(root)) = (window.single(), root.single()) else {
         return;
     };
@@ -327,10 +324,8 @@ pub fn show_labels(
     });
 }
 
-pub fn hide_labels(marks: Query<Entity, With<LabelMark>>, mut commands: Commands) {
-    for mark in &marks {
-        commands.entity(mark).despawn();
-    }
+pub fn hide_labels(mut commands: Commands) {
+    commands.despawn_all::<With<LabelMark>>();
 }
 
 #[cfg(test)]

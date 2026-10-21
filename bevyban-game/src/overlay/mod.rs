@@ -23,7 +23,7 @@ use dead::{fit_hatch, setup_hatch, show_dead_squares};
 use distances::show_distances;
 use freeze::{setup_badge, show_frozen_boxes};
 use matching::show_matching;
-use panel::{despawn_panel, spawn_panel, update_panel};
+use panel::{spawn_panel, update_panel};
 
 pub struct OverlayPlugin;
 
@@ -35,7 +35,6 @@ impl Plugin for OverlayPlugin {
             .add_computed_state::<PanelShown>()
             .add_systems(Startup, (setup_hatch, setup_badge))
             .add_systems(OnEnter(PanelShown), spawn_panel)
-            .add_systems(OnExit(PanelShown), despawn_panel)
             .add_systems(
                 Update,
                 (

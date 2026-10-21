@@ -87,13 +87,11 @@ pub fn discover_level_packs(mut commands: Commands, asset_server: Res<AssetServe
 /// Puts the level `LoadLevel` asks for on the board, once its pack has
 /// loaded, and makes it the `CurrentLevel`. A level the pack doesn't have
 /// leaves the board as it is.
-#[allow(clippy::too_many_arguments)]
 pub fn load_level(
     request: Res<LoadLevel>,
     packs: Res<LevelPacks>,
     pack_assets: Res<Assets<LevelPack>>,
     player_shape: Res<PlayerShape>,
-    level_entities: Query<Entity, With<LevelRoot>>,
     mut progress_text: Query<&mut Text, With<ProgressText>>,
     mut pick: ResMut<NextState<Pick>>,
     mut commands: Commands,
@@ -114,9 +112,7 @@ pub fn load_level(
         info!("{} has no level {}", pack_info.name, request.level + 1);
         return;
     };
-    for entity in &level_entities {
-        commands.entity(entity).despawn_children().despawn();
-    }
+    commands.despawn_all::<With<LevelRoot>>();
     spawn_from_ir(&mut commands, level, &player_shape);
     commands.insert_resource(CurrentLevel {
         pack: request.pack,

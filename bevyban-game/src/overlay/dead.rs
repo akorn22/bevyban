@@ -76,13 +76,11 @@ fn hatch_image(size: u32) -> Image {
 #[derive(Component)]
 pub(super) struct DeadMark;
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn show_dead_squares(
     layers: Res<Layers>,
     analysis: Res<LevelAnalysis>,
     static_lvl: Res<StaticLevel>,
     hatch: Res<Hatch>,
-    marks: Query<Entity, With<DeadMark>>,
     root: Query<Entity, With<LevelRoot>>,
     mut drawn: Local<Drawn<(Option<Entity>, bool)>>,
     mut commands: Commands,
@@ -92,9 +90,7 @@ pub(super) fn show_dead_squares(
     if !drawn.update((root.single().ok(), on)) {
         return;
     }
-    for mark in &marks {
-        commands.entity(mark).despawn();
-    }
+    commands.despawn_all::<With<DeadMark>>();
     let Ok(root) = root.single() else {
         return;
     };

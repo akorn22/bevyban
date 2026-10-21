@@ -6,7 +6,7 @@ use super::dead::dead_squares_status;
 use super::distances::distances_status;
 use super::freeze::frozen_boxes_status;
 use super::matching::matching_status;
-use super::{Layer, Layers, LevelAnalysis, PositionAnalysis};
+use super::{Layer, Layers, LevelAnalysis, PanelShown, PositionAnalysis};
 use crate::hud::hints::{KEY_COLOR, KEYCAP_COLOR, KEYCAP_TEXT_DROP};
 use crate::hud::{
     BAR_COLOR, BOTTOM_BAR_HEIGHT, FONT_SIZE, HINT_COLOR, HudBar, RIGHT_PANEL_GAP, SMALL_FONT_SIZE,
@@ -15,10 +15,6 @@ use crate::hud::{
 use crate::keymap::{Keymap, OverlayKey};
 use crate::level::History;
 use bevy::prelude::*;
-
-/// The side panel's root.
-#[derive(Component)]
-pub(super) struct AnalysisPanel;
 
 /// The part of the panel that changes: the layer rows and their status.
 #[derive(Component)]
@@ -34,7 +30,7 @@ pub(super) fn spawn_panel(keymap: Res<Keymap<OverlayKey>>, mut commands: Command
     // A column between the bars at the right, centering the panel in it.
     commands
         .spawn((
-            AnalysisPanel,
+            DespawnOnExit(PanelShown),
             Node {
                 position_type: PositionType::Absolute,
                 right: px(RIGHT_PANEL_GAP),
@@ -100,12 +96,6 @@ pub(super) fn spawn_panel(keymap: Res<Keymap<OverlayKey>>, mut commands: Command
                     ));
                 });
         });
-}
-
-pub(super) fn despawn_panel(panels: Query<Entity, With<AnalysisPanel>>, mut commands: Commands) {
-    for panel in &panels {
-        commands.entity(panel).despawn();
-    }
 }
 
 fn spawn_keycap(parent: &mut ChildSpawnerCommands, key: &str) {

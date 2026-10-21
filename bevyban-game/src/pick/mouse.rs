@@ -202,7 +202,6 @@ pub fn click_board(
     playing: Option<ResMut<Playback>>,
     picked: Option<Res<PickedBox>>,
     dragging: Option<Res<Drag>>,
-    drop_marks: Query<Entity, With<DropMark>>,
     mut effects: ClickEffects,
 ) {
     let pressed = mouse.just_pressed(MouseButton::Left);
@@ -251,9 +250,7 @@ pub fn click_board(
         let click = release(&static_lvl, &state, picked.as_deref(), drag, cell);
         effects.apply(click, &static_lvl, state, replaying);
         effects.commands.remove_resource::<Drag>();
-        for mark in &drop_marks {
-            effects.commands.entity(mark).despawn();
-        }
+        effects.commands.despawn_all::<With<DropMark>>();
     }
 }
 

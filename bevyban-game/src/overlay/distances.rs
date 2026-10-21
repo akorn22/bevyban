@@ -37,7 +37,6 @@ pub(super) fn show_distances(
     history: Res<History>,
     tile_pixels: Res<TilePixels>,
     window: Query<&Window, With<PrimaryWindow>>,
-    marks: Query<Entity, With<DistanceMark>>,
     root: Query<Entity, With<LevelRoot>>,
     mut drawn: Local<Drawn<Numbers>>,
     mut commands: Commands,
@@ -65,9 +64,7 @@ pub(super) fn show_distances(
     if !drawn.update((root.single().ok(), tile, numbers.clone())) {
         return;
     }
-    for mark in &marks {
-        commands.entity(mark).despawn();
-    }
+    commands.despawn_all::<With<DistanceMark>>();
     let Ok(root) = root.single() else {
         return;
     };

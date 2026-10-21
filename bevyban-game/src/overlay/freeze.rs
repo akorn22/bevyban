@@ -41,13 +41,11 @@ pub(super) fn setup_badge(
 
 /// Rings the frozen boxes, links neighbouring ones and puts a badge on the
 /// last box of each group.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn show_frozen_boxes(
     layers: Res<Layers>,
     position: Res<PositionAnalysis>,
     static_lvl: Res<StaticLevel>,
     badge: Res<Badge>,
-    marks: Query<Entity, With<FreezeMark>>,
     root: Query<Entity, With<LevelRoot>>,
     mut drawn: Local<Drawn<(Option<Entity>, Vec<Pos>)>>,
     mut commands: Commands,
@@ -60,9 +58,7 @@ pub(super) fn show_frozen_boxes(
     if !drawn.update((root.single().ok(), frozen)) {
         return;
     }
-    for mark in &marks {
-        commands.entity(mark).despawn();
-    }
+    commands.despawn_all::<With<FreezeMark>>();
     let Ok(root) = root.single() else {
         return;
     };

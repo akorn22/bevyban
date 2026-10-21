@@ -153,7 +153,6 @@ pub(super) fn show_matching(
     static_lvl: Res<StaticLevel>,
     tile_pixels: Res<TilePixels>,
     window: Query<&Window, With<PrimaryWindow>>,
-    marks: Query<Entity, With<MatchMark>>,
     root: Query<Entity, With<LevelRoot>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<ColorMaterial>>,
@@ -172,9 +171,7 @@ pub(super) fn show_matching(
     if !drawn.update((root.single().ok(), tile, shown.clone())) {
         return;
     }
-    for mark in &marks {
-        commands.entity(mark).despawn();
-    }
+    commands.despawn_all::<With<MatchMark>>();
     let (Some(matching), Ok(root)) = (shown, root.single()) else {
         return;
     };

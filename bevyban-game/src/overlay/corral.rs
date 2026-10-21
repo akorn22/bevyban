@@ -21,7 +21,6 @@ pub(super) fn show_corral(
     layers: Res<Layers>,
     position: Res<PositionAnalysis>,
     static_lvl: Res<StaticLevel>,
-    marks: Query<Entity, With<CorralMark>>,
     root: Query<Entity, With<LevelRoot>>,
     mut drawn: Local<Drawn<(Option<Entity>, Option<Corral>)>>,
     mut commands: Commands,
@@ -33,9 +32,7 @@ pub(super) fn show_corral(
     if !drawn.update((root.single().ok(), corral)) {
         return;
     }
-    for mark in &marks {
-        commands.entity(mark).despawn();
-    }
+    commands.despawn_all::<With<CorralMark>>();
     let (Ok(root), Some(corral)) = (root.single(), &position.corral) else {
         return;
     };
