@@ -15,7 +15,6 @@ use crate::level::{History, StaticLevel};
 use crate::look::palette::{CORRAL_COLOR, DEAD_COLOR, DISTANCE_COLOR, FREEZE_COLOR, MATCH_COLOR};
 use crate::look::shapes::fit_shapes;
 use crate::mode::Mode;
-use crate::pick::mouse::Cursor;
 use bevy::prelude::*;
 use bevyban_core::{MoveState, Pos};
 use bevyban_solver::analysis::{Analysis, Corral, Matching};
@@ -77,7 +76,6 @@ impl Plugin for OverlayPlugin {
                                 .or_else(resource_changed::<TilePixels>),
                         ),
                     ),
-                    place_pinned.after(show_match_counts),
                     show_frozen_boxes.after(analyse).before(fit_shapes).run_if(
                         resource_exists::<PositionAnalysis>.and_then(
                             resource_changed::<Layers>
@@ -285,33 +283,6 @@ impl<T: PartialEq> Drawn<T> {
         let changed = self.0.as_ref() != Some(&now);
         self.0 = Some(now);
         changed
-    }
-}
-
-/// A UI node pinned to a point of the board: its top left corner goes
-/// `offset` UI units from where the point is on screen.
-#[derive(Component)]
-pub struct Pinned {
-    pub point: Vec2,
-    pub offset: Vec2,
-}
-
-/// Moves pinned nodes to their points, every frame, since the camera moves
-/// the board when the window or the panel changes.
-fn place_pinned(cursor: Cursor, ui_scale: Res<UiScale>, mut nodes: Query<(&Pinned, &mut Node)>) {
-    let Some((_, camera, camera_transform)) = cursor.parts() else {
-        return;
-    };
-    for (pinned, mut node) in &mut nodes {
-        let Ok(at) = camera.world_to_viewport(camera_transform, pinned.point.extend(0.0)) else {
-            continue;
-        };
-        let corner = at / ui_scale.0 + pinned.offset;
-        let (left, top) = (px(corner.x), px(corner.y));
-        if node.left != left || node.top != top {
-            node.left = left;
-            node.top = top;
-        }
     }
 }
 
