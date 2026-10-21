@@ -6,7 +6,7 @@ pub mod labels;
 pub mod mouse;
 
 use crate::board::{Grid, TILE_SIZE, Z_BOX, Z_GOAL};
-use crate::hud::camera::fit_camera;
+use crate::hud::camera::{TilePixels, fit_camera};
 use crate::keymap::{Keys, LabelsKey, PickedKey};
 use crate::level::{History, LevelRoot, StaticLevel};
 use crate::look::palette::PICK_COLOR;
@@ -17,8 +17,8 @@ use bevy::prelude::*;
 use bevyban_core::pathing::BoxPaths;
 use bevyban_core::{Direction, MoveState, Pos};
 use labels::{
-    Labels, hide_labels, label_boxes, label_targets, place_labels, remove_labels, show_labels,
-    start_hints, type_label,
+    Labels, hide_labels, label_boxes, label_targets, remove_labels, show_labels, start_hints,
+    type_label,
 };
 use mouse::{Drag, click_board, show_drop_target};
 
@@ -56,11 +56,16 @@ impl Plugin for PickPlugin {
                         .before(type_label)
                         .run_if(resource_exists_and_changed::<PickedBox>),
                     type_label.run_if(in_state(Mode::Playing).and_then(resource_exists::<Labels>)),
-                    show_labels.run_if(resource_exists_and_changed::<Labels>),
-                    place_labels
-                        .after(show_labels)
-                        .after(fit_camera)
-                        .run_if(resource_exists::<Labels>),
+                    // A new level brings a new root, which the old labels
+                    // went with.
+                    show_labels.after(fit_camera).run_if(
+                        resource_exists::<Labels>.and_then(
+                            resource_changed::<Labels>
+                                .or_else(resource_changed::<TilePixels>)
+                                .or_else(resource_changed::<UiScale>)
+                                .or_else(any_match_filter::<Added<LevelRoot>>),
+                        ),
+                    ),
                     hide_labels.run_if(resource_removed::<Labels>),
                 ),
             );

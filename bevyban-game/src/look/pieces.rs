@@ -86,8 +86,8 @@ pub fn setup_player_shape(
     let mut color = |color: Color| materials.add(color);
     commands.insert_resource(PlayerShape {
         shadow: meshes.add(Ellipse::new(0.3 * TILE_SIZE, 0.09 * TILE_SIZE)),
-        outline: meshes.add(rounded_square(1.0, 0.0)),
-        fill: meshes.add(rounded_square(1.0, 0.0)),
+        outline: meshes.add(rounded_rect(Vec2::ONE, 0.0)),
+        fill: meshes.add(rounded_rect(Vec2::ONE, 0.0)),
         eye: meshes.add(Circle::new(0.045 * TILE_SIZE)),
         outline_color: color(PLAYER_OUTLINE_COLOR),
         side_color: color(PLAYER_SIDE_COLOR),
@@ -111,12 +111,12 @@ pub fn fit_player_shape(
     let (half, corner) = (PLAYER_HALF * TILE_SIZE, PLAYER_CORNER * TILE_SIZE);
     let outline = player_outline(tile) * TILE_SIZE / tile;
     meshes
-        .insert(shape.fill.id(), rounded_square(half, corner))
+        .insert(shape.fill.id(), rounded_rect(Vec2::splat(half), corner))
         .expect("the player's mesh handle is valid");
     meshes
         .insert(
             shape.outline.id(),
-            rounded_square(half + outline, corner + outline),
+            rounded_rect(Vec2::splat(half + outline), corner + outline),
         )
         .expect("the player's mesh handle is valid");
 }
@@ -184,11 +184,11 @@ pub fn face_player(
     }
 }
 
-/// A square with rounded corners, `half` from its centre to each side, as a
-/// fan around its centre.
-fn rounded_square(half: f32, corner: f32) -> Mesh {
+/// A rectangle with rounded corners, `half` from its centre to each side, as
+/// a fan around its centre.
+pub fn rounded_rect(half: Vec2, corner: f32) -> Mesh {
     const STEPS: usize = 8;
-    let corner = corner.min(half);
+    let corner = corner.min(half.min_element());
     let inner = half - corner;
     let mut positions = vec![[0.0, 0.0, 0.0]];
     // Counter-clockwise from the top right corner.
@@ -199,8 +199,8 @@ fn rounded_square(half: f32, corner: f32) -> Mesh {
         for step in 0..=STEPS {
             let angle = (k as f32 + step as f32 / STEPS as f32) * FRAC_PI_2;
             positions.push([
-                sx * inner + corner * angle.cos(),
-                sy * inner + corner * angle.sin(),
+                sx * inner.x + corner * angle.cos(),
+                sy * inner.y + corner * angle.sin(),
                 0.0,
             ]);
         }
@@ -215,8 +215,8 @@ fn rounded_square(half: f32, corner: f32) -> Mesh {
         .iter()
         .map(|[x, y, _]| {
             [
-                0.5 + x / (2.0 * half.max(f32::EPSILON)),
-                0.5 - y / (2.0 * half.max(f32::EPSILON)),
+                0.5 + x / (2.0 * half.x.max(f32::EPSILON)),
+                0.5 - y / (2.0 * half.y.max(f32::EPSILON)),
             ]
         })
         .collect();

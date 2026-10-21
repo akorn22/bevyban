@@ -6,6 +6,7 @@ use super::{Drawn, Layer, Layers, PositionAnalysis};
 use crate::board::{Grid, TILE_SIZE, Z_WALL};
 use crate::hud::camera::TilePixels;
 use crate::hud::hints::KEYCAP_TEXT_DROP;
+use crate::hud::{ADVANCE_OF_FONT, LINE_OF_FONT};
 use crate::level::{LevelRoot, StaticLevel};
 use crate::look::palette::{LABEL_COLOR, MATCH_COLOR, MATCH_FRAME_COLOR};
 use bevy::gizmos::config::{GizmoConfigGroup, GizmoConfigStore, GizmoLineStyle};
@@ -91,14 +92,6 @@ const FRAME_OF_FONT: f32 = 1.6;
 /// The frame's padding left and right of the count, in font sizes.
 const PADDING_OF_FONT: f32 = 0.35;
 
-/// How wide a digit is in font sizes: Fira Code's advance, 1200 of its
-/// 1950 units per em. The font is monospaced, so a count's width is known
-/// without laying it out.
-const DIGIT_OF_FONT: f32 = 1200.0 / 1950.0;
-
-/// A line of text's height in font sizes, Bevy's default `LineHeight`.
-const LINE_OF_FONT: f32 = 1.2;
-
 /// The size of a count's frame, a pill, for a tile size in physical pixels.
 /// The frame is in whole physical pixels, even ones so that its edges are on
 /// pixels around a center on a tile edge.
@@ -126,7 +119,7 @@ impl CountFrame {
         let border = (tile / 48.0).round().max(1.0);
         let height = even(font * FRAME_OF_FONT);
         let text = Vec2::new(
-            pushes.to_string().len() as f32 * DIGIT_OF_FONT,
+            pushes.to_string().len() as f32 * ADVANCE_OF_FONT,
             LINE_OF_FONT,
         ) * font;
         let width = even(text.x + 2.0 * (PADDING_OF_FONT * font + border));

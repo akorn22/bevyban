@@ -346,6 +346,14 @@ pub fn spawn_hud(mut commands: Commands) {
 /// "Fran?ois".
 const FONT: &[u8] = include_bytes!("../../assets/fonts/FiraCode-Medium.ttf");
 
+/// How wide a character of `FONT` is in font sizes: Fira Code's advance,
+/// 1200 of its 1950 units per em. The font is monospaced, so text on the
+/// board is measured without laying it out.
+pub const ADVANCE_OF_FONT: f32 = 1200.0 / 1950.0;
+
+/// A line of text's height in font sizes, Bevy's default `LineHeight`.
+pub const LINE_OF_FONT: f32 = 1.2;
+
 /// Fira Code's SemiBold, for headings, see `BOLD`.
 const BOLD_FONT: &[u8] = include_bytes!("../../assets/fonts/FiraCode-SemiBold.ttf");
 

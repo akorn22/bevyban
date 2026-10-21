@@ -2,19 +2,21 @@
 //! can push, typing one picks that box and labels the cells it can go to, and
 //! typing one of those pushes it there and labels the boxes again.
 
-use crate::board::{Grid, TILE_SIZE};
-use crate::hud::FONT_SIZE;
+use crate::board::{Grid, TILE_SIZE, Z_WALL};
 use crate::hud::camera::TilePixels;
 use crate::hud::hints::KEYCAP_TEXT_DROP;
+use crate::hud::{ADVANCE_OF_FONT, FONT_SIZE, LINE_OF_FONT};
 use crate::keymap::{Keys, LabelsKey, PlayingKey};
-use crate::level::{History, StaticLevel};
+use crate::level::{History, LevelRoot, StaticLevel};
 use crate::look::palette::{LABEL_COLOR, LABEL_TYPED_COLOR, PICK_COLOR};
+use crate::look::pieces::rounded_rect;
 use crate::mode::{Mode, Pick};
-use crate::pick::mouse::Cursor;
 use crate::pick::{AfterMove, PickedBox, PickedWith};
 use crate::replay::{Playback, ReplayKind, ReplaySpeed};
 use bevy::input::keyboard::Key;
 use bevy::prelude::*;
+use bevy::sprite::Anchor;
+use bevy::window::PrimaryWindow;
 use bevyban_core::Pos;
 use bevyban_core::pathing::pushable_boxes;
 
@@ -204,123 +206,137 @@ pub fn type_label(
     }
 }
 
-/// The UI layer the labels are drawn on.
+/// A label on the board: its keycap, with the text on it.
 #[derive(Component)]
-pub struct LabelLayer;
+pub struct LabelMark;
 
-/// A label's box over its cell, placed by `place_labels`.
-#[derive(Component)]
-pub struct LabelAt(Pos);
+/// The keycap's padding left and right of the text and its corner radius,
+/// in UI units, like the keycaps in the hints.
+const KEYCAP_PADDING: f32 = 4.0;
+const KEYCAP_CORNER: f32 = 3.0;
 
-/// Draws the labels as keycaps, the typed part faded, and only those that
-/// can still be typed.
-pub fn show_labels(
-    labels: Res<Labels>,
-    layers: Query<Entity, With<LabelLayer>>,
-    mut commands: Commands,
-) {
-    for layer in &layers {
-        commands.entity(layer).despawn();
-    }
-    let font = || TextFont {
-        font_size: FontSize::Px(FONT_SIZE),
-        ..default()
-    };
-    commands
-        .spawn((
-            LabelLayer,
-            Node {
-                position_type: PositionType::Absolute,
-                width: percent(100),
-                height: percent(100),
-                ..default()
-            },
-        ))
-        .with_children(|layer| {
-            for (cell, typed, rest) in labels.shown() {
-                layer
-                    .spawn((
-                        LabelAt(cell),
-                        Node {
-                            position_type: PositionType::Absolute,
-                            justify_content: JustifyContent::Center,
-                            align_items: AlignItems::Center,
-                            ..default()
-                        },
-                    ))
-                    .with_children(|label| {
-                        label
-                            .spawn((
-                                Node {
-                                    padding: UiRect::axes(px(4), px(0)),
-                                    border_radius: BorderRadius::all(px(3)),
-                                    ..default()
-                                },
-                                BackgroundColor(PICK_COLOR),
-                            ))
-                            .with_children(|cap| {
-                                // The typed part faded.
-                                cap.spawn((
-                                    Text::new(typed),
-                                    font(),
-                                    TextColor(LABEL_TYPED_COLOR),
-                                    // See `spawn_key_hint`.
-                                    Node {
-                                        top: px(FONT_SIZE * KEYCAP_TEXT_DROP),
-                                        ..default()
-                                    },
-                                ))
-                                .with_child((
-                                    TextSpan::new(rest),
-                                    font(),
-                                    TextColor(LABEL_COLOR),
-                                ));
-                            });
-                    });
-            }
-        });
+/// Where a label of `chars` characters goes on its cell: a keycap centered on
+/// the cell, in physical pixels from the cell's top left corner, which is on
+/// a pixel. Labels are as big as the HUD's text, whatever the tile size.
+#[derive(Debug, PartialEq)]
+struct Keycap {
+    /// In window pixels, which text is laid out in.
+    font_size: f32,
+    /// The keycap's top left corner and size, in whole pixels.
+    at: Vec2,
+    size: Vec2,
+    corner: f32,
+    /// The text's top left corner, on a whole pixel so it stays sharp. Like
+    /// on the hints' keycaps, it's moved down to center the letters.
+    text_at: Vec2,
 }
 
-/// Puts each label's box over its cell, every frame, since the camera moves
-/// the board when the window changes.
-pub fn place_labels(
-    cursor: Cursor,
-    static_lvl: Res<StaticLevel>,
-    tile_pixels: Res<TilePixels>,
-    ui_scale: Res<UiScale>,
-    mut labels: Query<(&LabelAt, &mut Node)>,
-) {
-    let Some((window, camera, camera_transform)) = cursor.parts() else {
-        return;
-    };
-    // From physical pixels, and from logical ones, to UI units.
-    let tile = tile_pixels.0 / window.scale_factor() / ui_scale.0;
-    let grid = Grid::of(&static_lvl);
-    for (LabelAt(cell), mut node) in &mut labels {
-        let corner = grid.at(*cell, 0.0) + Vec3::new(-TILE_SIZE / 2.0, TILE_SIZE / 2.0, 0.0);
-        let Ok(corner) = camera.world_to_viewport(camera_transform, corner) else {
-            continue;
-        };
-        let corner = corner / ui_scale.0;
-        let (left, top, size) = (px(corner.x), px(corner.y), px(tile));
-        if node.left != left || node.top != top || node.width != size {
-            node.left = left;
-            node.top = top;
-            node.width = size;
-            node.height = size;
+impl Keycap {
+    fn new(chars: usize, tile: f32, pixels: f32, ui_scale: f32) -> Self {
+        let font_size = FONT_SIZE * ui_scale;
+        let font = font_size * pixels;
+        let padding = (KEYCAP_PADDING * ui_scale * pixels).round();
+        let size = Vec2::new(
+            chars as f32 * ADVANCE_OF_FONT * font + 2.0 * padding,
+            LINE_OF_FONT * font,
+        )
+        .round();
+        let at = ((Vec2::splat(tile) - size) / 2.0).round();
+        let drop = (font * KEYCAP_TEXT_DROP).round();
+        Keycap {
+            font_size,
+            at,
+            size,
+            corner: KEYCAP_CORNER * ui_scale * pixels,
+            text_at: at + Vec2::new(padding, drop),
         }
     }
 }
 
-pub fn hide_labels(layers: Query<Entity, With<LabelLayer>>, mut commands: Commands) {
-    for layer in &layers {
-        commands.entity(layer).despawn();
+/// Draws the labels as keycaps, the typed part faded, and only those that
+/// can still be typed. They're on the board, so the camera moves them with
+/// it, but they're as big as the HUD's text, so they're rebuilt when the
+/// tile size or the UI scale changes.
+#[allow(clippy::too_many_arguments)]
+pub fn show_labels(
+    labels: Res<Labels>,
+    static_lvl: Res<StaticLevel>,
+    tile_pixels: Res<TilePixels>,
+    ui_scale: Res<UiScale>,
+    window: Query<&Window, With<PrimaryWindow>>,
+    marks: Query<Entity, With<LabelMark>>,
+    root: Query<Entity, With<LevelRoot>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<ColorMaterial>>,
+    mut commands: Commands,
+) {
+    for mark in &marks {
+        commands.entity(mark).despawn();
+    }
+    let (Ok(window), Ok(root)) = (window.single(), root.single()) else {
+        return;
+    };
+    let pixels = window.scale_factor();
+    let tile = tile_pixels.0;
+    // World units per physical pixel, and text's scale: it's drawn at
+    // window pixels per unit, so it's scaled down by the camera's zoom to
+    // keep one texel per physical pixel.
+    let per_pixel = TILE_SIZE / tile;
+    let text_scale = Vec3::splat(per_pixel * pixels);
+    // From physical pixels down and right from a cell's top left corner to
+    // world units.
+    let world = |offset: Vec2| Vec2::new(offset.x, -offset.y) * per_pixel;
+    let grid = Grid::of(&static_lvl);
+    let color = materials.add(PICK_COLOR);
+    commands.entity(root).with_children(|board| {
+        for (cell, typed, rest) in labels.shown() {
+            let chars = typed.chars().count() + rest.chars().count();
+            let keycap = Keycap::new(chars, tile, pixels, ui_scale.0);
+            let corner = grid.center(cell) + Vec2::new(-TILE_SIZE / 2.0, TILE_SIZE / 2.0);
+            let center = corner + world(keycap.at + keycap.size / 2.0);
+            let text_at = corner + world(keycap.text_at) - center;
+            board
+                .spawn((
+                    LabelMark,
+                    Mesh2d(meshes.add(rounded_rect(
+                        keycap.size / 2.0 * per_pixel,
+                        keycap.corner * per_pixel,
+                    ))),
+                    MeshMaterial2d(color.clone()),
+                    // Over everything, the overlay too.
+                    Transform::from_translation(center.extend(Z_WALL + 0.8)),
+                ))
+                .with_children(|label| {
+                    let font = || TextFont {
+                        font_size: FontSize::Px(keycap.font_size),
+                        ..default()
+                    };
+                    // The typed part faded.
+                    label
+                        .spawn((
+                            Text2d::new(typed),
+                            font(),
+                            TextColor(LABEL_TYPED_COLOR),
+                            Anchor::TOP_LEFT,
+                            Transform::from_translation(text_at.extend(0.01))
+                                .with_scale(text_scale),
+                        ))
+                        .with_child((TextSpan::new(rest), font(), TextColor(LABEL_COLOR)));
+                });
+        }
+    });
+}
+
+pub fn hide_labels(marks: Query<Entity, With<LabelMark>>, mut commands: Commands) {
+    for mark in &marks {
+        commands.entity(mark).despawn();
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{ALPHABET, Labels, hint_labels};
+    use super::{ALPHABET, Keycap, Labels, hint_labels};
+    use bevy::math::Vec2;
     use bevyban_core::Pos;
 
     #[test]
@@ -371,5 +387,28 @@ mod tests {
         labels.backspace();
         assert_eq!(labels.shown().count(), 18);
         assert_eq!(labels.type_char('s'), Some(Pos(0)));
+    }
+
+    #[test]
+    fn keycaps_are_whole_pixels_centered_on_their_cell() {
+        for (chars, tile, pixels, ui_scale) in [
+            (1, 48.0, 1.0, 1.0),
+            (2, 37.0, 1.25, 1.5),
+            (3, 20.0, 2.0, 1.0),
+        ] {
+            let keycap = Keycap::new(chars, tile, pixels, ui_scale);
+            for v in [keycap.at, keycap.size, keycap.text_at] {
+                assert_eq!(v, v.round(), "{keycap:?}");
+            }
+            let off_center = keycap.at * 2.0 + keycap.size - Vec2::splat(tile);
+            assert!(off_center.abs().max_element() <= 1.0, "{keycap:?}");
+        }
+        // More letters, a wider keycap of the same height.
+        let (one, two) = (
+            Keycap::new(1, 48.0, 1.0, 1.0),
+            Keycap::new(2, 48.0, 1.0, 1.0),
+        );
+        assert!(two.size.x > one.size.x);
+        assert_eq!(two.size.y, one.size.y);
     }
 }
