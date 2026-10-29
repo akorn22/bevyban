@@ -2058,6 +2058,7 @@ dependencies = [
  "criterion",
  "fixedbitset",
  "hashbrown 0.17.1",
+ "web-time",
 ]
 
 [[package]]

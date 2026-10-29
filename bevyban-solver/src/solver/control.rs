@@ -2,7 +2,12 @@ use super::{SearchOutcome, SolverResult};
 use crate::limits::{SearchLimits, StopReason};
 use crate::progress::{ProgressReport, ProgressReporter};
 use crate::state::expand::ExpandCounts;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+// `std::time::Instant::now` panics on wasm32-unknown-unknown.
+#[cfg(not(target_arch = "wasm32"))]
+use std::time::Instant;
+#[cfg(target_arch = "wasm32")]
+use web_time::Instant;
 
 /// Search counters that don't live in the visited set or the frontier.
 #[derive(Default)]
