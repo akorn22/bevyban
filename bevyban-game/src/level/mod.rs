@@ -13,8 +13,10 @@ use crate::hud::ProgressText;
 use crate::look::pieces::PlayerShape;
 use crate::mode::Pick;
 use bevy::prelude::*;
+#[cfg(not(target_arch = "wasm32"))]
 use loader::discover_level_packs_in_dir;
 use spawn::spawn_from_ir;
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::Path;
 
 pub struct LevelPlugin;
@@ -67,10 +69,13 @@ impl CurrentLevel {
 }
 
 pub fn discover_level_packs(mut commands: Commands, asset_server: Res<AssetServer>) {
+    #[cfg(not(target_arch = "wasm32"))]
     let packs = discover_level_packs_in_dir(
         Path::new("bevyban-game/assets/levels").to_path_buf(),
         &asset_server,
     );
+    #[cfg(target_arch = "wasm32")]
+    let packs = loader::web_level_packs(&asset_server);
 
     info!("Found {} level packs", packs.len());
 

@@ -6,6 +6,7 @@ use crate::keymap::{Keys, SolvingKey};
 use crate::level::StaticLevel;
 use crate::mode::Mode;
 use crate::replay::{Playback, ReplayKind, ReplaySpeed};
+use bevy::platform::time::Instant;
 use bevy::prelude::*;
 use bevy::tasks::futures::check_ready;
 use bevy::tasks::{AsyncComputeTaskPool, Task};
@@ -22,7 +23,6 @@ use std::num::NonZeroUsize;
 use std::ops::ControlFlow;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
 
 pub struct SolvingPlugin;
 

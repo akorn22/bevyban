@@ -10,11 +10,12 @@ use crate::mode::{Mode, Replay};
 use crate::replay::{Playback, ReplayKind, ReplaySpeed, ReplaySteps};
 use crate::solving::{ProgressStats, SolutionTask, SolverSettings, check_for_solution};
 use bevy::asset::uuid_handle;
+use bevy::platform::time::Instant;
 use bevy::prelude::*;
 use bevyban_core::MoveType;
 use camera::{TilePixels, fit_camera, scale_ui, spawn_camera};
 use hints::{KEY_HINT_COLUMNS, KEY_HINT_ROW_HEIGHT, KEY_HINT_ROWS, KeyHints, update_key_hints};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 pub struct HudPlugin;
 

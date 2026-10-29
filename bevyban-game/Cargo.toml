@@ -4,10 +4,14 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-bevy = { version = "0.20.0-rc.2", features = ["dynamic_linking", "debug", "serialize"] }
+bevy = { version = "0.20.0-rc.2", features = ["debug", "serialize"] }
 crossbeam = "0.8.4"
 bevyban-core = { version = "0.1.0", path = "../bevyban-core" }
 bevyban-solver = { version = "0.1.0", path = "../bevyban-solver" }
 serde = { version = "1.0.229", features = ["derive"] }
 ron = "0.12.2"
 dirs = "7.0.0"
+
+# Dynamic linking for faster non-wasm builds.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+bevy = { version = "0.20.0-rc.2", features = ["dynamic_linking"] }

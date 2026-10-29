@@ -13,8 +13,9 @@ pub struct SokobanLevelLoader;
 use bevy::tasks::ConditionalSendFuture;
 
 use bevyban_core::{LevelParseError, Pack, decode_pack, parse_pack};
-use std::path::PathBuf;
-use std::{fmt, fs};
+use std::fmt;
+#[cfg(not(target_arch = "wasm32"))]
+use std::{fs, path::PathBuf};
 
 #[derive(Debug)]
 pub enum LevelLoadError {
@@ -102,6 +103,7 @@ pub fn pack_name(file_stem: &str) -> String {
 
 /// Finds the packs in `dir` and starts loading all of them, so their level
 /// counts and notes are known before one is played.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn discover_level_packs_in_dir(dir: PathBuf, asset_server: &AssetServer) -> Vec<LevelPackInfo> {
     let mut packs = fs::read_dir(dir)
         .expect("Failed to read assets/levels")
@@ -129,6 +131,23 @@ pub fn discover_level_packs_in_dir(dir: PathBuf, asset_server: &AssetServer) -> 
             })
         })
         .collect::<Vec<_>>();
+
+    packs.sort_by(|a, b| a.name.cmp(&b.name));
+
+    packs
+}
+
+/// Starts loading the packs of a web build, which can't list a folder over
+/// HTTP: the ones its build copies next to the page.
+#[cfg(target_arch = "wasm32")]
+pub fn web_level_packs(asset_server: &AssetServer) -> Vec<LevelPackInfo> {
+    let mut packs: Vec<_> = ["easy.xsb", "Microban_155.xsb"]
+        .into_iter()
+        .map(|file| LevelPackInfo {
+            name: pack_name(file.rsplit_once('.').map_or(file, |(stem, _)| stem)),
+            handle: asset_server.load(format!("levels/{file}")),
+        })
+        .collect();
 
     packs.sort_by(|a, b| a.name.cmp(&b.name));
 
