@@ -5,3 +5,5 @@
 perf.data*
 flamegraph.svg
 massif.out*
+# direnv cache (nix-direnv)
+/.direnv

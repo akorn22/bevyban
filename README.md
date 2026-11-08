@@ -9,6 +9,16 @@ A Sokoban game built with [Bevy](https://bevy.org), plus a push-optimal solver.
 | `bevyban-cli`    | Runs the solver on level packs from the command line              |
 | `bevyban-game`   | The Bevy game, which can also run the solver on the current level |
 
+## Setup
+
+The toolchain is pinned in `rust-toolchain.toml` (Rust 1.99.1 with the
+`wasm32-unknown-unknown` target); rustup picks it up by itself.
+
+On NixOS, `flake.nix` provides a dev shell with that toolchain and Bevy's
+native libraries (Vulkan, Wayland, ALSA, udev, …, also on `LD_LIBRARY_PATH`).
+With direnv it loads on `cd` after a one-time `direnv allow`; without,
+`nix develop`.
+
 ## Level packs
 
 Level packs live in `bevyban-game/assets/levels/`. Only `easy.xsb` is in git: the
