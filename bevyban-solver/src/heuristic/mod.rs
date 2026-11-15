@@ -3,6 +3,7 @@ use crate::level::LevelData;
 use crate::state::State;
 use crate::state::expand::Successor;
 
+mod linear_conflicts;
 mod matching;
 
 pub(crate) use matching::MinMatching;
