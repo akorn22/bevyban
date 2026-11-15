@@ -15,10 +15,10 @@ pub enum HeuristicKind {
     /// Sum of each box's push distance to its nearest goal.
     SimpleLowerBound,
     /// Cheapest assignment of boxes to distinct goals.
-    #[default]
     MinMatching,
     /// Minimum matching, plus 2 for each pair of neighbouring boxes that
     /// block each other's pushes towards the goals.
+    #[default]
     MatchingLinearConflicts,
 }
 
