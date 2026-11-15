@@ -35,13 +35,14 @@ impl Pack {
     }
 }
 
-/// One level, run with A* and every heuristic, and with BFS too unless the
-/// case is A* only.
+/// One level, run with A* and each of `heuristics`, and with BFS too unless
+/// the case is A* only.
 struct Case {
     pack: Pack,
     level: usize,
     /// Skips BFS, for levels it can't finish in reasonable time.
     astar_only: bool,
+    heuristics: &'static [HeuristicKind],
 }
 
 const fn case(pack: Pack, level: usize) -> Case {
@@ -49,14 +50,26 @@ const fn case(pack: Pack, level: usize) -> Case {
         pack,
         level,
         astar_only: false,
+        heuristics: &HeuristicKind::ALL,
     }
 }
 
 const fn astar_only(pack: Pack, level: usize) -> Case {
     Case {
-        pack,
-        level,
         astar_only: true,
+        ..case(pack, level)
+    }
+}
+
+/// A* only, with the matching heuristics: for levels the simple bound can't
+/// finish in reasonable time either.
+const fn matching_only(pack: Pack, level: usize) -> Case {
+    Case {
+        heuristics: &[
+            HeuristicKind::MinMatching,
+            HeuristicKind::MatchingLinearConflicts,
+        ],
+        ..astar_only(pack, level)
     }
 }
 
@@ -92,6 +105,14 @@ const GROUPS: &[Group] = &[
             astar_only(Microban, 145),
             astar_only(Microban, 146),
         ],
+    },
+    // Boxes in a row that block each other's pushes towards the goals: linear
+    // conflicts cut the expansions about 8x over plain matching.
+    Group {
+        name: "conflicts",
+        sample_size: 10,
+        measurement_time: Some(Duration::from_secs(20)),
+        cases: &[matching_only(XSokoban, 3)],
     },
     // Expansions dominate and the heuristics barely prune: measures states per
     // second, including the cost of computing the matching.
@@ -131,7 +152,7 @@ fn solvers(case: &Case) -> Vec<(String, CreateSolver)> {
             Box::new(|level| SolverConfig::Bfs(BfsConfig::new(level)).create()),
         ));
     }
-    for heuristic in HeuristicKind::ALL {
+    for &heuristic in case.heuristics {
         solvers.push((
             format!("astar-{}", heuristic.id()),
             Box::new(move |level| {

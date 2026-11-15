@@ -102,16 +102,17 @@ cargo fmt --all
 
 The solver has one [criterion](https://bheisler.github.io/criterion.rs/book/)
 benchmark, `bevyban-solver/benches/solver.rs`. It runs every level with A* and
-each heuristic, and with BFS where BFS can finish. Levels are grouped by what
-they measure, and benchmark ids read `<group>/<pack>-<level>/<solver>`, with
-the CLI's 1-based level numbers:
+each heuristic that can finish it, and with BFS where BFS can finish. Levels
+are grouped by what they measure, and benchmark ids read
+`<group>/<pack>-<level>/<solver>`, with the CLI's 1-based level numbers:
 
-| Group       | Measures                                                                            | Levels                                        |
-|-------------|-------------------------------------------------------------------------------------|-----------------------------------------------|
-| `overhead`  | Per-solve setup cost; each solve takes 1-3 microseconds                             | Microban 1, 2                                 |
-| `heuristic` | How well the lower bound prunes; matching is 2-10x faster than the simple bound     | Microban 105, 126, 150, 145 and 146 (A* only) |
-| `volume`    | States per second where the heuristics barely prune, including the cost of matching | Microban 98, 117, 123                         |
-| `large`     | Searches of seconds and millions of states: memory and cache effects                | Microban 139, XSokoban 1                      |
+| Group       | Measures                                                                                | Levels                                            |
+|-------------|-----------------------------------------------------------------------------------------|---------------------------------------------------|
+| `overhead`  | Per-solve setup cost; each solve takes 1-3 microseconds                                 | Microban 1, 2                                     |
+| `heuristic` | How well the lower bound prunes; matching is 2-10x faster than the simple bound         | Microban 105, 126, 150, 145 and 146 (A* only)     |
+| `conflicts` | Boxes that block each other in rows; linear conflicts prune about 8x more than matching | XSokoban 3 (A* with the matching heuristics only) |
+| `volume`    | States per second where the heuristics barely prune, including the cost of matching     | Microban 98, 117, 123                             |
+| `large`     | Searches of seconds and millions of states: memory and cache effects                    | Microban 139, XSokoban 1                          |
 
 The levels were picked from a survey of all Microban levels (see below), to
 cover each group with a few levels that finish in reasonable time.
