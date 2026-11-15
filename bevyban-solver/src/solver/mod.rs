@@ -4,7 +4,7 @@ mod control;
 mod worker;
 
 use crate::heuristic::Heuristic;
-use crate::heuristic::{MinMatching, SimpleLowerBound};
+use crate::heuristic::{ConflictMatching, MinMatching, SimpleLowerBound};
 use crate::limits::{SearchLimits, StopReason};
 use crate::progress::{ProgressReport, ProgressReporter};
 use astar::{AStarConfig, AStarSolver};
@@ -35,6 +35,7 @@ impl SolverConfig<'_> {
             Self::AStar(config) => match config.heuristic {
                 HeuristicKind::SimpleLowerBound => astar::<SimpleLowerBound>(config),
                 HeuristicKind::MinMatching => astar::<MinMatching>(config),
+                HeuristicKind::MatchingLinearConflicts => astar::<ConflictMatching>(config),
             },
         }
     }

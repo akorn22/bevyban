@@ -6,6 +6,7 @@ use crate::state::expand::Successor;
 mod linear_conflicts;
 mod matching;
 
+pub(crate) use linear_conflicts::ConflictMatching;
 pub(crate) use matching::MinMatching;
 
 /// Which lower bound A* uses to estimate the pushes left in a state.
@@ -16,17 +17,25 @@ pub enum HeuristicKind {
     /// Cheapest assignment of boxes to distinct goals.
     #[default]
     MinMatching,
+    /// Minimum matching, plus 2 for each pair of neighbouring boxes that
+    /// block each other's pushes towards the goals.
+    MatchingLinearConflicts,
 }
 
 impl HeuristicKind {
     /// Every heuristic, e.g. for selection menus.
-    pub const ALL: [HeuristicKind; 2] = [Self::SimpleLowerBound, Self::MinMatching];
+    pub const ALL: [HeuristicKind; 3] = [
+        Self::SimpleLowerBound,
+        Self::MinMatching,
+        Self::MatchingLinearConflicts,
+    ];
 
     /// Short identifier for command line options and logs.
     pub fn id(self) -> &'static str {
         match self {
             Self::SimpleLowerBound => "simple",
             Self::MinMatching => "matching",
+            Self::MatchingLinearConflicts => "matching+lc",
         }
     }
 
@@ -35,6 +44,7 @@ impl HeuristicKind {
         match self {
             Self::SimpleLowerBound => "simple lower bound",
             Self::MinMatching => "minimum matching",
+            Self::MatchingLinearConflicts => "matching + linear conflicts",
         }
     }
 }
@@ -140,7 +150,7 @@ impl SuccessorHeuristic for SimpleSuccessors<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Heuristic, MinMatching, SimpleLowerBound, SuccessorHeuristic};
+    use super::{ConflictMatching, Heuristic, MinMatching, SimpleLowerBound, SuccessorHeuristic};
     use crate::level::LevelData;
     use crate::state::expand::Expander;
     use crate::test_helper::pack;
@@ -213,5 +223,14 @@ mod tests {
             without > 0 && with > 0,
             "no successor was an unmatchable deadlock"
         );
+    }
+
+    #[test]
+    fn conflict_successors_match_fresh() {
+        for file in ["Microban_155.xsb", "XSokoban_90.xsb"] {
+            let levels = pack(file);
+            assert_successors_match_fresh::<ConflictMatching, false>(&levels, 200);
+            assert_successors_match_fresh::<ConflictMatching, true>(&levels, 200);
+        }
     }
 }
