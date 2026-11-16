@@ -18,13 +18,9 @@ pub(crate) fn compute_goal_distances(map: &StaticLevel) -> Vec<u32> {
     pull_distances(map, &map.walls, map.goals.ones().map(Pos))
 }
 
-/// Like `compute_goal_distances`, but only towards `goal`.
-pub(crate) fn compute_distances_to(map: &StaticLevel, goal: Pos) -> Vec<u32> {
-    pull_distances(map, &map.walls, [goal])
-}
-
-/// Like `compute_distances_to`, but with `walls` in place of the level's
-/// walls, e.g. with boxes that never move again added.
+/// Like `compute_goal_distances`, but only towards `goal`, and with `walls`
+/// in place of the level's walls, e.g. with boxes that never move again
+/// added.
 pub(crate) fn compute_distances_with_walls(
     map: &StaticLevel,
     walls: &FixedBitSet,

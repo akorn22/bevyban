@@ -1,5 +1,5 @@
 use crate::deadlock::freeze::FreezeCheck;
-use crate::heuristic::matching::{GoalDistances, distance_table};
+use crate::heuristic::matching::{GoalDistances, GoalTable};
 use crate::level::LevelData;
 use bevyban_core::Pos;
 use fixedbitset::FixedBitSet;
@@ -23,9 +23,9 @@ const MAX_CACHED_ENTRIES: usize = 16 << 20;
 pub(crate) struct FrozenGoals {
     data: Arc<LevelData>,
     freeze: FreezeCheck,
-    /// Distance tables (see `distance_table`) by frozen boxes. Cleared when
-    /// it holds more than `MAX_CACHED_ENTRIES` entries in total.
-    tables: HashMap<FixedBitSet, Arc<[u32]>>,
+    /// Tables by frozen boxes. Cleared when it holds more than
+    /// `MAX_CACHED_ENTRIES` entries in total.
+    tables: HashMap<FixedBitSet, Arc<GoalTable>>,
     cached_entries: usize,
     /// Boxes of the parent whose successors are being estimated, changed in
     /// place to a successor's to check whether its pushed box froze.
@@ -46,7 +46,7 @@ impl GoalDistances for FrozenGoals {
         self.find(boxes, key);
     }
 
-    fn table(&mut self, key: &FixedBitSet) -> Arc<[u32]> {
+    fn table(&mut self, key: &FixedBitSet) -> Arc<GoalTable> {
         FrozenGoals::table(self, key)
     }
 
@@ -121,9 +121,8 @@ impl FrozenGoals {
             && self.freeze.is_frozen_on_goal(&self.data, boxes, cell)
     }
 
-    /// The distance table with the boxes on `frozen` as walls, computed on
-    /// first use.
-    pub(crate) fn table(&mut self, frozen: &FixedBitSet) -> Arc<[u32]> {
+    /// The table with the boxes on `frozen` as walls, computed on first use.
+    pub(crate) fn table(&mut self, frozen: &FixedBitSet) -> Arc<GoalTable> {
         // Keys have one bit per cell, but an empty default set may have none.
         if frozen.len() != self.data.size() {
             let mut sized = frozen.clone();
@@ -134,7 +133,7 @@ impl FrozenGoals {
             return Arc::clone(table);
         }
 
-        let table: Arc<[u32]> = distance_table(&self.data.level, frozen).into();
+        let table = Arc::new(GoalTable::new(&self.data.level, frozen.clone()));
         if self.cached_entries + table.len() > MAX_CACHED_ENTRIES {
             self.tables.clear();
             self.cached_entries = 0;
@@ -149,12 +148,13 @@ impl FrozenGoals {
 mod tests {
     use super::FrozenGoals;
     use crate::deadlock::dead_squares::UNREACHABLE;
+    use crate::heuristic::matching::GoalTable;
     use crate::heuristic::{FrozenMatching, Heuristic, MinMatching};
     use crate::level::LevelData;
     use crate::state::State;
     use crate::state::expand::Expander;
     use crate::test_helper::{level, pack};
-    use bevyban_core::Pos;
+    use bevyban_core::{Direction, Pos};
     use fixedbitset::FixedBitSet;
     use std::collections::{HashSet, VecDeque};
     use std::sync::Arc;
@@ -214,7 +214,8 @@ mod tests {
             let cell = level.cell(x, y).0;
             level.goals.ones().position(|g| g == cell).unwrap()
         };
-        let at = |table: &[u32], x, y, goal| table[level.cell(x, y).0 * columns + goal];
+        let at =
+            |table: &GoalTable, x, y, goal| table.distance[level.cell(x, y).0 * columns + goal];
 
         assert_eq!(at(&none, 4, 2, goal(4, 1)), 1);
         assert_eq!(at(&table, 4, 2, goal(4, 1)), 7);
@@ -223,7 +224,13 @@ mod tests {
         assert_eq!(at(&table, 4, 3, goal(4, 1)), UNREACHABLE);
         assert_eq!(at(&table, 2, 3, goal(4, 3)), UNREACHABLE);
         // Walls only make distances longer.
-        assert!(table.iter().zip(none.iter()).all(|(f, n)| f >= n));
+        let pairs = table.distance.iter().zip(none.distance.iter());
+        assert!(pairs.into_iter().all(|(f, n)| f >= n));
+        // Pushing it up would bring it closer to its goal, but needs the
+        // player on the frozen box.
+        let up = 1 << Direction::Up.index();
+        assert_eq!(none.improving[level.cell(4, 2).0] & up, up);
+        assert_eq!(table.improving[level.cell(4, 2).0] & up, 0);
     }
 
     #[test]
@@ -237,7 +244,9 @@ mod tests {
         let first = cached.table(&frozen);
         let again = cached.table(&frozen);
         assert!(Arc::ptr_eq(&first, &again));
-        assert_eq!(*first, *FrozenGoals::new(data).table(&frozen));
+        let fresh = FrozenGoals::new(data).table(&frozen);
+        assert_eq!(first.distance, fresh.distance);
+        assert_eq!(first.improving, fresh.improving);
     }
 
     #[test]

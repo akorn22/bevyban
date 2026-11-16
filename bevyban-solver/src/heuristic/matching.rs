@@ -1,4 +1,5 @@
 use crate::deadlock::dead_squares::{UNREACHABLE, compute_distances_with_walls};
+use crate::heuristic::linear_conflicts::improving_pushes;
 use crate::heuristic::{Heuristic, SuccessorHeuristic};
 use crate::level::LevelData;
 use crate::state::State;
@@ -22,8 +23,8 @@ pub(crate) trait GoalDistances {
     /// Sets `key` to the key of a state with `boxes`.
     fn key(&mut self, boxes: &FixedBitSet, key: &mut Self::Key);
 
-    /// The table for `key`, see `distance_table`.
-    fn table(&mut self, key: &Self::Key) -> Arc<[u32]>;
+    /// The table for `key`.
+    fn table(&mut self, key: &Self::Key) -> Arc<GoalTable>;
 
     /// Remembers the boxes and key of the parent whose successors come next.
     fn set_parent(&mut self, boxes: &FixedBitSet, key: &Self::Key);
@@ -39,20 +40,20 @@ pub(crate) trait GoalDistances {
 }
 
 /// The distances with only walls in the way, the same for every state.
-pub(crate) struct StaticDistances(Arc<[u32]>);
+pub(crate) struct StaticDistances(Arc<GoalTable>);
 
 impl GoalDistances for StaticDistances {
     type Key = ();
 
     fn new(data: &Arc<LevelData>) -> Self {
         let no_frozen = FixedBitSet::with_capacity(data.size());
-        Self(distance_table(&data.level, &no_frozen).into())
+        Self(Arc::new(GoalTable::new(&data.level, no_frozen)))
     }
 
     #[inline]
     fn key(&mut self, _: &FixedBitSet, _: &mut ()) {}
 
-    fn table(&mut self, _: &()) -> Arc<[u32]> {
+    fn table(&mut self, _: &()) -> Arc<GoalTable> {
         Arc::clone(&self.0)
     }
 
@@ -82,9 +83,9 @@ impl GoalDistances for StaticDistances {
 pub(crate) struct MinMatching<D: GoalDistances = StaticDistances> {
     goals: usize,
     distances: D,
-    /// `distance[cell * goals + goal]`: pushes from `cell` onto `goal`, for
-    /// the states with key `key`, which includes the last expanded state.
-    distance: Arc<[u32]>,
+    /// The table of the states with key `key`, which includes the last
+    /// expanded state.
+    table: Arc<GoalTable>,
     key: D::Key,
     /// Cells of the last expanded state's boxes, one per row. A row keeps its
     /// cell until that box moves, so the matching can be carried over.
@@ -100,36 +101,58 @@ pub(crate) struct MinMatching<D: GoalDistances = StaticDistances> {
     evaluated_boxes: Vec<Pos>,
     /// Key of the evaluated state or successor.
     evaluated_key: D::Key,
+    /// Table of the state `evaluate` last found an estimate for.
+    evaluated_table: Arc<GoalTable>,
+    /// Table of the last successor estimated, if not the parent's.
+    successor_table: Option<Arc<GoalTable>>,
     /// Rows (1-based) whose box moved, for `repair_parent`.
     moved_rows: Vec<usize>,
     /// Matching of the evaluated state or successor.
     work: Hungarian,
 }
 
-/// Push distances from every cell to every goal, laid out as
-/// `table[cell * goals + goal]` with goals counted in cell order.
-///
-/// The boxes on `frozen`, all on goals, can never be pushed again, so they
-/// count as walls: a frozen box can only be matched with its own goal, at no
-/// cost, and no other box can reach a frozen goal.
-pub(crate) fn distance_table(level: &StaticLevel, frozen: &FixedBitSet) -> Vec<u32> {
-    let goals = level.goals.count_ones(..);
-    let size = level.width * level.height;
-    let mut walls = level.walls.clone();
-    walls.union_with(frozen);
+/// What the heuristics know about the boxes' ways to the goals, with the
+/// boxes on `frozen`, all on goals, as walls: they can never be pushed again.
+pub(crate) struct GoalTable {
+    pub(crate) frozen: FixedBitSet,
+    /// `distance[cell * goals + goal]`: pushes from `cell` onto `goal`, with
+    /// goals counted in cell order. A frozen box can only be matched with its
+    /// own goal, at no cost, and no other box can reach a frozen goal.
+    pub(crate) distance: Box<[u32]>,
+    /// See `improving_pushes`.
+    pub(crate) improving: Box<[u8]>,
+}
 
-    let mut table = vec![UNREACHABLE; size * goals];
-    for (goal, cell) in level.goals.ones().enumerate() {
-        if frozen.contains(cell) {
-            table[cell * goals + goal] = 0;
-            continue;
+impl GoalTable {
+    pub(crate) fn new(level: &StaticLevel, frozen: FixedBitSet) -> Self {
+        let goals = level.goals.count_ones(..);
+        let size = level.width * level.height;
+        let mut walls = level.walls.clone();
+        walls.union_with(&frozen);
+
+        let mut distance = vec![UNREACHABLE; size * goals];
+        for (goal, cell) in level.goals.ones().enumerate() {
+            if frozen.contains(cell) {
+                distance[cell * goals + goal] = 0;
+                continue;
+            }
+            let distances = compute_distances_with_walls(level, &walls, Pos(cell));
+            for (cell, &d) in distances.iter().enumerate() {
+                distance[cell * goals + goal] = d;
+            }
         }
-        let distances = compute_distances_with_walls(level, &walls, Pos(cell));
-        for (cell, &d) in distances.iter().enumerate() {
-            table[cell * goals + goal] = d;
+
+        Self {
+            improving: improving_pushes(level, &walls, &distance),
+            distance: distance.into(),
+            frozen,
         }
     }
-    table
+
+    /// Table entries, to account for its memory.
+    pub(crate) fn len(&self) -> usize {
+        self.distance.len() + self.improving.len()
+    }
 }
 
 /// Cost of assigning `boxes[b]` to goal `g`.
@@ -158,12 +181,13 @@ impl<D: GoalDistances> Heuristic for MinMatching<D> {
     fn new(data: &Arc<LevelData>) -> Self {
         let mut distances = D::new(data);
         let key = D::Key::default();
-        let distance = distances.table(&key);
+        let table = distances.table(&key);
 
         Self {
             goals: data.level.goals.count_ones(..),
             distances,
-            distance,
+            evaluated_table: Arc::clone(&table),
+            table,
             key,
             boxes: Vec::new(),
             row_of_cell: vec![0; data.size()],
@@ -172,6 +196,7 @@ impl<D: GoalDistances> Heuristic for MinMatching<D> {
             parent: Hungarian::default(),
             evaluated_boxes: Vec::new(),
             evaluated_key: D::Key::default(),
+            successor_table: None,
             moved_rows: Vec::new(),
             work: Hungarian::default(),
         }
@@ -185,14 +210,14 @@ impl<D: GoalDistances> Heuristic for MinMatching<D> {
         }
 
         self.distances.key(state.boxes(), &mut self.evaluated_key);
-        let table = if self.evaluated_key == self.key {
-            Arc::clone(&self.distance)
+        self.evaluated_table = if self.evaluated_key == self.key {
+            Arc::clone(&self.table)
         } else {
             self.distances.table(&self.evaluated_key)
         };
 
         let boxes = &self.evaluated_boxes;
-        let cost = pair_cost(&table, self.goals, boxes);
+        let cost = pair_cost(&self.evaluated_table.distance, self.goals, boxes);
         estimate(self.work.solve(boxes.len(), self.goals, cost))
     }
 
@@ -208,7 +233,7 @@ impl<D: GoalDistances> Heuristic for MinMatching<D> {
         let raised = !same_table && D::dominates(&self.evaluated_key, &self.key);
         if !same_table {
             self.key.clone_from(&self.evaluated_key);
-            self.distance = self.distances.table(&self.key);
+            self.table = self.distances.table(&self.key);
         }
         self.distances.set_parent(boxes, &self.key);
 
@@ -244,8 +269,15 @@ impl<D: GoalDistances> Heuristic for MinMatching<D> {
         self.parent.copy_solution(&snapshot.parent);
         if snapshot.key != self.key {
             self.key.clone_from(&snapshot.key);
-            self.distance = self.distances.table(&self.key);
+            self.table = self.distances.table(&self.key);
         }
+    }
+}
+
+impl<D: GoalDistances> MinMatching<D> {
+    /// The table of the state `evaluate` last found an estimate for.
+    pub(crate) fn evaluated_table(&self) -> &Arc<GoalTable> {
+        &self.evaluated_table
     }
 }
 
@@ -256,7 +288,11 @@ impl MinMatching {
     pub(crate) fn assignment(&self) -> impl Iterator<Item = (Pos, usize, u32)> + '_ {
         self.evaluated_boxes.iter().enumerate().map(|(row, &cell)| {
             let goal = self.work.col_of(row + 1) - 1;
-            (cell, goal, self.distance[cell.0 * self.goals + goal])
+            (
+                cell,
+                goal,
+                self.evaluated_table.distance[cell.0 * self.goals + goal],
+            )
         })
     }
 }
@@ -280,7 +316,7 @@ impl<D: GoalDistances> MinMatching<D> {
             self.row_of_cell[cell.0] = row;
         }
 
-        let cost = pair_cost(&self.distance, self.goals, &self.boxes);
+        let cost = pair_cost(&self.table.distance, self.goals, &self.boxes);
         self.parent.solve(self.boxes.len(), self.goals, cost)
     }
 
@@ -303,12 +339,12 @@ impl<D: GoalDistances> MinMatching<D> {
             if raised {
                 self.moved_rows.push(row + 1);
             } else {
-                let cost = pair_cost(&self.distance, self.goals, &self.boxes);
+                let cost = pair_cost(&self.table.distance, self.goals, &self.boxes);
                 self.parent.reassign(row + 1, self.goals, &cost);
             }
         }
 
-        let cost = pair_cost(&self.distance, self.goals, &self.boxes);
+        let cost = pair_cost(&self.table.distance, self.goals, &self.boxes);
         if raised {
             self.parent
                 .reassign_raised(&self.moved_rows, self.goals, &cost);
@@ -326,29 +362,45 @@ pub(crate) struct MatchingSuccessors<'a, D: GoalDistances = StaticDistances> {
     h: u32,
 }
 
+impl<D: GoalDistances> MatchingSuccessors<'_, D> {
+    /// The parent's table.
+    pub(crate) fn table(&self) -> &Arc<GoalTable> {
+        &self.matching.table
+    }
+
+    /// The table of the successor `evaluate` was last called for, if it isn't
+    /// the parent's.
+    pub(crate) fn successor_table(&self) -> Option<&Arc<GoalTable>> {
+        self.matching.successor_table.as_ref()
+    }
+}
+
 impl<D: GoalDistances> SuccessorHeuristic for MatchingSuccessors<'_, D> {
     fn evaluate(&mut self, successor: &Successor) -> Option<u32> {
         let MinMatching {
             goals,
             distances,
-            distance,
+            table,
             boxes,
             row_of_cell,
             parent,
             evaluated_key,
+            successor_table,
             work,
             ..
         } = &mut *self.matching;
         let goals = *goals;
+        let distance = &table.distance;
+        *successor_table = None;
 
         let row = row_of_cell[successor.box_from.0];
         debug_assert_eq!(boxes[row], successor.box_from);
 
         if distances.successor_key(successor.box_from, successor.box_to, evaluated_key) {
-            let table = distances.table(evaluated_key);
+            let table = successor_table.insert(distances.table(evaluated_key));
             boxes[row] = successor.box_to;
             let total = {
-                let cost = pair_cost(&table, goals, boxes);
+                let cost = pair_cost(&table.distance, goals, boxes);
                 if boxes.len() == goals {
                     work.copy_solution(parent);
                     work.reassign_raised(&[row + 1], goals, &cost);

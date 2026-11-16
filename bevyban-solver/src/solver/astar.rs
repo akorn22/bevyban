@@ -75,6 +75,17 @@ const CHUNK_SIZE: usize = 16;
 /// at once (tunnel macros, see `Expander`), so `g` grows by its push count, not
 /// by one.
 ///
+/// With a consistent heuristic, a state is first expanded with the fewest
+/// pushes to it. With one that is only admissible, such as
+/// `FrozenConflictMatching`, a cheaper path to an expanded state can turn up
+/// later, through a successor whose estimate dropped by more than its pushes.
+/// The tree then stores the state again with the fewer pushes, and it is
+/// queued and expanded again. That is A* with re-opening, which still finds
+/// the fewest pushes first: until then, some state on a cheapest solution is
+/// queued with its fewest pushes and an `f` of at most that solution's pushes.
+/// see: Judea Pearl, "Heuristics: Intelligent Search Strategies for Computer
+/// Problem Solving", Addison-Wesley, 1984
+///
 /// It expands in rounds of up to `ROUND_SIZE` nodes with the lowest `f`. In
 /// phase A, the threads' workers claim chunks of the round and expand them,
 /// reading the tree but not changing it. In phase B, the calling thread stores
@@ -250,10 +261,12 @@ impl<H: Heuristic + Send, const TUNNELS: bool, const CORRALS: bool> SokobanSolve
                     return control.finish(SearchOutcome::Stopped(reason), stats);
                 }
 
-                // Up to `ROUND_SIZE` nodes with the lowest `f`. Expanding them
-                // in any order is the same as one after another: none of their
-                // successors can reach another of them with fewer pushes, as
-                // the estimate is consistent.
+                // Up to `ROUND_SIZE` nodes with the lowest `f`. With a
+                // consistent estimate, expanding them in any order is the same
+                // as one after another: none of their successors can reach
+                // another of them with fewer pushes. With one that is only
+                // admissible, one can, and that node is then expanded again
+                // from its cheaper path in a later round, see `AStarSolver`.
                 let round_size = ROUND_SIZE.min(control.budget(&counters));
                 let Some(f) = open.peek_f() else {
                     break;

@@ -69,6 +69,7 @@ const fn matching_only(pack: Pack, level: usize) -> Case {
             HeuristicKind::MinMatching,
             HeuristicKind::MatchingLinearConflicts,
             HeuristicKind::MatchingFrozen,
+            HeuristicKind::MatchingFrozenLinearConflicts,
         ],
         ..astar_only(pack, level)
     }

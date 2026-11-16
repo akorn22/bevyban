@@ -14,6 +14,9 @@ pub(crate) use matching::MinMatching;
 /// Minimum matching with the boxes frozen on goals as walls.
 pub(crate) type FrozenMatching = MinMatching<frozen::FrozenGoals>;
 
+/// `FrozenMatching` plus linear conflicts. Admissible, but not consistent.
+pub(crate) type FrozenConflictMatching = ConflictMatching<frozen::FrozenGoals>;
+
 /// Which lower bound A* uses to estimate the pushes left in a state.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum HeuristicKind {
@@ -28,15 +31,20 @@ pub enum HeuristicKind {
     /// Minimum matching, with boxes that are on goals and can never move
     /// again counted as walls.
     MatchingFrozen,
+    /// Both of the above. The estimate can drop by more than one push when a
+    /// box freezes, which costs A* some repeated expansions but keeps its
+    /// solutions push-optimal.
+    MatchingFrozenLinearConflicts,
 }
 
 impl HeuristicKind {
     /// Every heuristic, e.g. for selection menus.
-    pub const ALL: [HeuristicKind; 4] = [
+    pub const ALL: [HeuristicKind; 5] = [
         Self::SimpleLowerBound,
         Self::MinMatching,
         Self::MatchingLinearConflicts,
         Self::MatchingFrozen,
+        Self::MatchingFrozenLinearConflicts,
     ];
 
     /// Short identifier for command line options and logs.
@@ -46,6 +54,7 @@ impl HeuristicKind {
             Self::MinMatching => "matching",
             Self::MatchingLinearConflicts => "matching+lc",
             Self::MatchingFrozen => "matching+frozen",
+            Self::MatchingFrozenLinearConflicts => "matching+frozen+lc",
         }
     }
 
@@ -56,6 +65,7 @@ impl HeuristicKind {
             Self::MinMatching => "minimum matching",
             Self::MatchingLinearConflicts => "matching + linear conflicts",
             Self::MatchingFrozen => "matching + frozen boxes",
+            Self::MatchingFrozenLinearConflicts => "matching + frozen boxes + linear conflicts",
         }
     }
 }
@@ -64,7 +74,9 @@ impl HeuristicKind {
 ///
 /// To keep A* push-optimal, an estimate must never exceed the real number of
 /// pushes (admissible). If it also drops by at most 1 per push (consistent),
-/// A* never has to expand a state twice.
+/// A* never has to expand a state twice. An estimate that is only admissible
+/// still keeps A* push-optimal, at the cost of expanding some states again,
+/// see `AStarSolver`.
 pub(crate) trait Heuristic {
     /// Estimates the successors of one parent, reusing work done for it.
     type Successors<'a>: SuccessorHeuristic
@@ -162,8 +174,8 @@ impl SuccessorHeuristic for SimpleSuccessors<'_> {
 #[cfg(test)]
 mod tests {
     use super::{
-        ConflictMatching, FrozenMatching, Heuristic, MinMatching, SimpleLowerBound,
-        SuccessorHeuristic,
+        ConflictMatching, FrozenConflictMatching, FrozenMatching, Heuristic, MinMatching,
+        SimpleLowerBound, SuccessorHeuristic,
     };
     use crate::level::LevelData;
     use crate::state::expand::Expander;
@@ -245,6 +257,15 @@ mod tests {
             let levels = pack(file);
             assert_successors_match_fresh::<FrozenMatching, false>(&levels, 500);
             assert_successors_match_fresh::<FrozenMatching, true>(&levels, 500);
+        }
+    }
+
+    #[test]
+    fn frozen_conflict_successors_match_fresh() {
+        for file in ["Microban_155.xsb", "XSokoban_90.xsb"] {
+            let levels = pack(file);
+            assert_successors_match_fresh::<FrozenConflictMatching, false>(&levels, 500);
+            assert_successors_match_fresh::<FrozenConflictMatching, true>(&levels, 500);
         }
     }
 
