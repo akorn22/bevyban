@@ -4,9 +4,9 @@ use crate::state::State;
 use crate::state::expand::Successor;
 use std::sync::Arc;
 
-mod frozen;
-mod linear_conflicts;
-mod matching;
+pub(crate) mod frozen;
+pub(crate) mod linear_conflicts;
+pub(crate) mod matching;
 
 pub(crate) use linear_conflicts::ConflictMatching;
 pub(crate) use matching::MinMatching;

@@ -119,6 +119,17 @@ impl LinearConflicts {
         2 * disjoint as u32
     }
 
+    /// The pairs the last `penalty` call counted: a maximum set of pairs
+    /// that share no box, in cell order.
+    pub(crate) fn counted_pairs(&self) -> Vec<(Pos, Pos)> {
+        let mut pairs = match self.pairs.len() {
+            0 | 1 => self.pairs.clone(),
+            _ => self.matching.chosen().collect(),
+        };
+        pairs.sort_unstable();
+        pairs
+    }
+
     /// Whether a box on `cell` would be in a pair with one of `boxes`, not
     /// counting the box on `ignored`.
     pub(crate) fn forms_pair(
@@ -201,6 +212,14 @@ impl PairMatching {
             }
         }
         matched
+    }
+
+    /// The pairs the last `max_disjoint` call chose.
+    fn chosen(&self) -> impl Iterator<Item = (Pos, Pos)> + '_ {
+        self.left_of
+            .iter()
+            .enumerate()
+            .filter_map(|(r, l)| l.map(|l| (self.left[l], self.right[r])))
     }
 
     /// Looks for an augmenting path from the unmatched left cell `l`, and

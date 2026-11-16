@@ -279,9 +279,7 @@ impl<D: GoalDistances> MinMatching<D> {
     pub(crate) fn evaluated_table(&self) -> &Arc<GoalTable> {
         &self.evaluated_table
     }
-}
 
-impl MinMatching {
     /// The goal of each box in the matching of the last state `evaluate`
     /// found an estimate for, as `(box cell, goal column, pushes)`. Goal
     /// columns count the level's goals in cell order.
