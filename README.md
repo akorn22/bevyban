@@ -53,14 +53,14 @@ cargo run -p bevyban-game
 cargo run --release -p bevyban-cli -- -p bevyban-game/assets/levels/Microban_155.xsb -l 1-10
 ```
 
-| Option                                        | Meaning                                            |
-|-----------------------------------------------|----------------------------------------------------|
-| `-p, --pack <FILE>`                           | Level pack to load                                 |
-| `-l, --level <N\|N-M\|all>`                   | Levels to solve, **1-based** (default `1`)         |
-| `-s, --solver <bfs\|astar>`                   | Search algorithm (default `bfs`)                   |
-| `--heuristic <simple\|matching\|matching+lc>` | Lower bound for A* (default `matching+lc`)         |
-| `--max-expanded <STATES>`                     | Give up on a level after this many expanded states |
-| `--time-limit <SECONDS>`                      | Give up on a level after this many seconds         |
+| Option                                                         | Meaning                                            |
+|----------------------------------------------------------------|----------------------------------------------------|
+| `-p, --pack <FILE>`                                            | Level pack to load                                 |
+| `-l, --level <N\|N-M\|all>`                                    | Levels to solve, **1-based** (default `1`)         |
+| `-s, --solver <bfs\|astar>`                                    | Search algorithm (default `bfs`)                   |
+| `--heuristic <simple\|matching\|matching+lc\|matching+frozen>` | Lower bound for A* (default `matching+lc`)         |
+| `--max-expanded <STATES>`                                      | Give up on a level after this many expanded states |
+| `--time-limit <SECONDS>`                                       | Give up on a level after this many seconds         |
 
 Each level prints one logfmt line with the outcome and search stats:
 

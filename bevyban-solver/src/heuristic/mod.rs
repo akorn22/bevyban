@@ -2,6 +2,7 @@ use crate::deadlock::dead_squares::UNREACHABLE;
 use crate::level::LevelData;
 use crate::state::State;
 use crate::state::expand::Successor;
+use std::sync::Arc;
 
 mod frozen;
 mod linear_conflicts;
@@ -9,6 +10,9 @@ mod matching;
 
 pub(crate) use linear_conflicts::ConflictMatching;
 pub(crate) use matching::MinMatching;
+
+/// Minimum matching with the boxes frozen on goals as walls.
+pub(crate) type FrozenMatching = MinMatching<frozen::FrozenGoals>;
 
 /// Which lower bound A* uses to estimate the pushes left in a state.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -21,14 +25,18 @@ pub enum HeuristicKind {
     /// block each other's pushes towards the goals.
     #[default]
     MatchingLinearConflicts,
+    /// Minimum matching, with boxes that are on goals and can never move
+    /// again counted as walls.
+    MatchingFrozen,
 }
 
 impl HeuristicKind {
     /// Every heuristic, e.g. for selection menus.
-    pub const ALL: [HeuristicKind; 3] = [
+    pub const ALL: [HeuristicKind; 4] = [
         Self::SimpleLowerBound,
         Self::MinMatching,
         Self::MatchingLinearConflicts,
+        Self::MatchingFrozen,
     ];
 
     /// Short identifier for command line options and logs.
@@ -37,6 +45,7 @@ impl HeuristicKind {
             Self::SimpleLowerBound => "simple",
             Self::MinMatching => "matching",
             Self::MatchingLinearConflicts => "matching+lc",
+            Self::MatchingFrozen => "matching+frozen",
         }
     }
 
@@ -46,6 +55,7 @@ impl HeuristicKind {
             Self::SimpleLowerBound => "simple lower bound",
             Self::MinMatching => "minimum matching",
             Self::MatchingLinearConflicts => "matching + linear conflicts",
+            Self::MatchingFrozen => "matching + frozen boxes",
         }
     }
 }
@@ -61,7 +71,7 @@ pub(crate) trait Heuristic {
     where
         Self: 'a;
 
-    fn new(data: &LevelData) -> Self;
+    fn new(data: &Arc<LevelData>) -> Self;
 
     /// `None` if the state can't be solved at all.
     fn evaluate(&mut self, state: &State) -> Option<u32>;
@@ -102,7 +112,7 @@ pub(crate) struct SimpleLowerBound {
 impl Heuristic for SimpleLowerBound {
     type Successors<'a> = SimpleSuccessors<'a>;
 
-    fn new(data: &LevelData) -> Self {
+    fn new(data: &Arc<LevelData>) -> Self {
         Self {
             goal_distance: data.goal_distance.clone(),
         }
@@ -151,7 +161,10 @@ impl SuccessorHeuristic for SimpleSuccessors<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ConflictMatching, Heuristic, MinMatching, SimpleLowerBound, SuccessorHeuristic};
+    use super::{
+        ConflictMatching, FrozenMatching, Heuristic, MinMatching, SimpleLowerBound,
+        SuccessorHeuristic,
+    };
     use crate::level::LevelData;
     use crate::state::expand::Expander;
     use crate::test_helper::pack;
@@ -224,6 +237,15 @@ mod tests {
             without > 0 && with > 0,
             "no successor was an unmatchable deadlock"
         );
+    }
+
+    #[test]
+    fn frozen_successors_match_fresh() {
+        for file in ["Microban_155.xsb", "XSokoban_90.xsb"] {
+            let levels = pack(file);
+            assert_successors_match_fresh::<FrozenMatching, false>(&levels, 500);
+            assert_successors_match_fresh::<FrozenMatching, true>(&levels, 500);
+        }
     }
 
     #[test]

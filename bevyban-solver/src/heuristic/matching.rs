@@ -5,13 +5,64 @@ use crate::state::State;
 use crate::state::expand::Successor;
 use bevyban_core::{Pos, StaticLevel};
 use fixedbitset::FixedBitSet;
+use std::sync::Arc;
 
 /// Cost of a box-goal pair the box can't reach. Larger than any sum of real
 /// distances, so a matching that needs such a pair means a deadlock.
 const NO_PATH: i64 = 1 << 40;
 
+/// Where `MinMatching` gets its push distances from: one table for the whole
+/// search, or one per state class, such as the boxes frozen on goals.
+pub(crate) trait GoalDistances {
+    /// Which table a state uses. States with equal keys share a table.
+    type Key: Default + Clone + PartialEq + Send + Sync;
+
+    fn new(data: &Arc<LevelData>) -> Self;
+
+    /// Sets `key` to the key of a state with `boxes`.
+    fn key(&mut self, boxes: &FixedBitSet, key: &mut Self::Key);
+
+    /// The table for `key`, see `distance_table`.
+    fn table(&mut self, key: &Self::Key) -> Arc<[u32]>;
+
+    /// Remembers the boxes of the parent whose successors come next.
+    fn set_parent(&mut self, boxes: &FixedBitSet);
+
+    /// Whether moving the parent's box from `from` to `to` changes the key,
+    /// and if so, sets `key` to the successor's key.
+    fn successor_key(&mut self, from: Pos, to: Pos, key: &mut Self::Key) -> bool;
+}
+
+/// The distances with only walls in the way, the same for every state.
+pub(crate) struct StaticDistances(Arc<[u32]>);
+
+impl GoalDistances for StaticDistances {
+    type Key = ();
+
+    fn new(data: &Arc<LevelData>) -> Self {
+        let no_frozen = FixedBitSet::with_capacity(data.size());
+        Self(distance_table(&data.level, &no_frozen).into())
+    }
+
+    #[inline]
+    fn key(&mut self, _: &FixedBitSet, _: &mut ()) {}
+
+    fn table(&mut self, _: &()) -> Arc<[u32]> {
+        Arc::clone(&self.0)
+    }
+
+    #[inline]
+    fn set_parent(&mut self, _: &FixedBitSet) {}
+
+    #[inline]
+    fn successor_key(&mut self, _: Pos, _: Pos, _: &mut ()) -> bool {
+        false
+    }
+}
+
 /// The cheapest assignment of every box to its own goal, where a pair costs
-/// the box's push distance to that goal (ignoring other boxes).
+/// the box's push distance to that goal (ignoring other boxes), as `D` gives
+/// it.
 ///
 /// Admissible: every solution puts each box on a distinct goal, which is one
 /// of the assignments. Consistent: the best matching after a push, applied to
@@ -19,10 +70,13 @@ const NO_PATH: i64 = 1 << 40;
 /// one. If no assignment avoids unreachable pairs, the state is a deadlock even
 /// when every box alone could reach some goal.
 /// see: http://sokobano.de/wiki/index.php?title=Solver#Minimum_Matching_Lower_Bound
-pub(crate) struct MinMatching {
+pub(crate) struct MinMatching<D: GoalDistances = StaticDistances> {
     goals: usize,
-    /// `distance[cell * goals + goal]`: pushes from `cell` onto `goal`.
-    distance: Vec<u32>,
+    distances: D,
+    /// `distance[cell * goals + goal]`: pushes from `cell` onto `goal`, for
+    /// the states with key `key`, which includes the last expanded state.
+    distance: Arc<[u32]>,
+    key: D::Key,
     /// Cells of the last expanded state's boxes, one per row. A row keeps its
     /// cell until that box moves, so the matching can be carried over.
     boxes: Vec<Pos>,
@@ -35,6 +89,8 @@ pub(crate) struct MinMatching {
     parent: Hungarian,
     /// Cells of the evaluated state's boxes, one per row.
     evaluated_boxes: Vec<Pos>,
+    /// Key of the evaluated state or successor.
+    evaluated_key: D::Key,
     /// Matching of the evaluated state or successor.
     work: Hungarian,
 }
@@ -82,22 +138,29 @@ fn estimate(cost: i64) -> Option<u32> {
     (cost < NO_PATH).then_some(cost as u32)
 }
 
-impl Heuristic for MinMatching {
-    type Successors<'a> = MatchingSuccessors<'a>;
+impl<D: GoalDistances> Heuristic for MinMatching<D> {
+    type Successors<'a>
+        = MatchingSuccessors<'a, D>
+    where
+        D: 'a;
 
-    fn new(data: &LevelData) -> Self {
-        let level = &data.level;
-        let no_frozen = FixedBitSet::with_capacity(data.size());
+    fn new(data: &Arc<LevelData>) -> Self {
+        let mut distances = D::new(data);
+        let key = D::Key::default();
+        let distance = distances.table(&key);
 
         Self {
-            goals: level.goals.count_ones(..),
-            distance: distance_table(level, &no_frozen),
+            goals: data.level.goals.count_ones(..),
+            distances,
+            distance,
+            key,
             boxes: Vec::new(),
             row_of_cell: vec![0; data.size()],
             // No boxes solved yet, so the first expansion solves from scratch.
             solved_boxes: FixedBitSet::with_capacity(data.size()),
             parent: Hungarian::default(),
             evaluated_boxes: Vec::new(),
+            evaluated_key: D::Key::default(),
             work: Hungarian::default(),
         }
     }
@@ -109,20 +172,36 @@ impl Heuristic for MinMatching {
             return None;
         }
 
+        self.distances.key(state.boxes(), &mut self.evaluated_key);
+        let table = if self.evaluated_key == self.key {
+            Arc::clone(&self.distance)
+        } else {
+            self.distances.table(&self.evaluated_key)
+        };
+
         let boxes = &self.evaluated_boxes;
-        let cost = pair_cost(&self.distance, self.goals, boxes);
+        let cost = pair_cost(&table, self.goals, boxes);
         estimate(self.work.solve(boxes.len(), self.goals, cost))
     }
 
-    fn successors(&mut self, parent: &State) -> MatchingSuccessors<'_> {
+    fn successors(&mut self, parent: &State) -> MatchingSuccessors<'_, D> {
         let boxes = parent.boxes();
         let rows = boxes.count_ones(..);
         debug_assert!(rows <= self.goals);
 
+        // The matching can only be carried over within the same table.
+        self.distances.key(boxes, &mut self.evaluated_key);
+        let same_table = self.evaluated_key == self.key;
+        if !same_table {
+            self.key.clone_from(&self.evaluated_key);
+            self.distance = self.distances.table(&self.key);
+        }
+        self.distances.set_parent(boxes);
+
         // A* mostly expands a child or sibling of the last expanded state, so
         // usually only one or two boxes moved since then.
         let moved = boxes.difference(&self.solved_boxes).count();
-        let total = if rows == self.goals && 2 * moved <= rows {
+        let total = if same_table && rows == self.goals && 2 * moved <= rows {
             self.repair_parent(boxes)
         } else {
             self.solve_parent(boxes)
@@ -133,21 +212,26 @@ impl Heuristic for MinMatching {
         MatchingSuccessors { matching: self, h }
     }
 
-    type Snapshot = MatchingSnapshot;
+    type Snapshot = MatchingSnapshot<D::Key>;
 
-    fn save(&self, snapshot: &mut MatchingSnapshot) {
+    fn save(&self, snapshot: &mut MatchingSnapshot<D::Key>) {
         snapshot.boxes.clone_from(&self.boxes);
         snapshot.solved_boxes.clone_from(&self.solved_boxes);
         snapshot.parent.copy_solution(&self.parent);
+        snapshot.key.clone_from(&self.key);
     }
 
-    fn warm_start(&mut self, snapshot: &MatchingSnapshot) {
+    fn warm_start(&mut self, snapshot: &MatchingSnapshot<D::Key>) {
         self.boxes.clone_from(&snapshot.boxes);
         for (row, &cell) in self.boxes.iter().enumerate() {
             self.row_of_cell[cell.0] = row;
         }
         self.solved_boxes.clone_from(&snapshot.solved_boxes);
         self.parent.copy_solution(&snapshot.parent);
+        if snapshot.key != self.key {
+            self.key.clone_from(&snapshot.key);
+            self.distance = self.distances.table(&self.key);
+        }
     }
 }
 
@@ -163,16 +247,17 @@ impl MinMatching {
     }
 }
 
-/// A solved parent matching (see `Heuristic::save`): its rows' box cells and
-/// the Hungarian potentials and assignment.
+/// A solved parent matching (see `Heuristic::save`): its rows' box cells, the
+/// Hungarian potentials and assignment, and the key of the table it used.
 #[derive(Default)]
-pub(crate) struct MatchingSnapshot {
+pub(crate) struct MatchingSnapshot<K = ()> {
     boxes: Vec<Pos>,
     solved_boxes: FixedBitSet,
     parent: Hungarian,
+    key: K,
 }
 
-impl MinMatching {
+impl<D: GoalDistances> MinMatching<D> {
     /// Solves the matching of `boxes` from scratch into `parent`.
     fn solve_parent(&mut self, boxes: &FixedBitSet) -> i64 {
         self.boxes.clear();
@@ -187,7 +272,7 @@ impl MinMatching {
 
     /// Turns the matching in `parent` into the one for `boxes` by
     /// re-solving only the rows whose box moved, one at a time with
-    /// [`Hungarian::reassign`]. Square problems only.
+    /// [`Hungarian::reassign`]. Square problems with an unchanged table only.
     fn repair_parent(&mut self, boxes: &FixedBitSet) -> i64 {
         // Each new cell takes the row of a cell that lost its box. Which one
         // doesn't matter, since that row is solved again.
@@ -208,21 +293,24 @@ impl MinMatching {
 }
 
 /// A push only changes the costs of the moved box's row, so a successor's
-/// matching is repaired from the parent's instead of solved from scratch.
-pub(crate) struct MatchingSuccessors<'a> {
-    matching: &'a mut MinMatching,
+/// matching is repaired from the parent's instead of solved from scratch,
+/// unless the successor uses another table.
+pub(crate) struct MatchingSuccessors<'a, D: GoalDistances = StaticDistances> {
+    matching: &'a mut MinMatching<D>,
     /// The parent's estimate.
     h: u32,
 }
 
-impl SuccessorHeuristic for MatchingSuccessors<'_> {
+impl<D: GoalDistances> SuccessorHeuristic for MatchingSuccessors<'_, D> {
     fn evaluate(&mut self, successor: &Successor) -> Option<u32> {
         let MinMatching {
             goals,
+            distances,
             distance,
             boxes,
             row_of_cell,
             parent,
+            evaluated_key,
             work,
             ..
         } = &mut *self.matching;
@@ -230,6 +318,14 @@ impl SuccessorHeuristic for MatchingSuccessors<'_> {
 
         let row = row_of_cell[successor.box_from.0];
         debug_assert_eq!(boxes[row], successor.box_from);
+
+        if distances.successor_key(successor.box_from, successor.box_to, evaluated_key) {
+            let table = distances.table(evaluated_key);
+            boxes[row] = successor.box_to;
+            let total = work.solve(boxes.len(), goals, pair_cost(&table, goals, boxes));
+            boxes[row] = successor.box_from;
+            return estimate(total);
+        }
 
         // Consistency keeps the successor's estimate at h - k or more after k
         // pushes, and the parent's assignment reaches h - k when the box got k
@@ -405,7 +501,10 @@ impl Hungarian {
 
 #[cfg(test)]
 mod tests {
-    use super::{Hungarian, MatchingSnapshot, MinMatching, NO_PATH};
+    use super::{
+        GoalDistances, Hungarian, MatchingSnapshot, MinMatching, NO_PATH, StaticDistances,
+    };
+    use crate::heuristic::frozen::FrozenGoals;
     use crate::heuristic::{Heuristic, SimpleLowerBound};
     use crate::level::LevelData;
     use crate::state::State;
@@ -490,7 +589,7 @@ mod tests {
     fn reachable_states(level: &LevelIR, limit: usize) -> (Expander, Vec<State>) {
         let (level, start) = level.to_level();
         let mut expander = Expander::new(Arc::new(LevelData::new(&level)));
-        let mut fresh = MinMatching::new(expander.shared_data());
+        let mut fresh = <MinMatching>::new(expander.shared_data());
 
         let init = expander.initial_state(&start);
         let mut seen = HashSet::from([init.zobrist.0]);
@@ -515,13 +614,18 @@ mod tests {
 
     #[test]
     fn repaired_parents_match_fresh() {
+        assert_repaired_parents_match_fresh::<StaticDistances>();
+        assert_repaired_parents_match_fresh::<FrozenGoals>();
+    }
+
+    fn assert_repaired_parents_match_fresh<D: GoalDistances>() {
         let mut rng = Lcg(0x2545_f491_4f6c_dd1d);
 
         for file in ["Microban_155.xsb", "XSokoban_90.xsb"] {
             for level in pack(file) {
                 let (expander, mut states) = reachable_states(&level, 300);
-                let mut repaired = MinMatching::new(expander.shared_data());
-                let mut fresh = MinMatching::new(expander.shared_data());
+                let mut repaired = MinMatching::<D>::new(expander.shared_data());
+                let mut fresh = MinMatching::<D>::new(expander.shared_data());
 
                 // Breadth-first order moves few boxes between parents, a
                 // shuffled order many, which takes the full-solve fallback.
@@ -532,8 +636,11 @@ mod tests {
                         }
                     }
                     for state in &states {
-                        let expected = fresh.evaluate(state);
-                        assert_eq!(Some(repaired.successors(state).h), expected);
+                        // Frozen boxes as walls can make a state a deadlock.
+                        let Some(expected) = fresh.evaluate(state) else {
+                            continue;
+                        };
+                        assert_eq!(repaired.successors(state).h, expected);
                     }
                 }
             }
@@ -542,18 +649,28 @@ mod tests {
 
     #[test]
     fn warm_starts_from_any_snapshot_match_fresh() {
+        assert_warm_starts_match_fresh::<StaticDistances>(100);
+        // Deeper, so that boxes freeze on goals and snapshots switch tables.
+        assert_warm_starts_match_fresh::<FrozenGoals>(1000);
+    }
+
+    fn assert_warm_starts_match_fresh<D: GoalDistances>(limit: usize) {
         for file in ["Microban_155.xsb", "XSokoban_90.xsb"] {
             for level in pack(file) {
-                let (expander, states) = reachable_states(&level, 100);
-                let mut saver = MinMatching::new(expander.shared_data());
-                let mut warm = MinMatching::new(expander.shared_data());
-                let mut fresh = MinMatching::new(expander.shared_data());
+                let (expander, states) = reachable_states(&level, limit);
+                let mut saver = MinMatching::<D>::new(expander.shared_data());
+                let mut warm = MinMatching::<D>::new(expander.shared_data());
+                let mut fresh = MinMatching::<D>::new(expander.shared_data());
                 let mut snapshot = MatchingSnapshot::default();
 
-                for (i, state) in states.iter().enumerate() {
+                let solvable: Vec<&State> = states
+                    .iter()
+                    .filter(|state| fresh.evaluate(state).is_some())
+                    .collect();
+                for (i, state) in solvable.iter().enumerate() {
                     // Start from a state near this one (the one before it in
                     // breadth-first order) or far from it (the first).
-                    let from = &states[if i % 2 == 0 { i.saturating_sub(1) } else { 0 }];
+                    let from = solvable[if i % 2 == 0 { i.saturating_sub(1) } else { 0 }];
                     let _ = saver.successors(from);
                     saver.save(&mut snapshot);
 
@@ -566,7 +683,7 @@ mod tests {
 
     fn evaluate<H: Heuristic>(xsb: &str) -> Option<u32> {
         let (level, start) = level(xsb);
-        let data = LevelData::new(&level);
+        let data = Arc::new(LevelData::new(&level));
         let state = State::from_movestate(&start, &data.zobrist, start.player);
         H::new(&data).evaluate(&state)
     }

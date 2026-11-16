@@ -53,7 +53,6 @@ impl FreezeCheck {
     /// Whether the box on `cell`, which is on a goal, can never be pushed
     /// again, and neither can the boxes blocking it, all of which are on
     /// goals too.
-    #[cfg_attr(not(test), expect(dead_code, reason = "wired into A* next"))]
     pub(crate) fn is_frozen_on_goal(
         &mut self,
         data: &LevelData,

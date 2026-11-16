@@ -1,5 +1,5 @@
 use crate::deadlock::freeze::FreezeCheck;
-use crate::heuristic::matching::distance_table;
+use crate::heuristic::matching::{GoalDistances, distance_table};
 use crate::level::LevelData;
 use bevyban_core::Pos;
 use fixedbitset::FixedBitSet;
@@ -27,9 +27,48 @@ pub(crate) struct FrozenGoals {
     /// it holds more than `MAX_CACHED_ENTRIES` entries in total.
     tables: HashMap<FixedBitSet, Arc<[u32]>>,
     cached_entries: usize,
+    /// Boxes of the parent whose successors are being estimated, changed in
+    /// place to a successor's to check whether its pushed box froze.
+    parent_boxes: FixedBitSet,
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "wired into A* next"))]
+/// Tables are keyed by the frozen boxes.
+impl GoalDistances for FrozenGoals {
+    type Key = FixedBitSet;
+
+    fn new(data: &Arc<LevelData>) -> Self {
+        Self::new(Arc::clone(data))
+    }
+
+    fn key(&mut self, boxes: &FixedBitSet, key: &mut FixedBitSet) {
+        self.find(boxes, key);
+    }
+
+    fn table(&mut self, key: &FixedBitSet) -> Arc<[u32]> {
+        FrozenGoals::table(self, key)
+    }
+
+    fn set_parent(&mut self, boxes: &FixedBitSet) {
+        self.parent_boxes.clone_from(boxes);
+    }
+
+    fn successor_key(&mut self, from: Pos, to: Pos, key: &mut FixedBitSet) -> bool {
+        self.parent_boxes.remove(from.0);
+        self.parent_boxes.insert(to.0);
+
+        let boxes = std::mem::take(&mut self.parent_boxes);
+        let froze = self.is_frozen(&boxes, to);
+        if froze {
+            self.find(&boxes, key);
+        }
+        self.parent_boxes = boxes;
+
+        self.parent_boxes.remove(to.0);
+        self.parent_boxes.insert(from.0);
+        froze
+    }
+}
+
 impl FrozenGoals {
     pub(crate) fn new(data: Arc<LevelData>) -> Self {
         Self {
@@ -37,6 +76,7 @@ impl FrozenGoals {
             freeze: FreezeCheck::default(),
             tables: HashMap::new(),
             cached_entries: 0,
+            parent_boxes: FixedBitSet::new(),
         }
     }
 
@@ -61,6 +101,12 @@ impl FrozenGoals {
     /// The distance table with the boxes on `frozen` as walls, computed on
     /// first use.
     pub(crate) fn table(&mut self, frozen: &FixedBitSet) -> Arc<[u32]> {
+        // Keys have one bit per cell, but an empty default set may have none.
+        if frozen.len() != self.data.size() {
+            let mut sized = frozen.clone();
+            sized.grow(self.data.size());
+            return self.table(&sized);
+        }
         if let Some(table) = self.tables.get(frozen) {
             return Arc::clone(table);
         }
@@ -80,7 +126,9 @@ impl FrozenGoals {
 mod tests {
     use super::FrozenGoals;
     use crate::deadlock::dead_squares::UNREACHABLE;
+    use crate::heuristic::{FrozenMatching, Heuristic, MinMatching};
     use crate::level::LevelData;
+    use crate::state::State;
     use crate::state::expand::Expander;
     use crate::test_helper::{level, pack};
     use bevyban_core::Pos;
@@ -167,6 +215,64 @@ mod tests {
         let again = cached.table(&frozen);
         assert!(Arc::ptr_eq(&first, &again));
         assert_eq!(*first, *FrozenGoals::new(data).table(&frozen));
+    }
+
+    #[test]
+    fn matching_goes_around_the_frozen_box() {
+        let (level, start) = level(WIKI_FROZEN);
+        let data = Arc::new(LevelData::new(&level));
+        let state = State::from_movestate(&start, &data.zobrist, start.player);
+
+        assert_eq!(<MinMatching>::new(&data).evaluate(&state), Some(1));
+        assert_eq!(FrozenMatching::new(&data).evaluate(&state), Some(7));
+    }
+
+    /// Consistency (dropping by at most 1 per push) and an estimate of 0 on
+    /// solved states together make the estimate admissible.
+    #[test]
+    fn frozen_matching_is_consistent() {
+        for file in ["Microban_155.xsb", "XSokoban_90.xsb"] {
+            for level in pack(file) {
+                let (level, start) = level.to_level();
+                let mut expander = Expander::<true>::new(Arc::new(LevelData::new(&level)));
+                let data = Arc::clone(expander.shared_data());
+                let mut estimate = FrozenMatching::new(&data);
+
+                let init = expander.initial_state(&start);
+                let mut seen = HashSet::from([init.zobrist.0]);
+                let mut queue = VecDeque::from([init]);
+
+                for _ in 0..500 {
+                    let Some(mut parent) = queue.pop_front() else {
+                        break;
+                    };
+                    let Some(h) = estimate.evaluate(&parent) else {
+                        continue;
+                    };
+                    if parent.is_solved(&level) {
+                        assert_eq!(h, 0);
+                    }
+
+                    let mut successors = Vec::new();
+                    expander.expand(&mut parent, &mut successors);
+                    for successor in &successors {
+                        let mut child = parent.clone();
+                        successor.apply(&mut child, &data.zobrist);
+                        let Some(child_h) = estimate.evaluate(&child) else {
+                            continue;
+                        };
+                        let pushes = u32::from(successor.pushes.get());
+                        assert!(
+                            child_h + pushes >= h,
+                            "{h} -> {child_h} after {pushes} pushes"
+                        );
+                        if seen.insert(child.zobrist.0) {
+                            queue.push_back(child);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// The frozen boxes of a successor are the parent's, unless the pushed

@@ -31,7 +31,7 @@ else
 fi
 
 # Every solver and heuristic the CLI offers; extend when adding a heuristic.
-configs=("astar matching+lc" "astar matching" "astar simple" "bfs")
+configs=("astar matching+lc" "astar matching+frozen" "astar matching" "astar simple" "bfs")
 
 rows=$(mktemp)
 trap 'rm -f "$rows"' EXIT

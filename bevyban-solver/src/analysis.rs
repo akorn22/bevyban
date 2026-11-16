@@ -10,10 +10,11 @@ use crate::reach::ScratchBuffer;
 use crate::reach::corral::CorralFinder;
 use crate::state::State;
 use bevyban_core::{MoveState, Pos, StaticLevel};
+use std::sync::Arc;
 
 /// The solver's view of one level, with buffers for analysing its positions.
 pub struct Analysis {
-    data: LevelData,
+    data: Arc<LevelData>,
     /// The goal cells, in the order of the matching's goal columns.
     goals: Vec<Pos>,
     matching: MinMatching,
@@ -50,7 +51,7 @@ pub struct Pair {
 
 impl Analysis {
     pub fn new(level: &StaticLevel) -> Self {
-        let data = LevelData::new(level);
+        let data = Arc::new(LevelData::new(level));
         let size = data.size();
         Self {
             goals: level.goals.ones().map(Pos).collect(),

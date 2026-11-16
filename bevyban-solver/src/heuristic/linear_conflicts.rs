@@ -6,6 +6,7 @@ use crate::state::State;
 use crate::state::expand::Successor;
 use bevyban_core::{Direction, Pos, StaticLevel};
 use fixedbitset::FixedBitSet;
+use std::sync::Arc;
 
 /// Push directions along one axis, as bits of `Direction::index`.
 const HORIZONTAL: u8 = 1 << Direction::Left.index() | 1 << Direction::Right.index();
@@ -211,7 +212,7 @@ pub(crate) struct ConflictMatching {
 impl Heuristic for ConflictMatching {
     type Successors<'a> = ConflictSuccessors<'a>;
 
-    fn new(data: &LevelData) -> Self {
+    fn new(data: &Arc<LevelData>) -> Self {
         Self {
             matching: MinMatching::new(data),
             conflicts: LinearConflicts::new(&data.level),
@@ -304,9 +305,9 @@ mod tests {
     /// The matching estimate, the penalty, and the fewest pushes found by BFS.
     fn penalty_and_optimum(xsb: &str) -> (u32, u32, u64) {
         let (level, start) = level(xsb);
-        let data = LevelData::new(&level);
+        let data = Arc::new(LevelData::new(&level));
         let state = State::from_movestate(&start, &data.zobrist, start.player);
-        let matching = MinMatching::new(&data).evaluate(&state).unwrap();
+        let matching = <MinMatching>::new(&data).evaluate(&state).unwrap();
         let penalty = LinearConflicts::new(&level).penalty(state.boxes());
 
         let mut solver = SolverConfig::Bfs(BfsConfig::new(&level)).create();
