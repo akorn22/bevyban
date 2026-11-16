@@ -26,7 +26,6 @@ pub enum HeuristicKind {
     MinMatching,
     /// Minimum matching, plus 2 for each pair of neighbouring boxes that
     /// block each other's pushes towards the goals.
-    #[default]
     MatchingLinearConflicts,
     /// Minimum matching, with boxes that are on goals and can never move
     /// again counted as walls.
@@ -34,6 +33,7 @@ pub enum HeuristicKind {
     /// Both of the above. The estimate can drop by more than one push when a
     /// box freezes, which costs A* some repeated expansions but keeps its
     /// solutions push-optimal.
+    #[default]
     MatchingFrozenLinearConflicts,
 }
 
