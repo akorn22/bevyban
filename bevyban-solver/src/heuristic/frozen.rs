@@ -30,6 +30,8 @@ pub(crate) struct FrozenGoals {
     /// Boxes of the parent whose successors are being estimated, changed in
     /// place to a successor's to check whether its pushed box froze.
     parent_boxes: FixedBitSet,
+    /// The parent's frozen boxes, which stay frozen in every successor.
+    parent_frozen: FixedBitSet,
 }
 
 /// Tables are keyed by the frozen boxes.
@@ -48,24 +50,43 @@ impl GoalDistances for FrozenGoals {
         FrozenGoals::table(self, key)
     }
 
-    fn set_parent(&mut self, boxes: &FixedBitSet) {
+    fn set_parent(&mut self, boxes: &FixedBitSet, key: &FixedBitSet) {
         self.parent_boxes.clone_from(boxes);
+        self.parent_frozen.clone_from(key);
     }
 
     fn successor_key(&mut self, from: Pos, to: Pos, key: &mut FixedBitSet) -> bool {
         self.parent_boxes.remove(from.0);
         self.parent_boxes.insert(to.0);
 
-        let boxes = std::mem::take(&mut self.parent_boxes);
-        let froze = self.is_frozen(&boxes, to);
+        let Self {
+            data,
+            freeze,
+            parent_boxes,
+            parent_frozen,
+            ..
+        } = self;
+        let froze =
+            data.level.goals.contains(to.0) && freeze.is_frozen_on_goal(data, parent_boxes, to);
         if froze {
-            self.find(&boxes, key);
+            // Only boxes that weren't frozen yet need checking.
+            key.clone_from(parent_frozen);
+            key.grow(data.size());
+            for cell in parent_boxes.intersection(&data.level.goals) {
+                if !key.contains(cell) && freeze.is_frozen_on_goal(data, parent_boxes, Pos(cell)) {
+                    key.insert(cell);
+                }
+            }
         }
-        self.parent_boxes = boxes;
 
         self.parent_boxes.remove(to.0);
         self.parent_boxes.insert(from.0);
         froze
+    }
+
+    /// More frozen boxes are more walls, which only makes distances longer.
+    fn dominates(key: &FixedBitSet, of: &FixedBitSet) -> bool {
+        key.is_superset(of)
     }
 }
 
@@ -77,6 +98,7 @@ impl FrozenGoals {
             tables: HashMap::new(),
             cached_entries: 0,
             parent_boxes: FixedBitSet::new(),
+            parent_frozen: FixedBitSet::new(),
         }
     }
 
@@ -93,6 +115,7 @@ impl FrozenGoals {
     }
 
     /// Whether the box of `boxes` on `cell` is frozen on a goal.
+    #[cfg(test)]
     pub(crate) fn is_frozen(&mut self, boxes: &FixedBitSet, cell: Pos) -> bool {
         self.data.level.goals.contains(cell.0)
             && self.freeze.is_frozen_on_goal(&self.data, boxes, cell)

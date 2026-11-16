@@ -25,12 +25,17 @@ pub(crate) trait GoalDistances {
     /// The table for `key`, see `distance_table`.
     fn table(&mut self, key: &Self::Key) -> Arc<[u32]>;
 
-    /// Remembers the boxes of the parent whose successors come next.
-    fn set_parent(&mut self, boxes: &FixedBitSet);
+    /// Remembers the boxes and key of the parent whose successors come next.
+    fn set_parent(&mut self, boxes: &FixedBitSet, key: &Self::Key);
 
     /// Whether moving the parent's box from `from` to `to` changes the key,
-    /// and if so, sets `key` to the successor's key.
+    /// and if so, sets `key` to the successor's key. A successor's table never
+    /// has smaller distances than its parent's.
     fn successor_key(&mut self, from: Pos, to: Pos, key: &mut Self::Key) -> bool;
+
+    /// Whether every distance in the table of `key` is at least the one in
+    /// the table of `of`.
+    fn dominates(key: &Self::Key, of: &Self::Key) -> bool;
 }
 
 /// The distances with only walls in the way, the same for every state.
@@ -52,11 +57,15 @@ impl GoalDistances for StaticDistances {
     }
 
     #[inline]
-    fn set_parent(&mut self, _: &FixedBitSet) {}
+    fn set_parent(&mut self, _: &FixedBitSet, _: &()) {}
 
     #[inline]
     fn successor_key(&mut self, _: Pos, _: Pos, _: &mut ()) -> bool {
         false
+    }
+
+    fn dominates(_: &(), _: &()) -> bool {
+        true
     }
 }
 
@@ -91,6 +100,8 @@ pub(crate) struct MinMatching<D: GoalDistances = StaticDistances> {
     evaluated_boxes: Vec<Pos>,
     /// Key of the evaluated state or successor.
     evaluated_key: D::Key,
+    /// Rows (1-based) whose box moved, for `repair_parent`.
+    moved_rows: Vec<usize>,
     /// Matching of the evaluated state or successor.
     work: Hungarian,
 }
@@ -161,6 +172,7 @@ impl<D: GoalDistances> Heuristic for MinMatching<D> {
             parent: Hungarian::default(),
             evaluated_boxes: Vec::new(),
             evaluated_key: D::Key::default(),
+            moved_rows: Vec::new(),
             work: Hungarian::default(),
         }
     }
@@ -189,20 +201,22 @@ impl<D: GoalDistances> Heuristic for MinMatching<D> {
         let rows = boxes.count_ones(..);
         debug_assert!(rows <= self.goals);
 
-        // The matching can only be carried over within the same table.
+        // The matching can only be carried over to a table whose costs are
+        // the same or higher.
         self.distances.key(boxes, &mut self.evaluated_key);
         let same_table = self.evaluated_key == self.key;
+        let raised = !same_table && D::dominates(&self.evaluated_key, &self.key);
         if !same_table {
             self.key.clone_from(&self.evaluated_key);
             self.distance = self.distances.table(&self.key);
         }
-        self.distances.set_parent(boxes);
+        self.distances.set_parent(boxes, &self.key);
 
         // A* mostly expands a child or sibling of the last expanded state, so
         // usually only one or two boxes moved since then.
         let moved = boxes.difference(&self.solved_boxes).count();
-        let total = if same_table && rows == self.goals && 2 * moved <= rows {
-            self.repair_parent(boxes)
+        let total = if (same_table || raised) && rows == self.goals && 2 * moved <= rows {
+            self.repair_parent(boxes, raised)
         } else {
             self.solve_parent(boxes)
         };
@@ -272,22 +286,33 @@ impl<D: GoalDistances> MinMatching<D> {
 
     /// Turns the matching in `parent` into the one for `boxes` by
     /// re-solving only the rows whose box moved, one at a time with
-    /// [`Hungarian::reassign`]. Square problems with an unchanged table only.
-    fn repair_parent(&mut self, boxes: &FixedBitSet) -> i64 {
+    /// [`Hungarian::reassign`]. If the table was `raised` since `parent` was
+    /// solved, also the rows whose assigned pair got more expensive, with
+    /// [`Hungarian::reassign_raised`]. Square problems only.
+    fn repair_parent(&mut self, boxes: &FixedBitSet, raised: bool) -> i64 {
         // Each new cell takes the row of a cell that lost its box. Which one
         // doesn't matter, since that row is solved again.
         let gone = self.solved_boxes.difference(boxes);
         let arrived = boxes.difference(&self.solved_boxes);
+        self.moved_rows.clear();
         for (old, new) in gone.zip(arrived) {
             let row = self.row_of_cell[old];
             self.boxes[row] = Pos(new);
             self.row_of_cell[new] = row;
 
-            let cost = pair_cost(&self.distance, self.goals, &self.boxes);
-            self.parent.reassign(row + 1, self.goals, &cost);
+            if raised {
+                self.moved_rows.push(row + 1);
+            } else {
+                let cost = pair_cost(&self.distance, self.goals, &self.boxes);
+                self.parent.reassign(row + 1, self.goals, &cost);
+            }
         }
 
         let cost = pair_cost(&self.distance, self.goals, &self.boxes);
+        if raised {
+            self.parent
+                .reassign_raised(&self.moved_rows, self.goals, &cost);
+        }
         self.parent.total(self.goals, &cost)
     }
 }
@@ -322,7 +347,16 @@ impl<D: GoalDistances> SuccessorHeuristic for MatchingSuccessors<'_, D> {
         if distances.successor_key(successor.box_from, successor.box_to, evaluated_key) {
             let table = distances.table(evaluated_key);
             boxes[row] = successor.box_to;
-            let total = work.solve(boxes.len(), goals, pair_cost(&table, goals, boxes));
+            let total = {
+                let cost = pair_cost(&table, goals, boxes);
+                if boxes.len() == goals {
+                    work.copy_solution(parent);
+                    work.reassign_raised(&[row + 1], goals, &cost);
+                    work.total(goals, &cost)
+                } else {
+                    work.solve(boxes.len(), goals, cost)
+                }
+            };
             boxes[row] = successor.box_from;
             return estimate(total);
         }
@@ -373,6 +407,8 @@ struct Hungarian {
     /// Smallest reduced cost into each column from the visited rows.
     min_to: Vec<i64>,
     visited: Vec<bool>,
+    /// Rows to add again in `reassign_raised`.
+    pending: Vec<usize>,
 }
 
 /// Clears `buf` and fills it with `len` copies of `value`.
@@ -427,6 +463,34 @@ impl Hungarian {
         // step of `augment` only looks at this row and shifts its potential to
         // its smallest reduced cost, which makes it feasible again.
         self.augment(row, cols, cost);
+    }
+
+    /// Like `reassign` for each of `rows` (1-based), but the other rows' costs
+    /// may have changed too, as long as none went down: the potentials then
+    /// stay feasible, and only rows whose assigned pair got more expensive
+    /// lose their optimality. Those are unassigned along with `rows` and
+    /// added again one by one. Square problems only.
+    fn reassign_raised(
+        &mut self,
+        rows: &[usize],
+        cols: usize,
+        cost: &impl Fn(usize, usize) -> i64,
+    ) {
+        debug_assert_eq!(self.u.len(), self.v.len(), "square problems only");
+        self.pending.clear();
+        for col in 1..=cols {
+            let r = self.row_of[col];
+            if rows.contains(&r) || cost(r - 1, col - 1) != self.u[r] + self.v[col] {
+                self.row_of[col] = 0;
+                self.pending.push(r);
+            }
+        }
+
+        // An unassigned row isn't on any alternating path, so each row's
+        // stale potential only matters, and is fixed, when it is added.
+        for i in 0..self.pending.len() {
+            self.augment(self.pending[i], cols, cost);
+        }
     }
 
     /// The column assigned to `row` (1-based), 1-based.
@@ -582,6 +646,42 @@ mod tests {
                 let got = hungarian.total(n, &cost_fn);
                 assert_eq!(got, brute_force(n, n, &cost), "{n}x{n} {cost:?}");
             }
+        }
+    }
+
+    #[test]
+    fn reassign_raised_matches_brute_force() {
+        let mut rng = Lcg(0x5851_f42d_4c95_7f2d);
+        let mut next = || rng.next() as i64;
+
+        let mut hungarian = Hungarian::default();
+        for _ in 0..2000 {
+            let n = 1 + next() as usize % 6;
+            let mut cost: Vec<i64> = (0..n * n).map(|_| next() % 20).collect();
+            hungarian.solve(n, n, |r, c| cost[r * n + c]);
+
+            // One row changes freely, as the pushed box; other costs only go
+            // up, sometimes to unreachable, as boxes freeze.
+            let row = next() as usize % n;
+            for r in 0..n {
+                for c in 0..n {
+                    let i = r * n + c;
+                    if r == row {
+                        cost[i] = next() % 20;
+                    } else if next() % 3 == 0 {
+                        cost[i] = if next() % 4 == 0 {
+                            NO_PATH
+                        } else {
+                            cost[i] + next() % 6
+                        };
+                    }
+                }
+            }
+            let cost_fn = |r, c| cost[r * n + c];
+            hungarian.reassign_raised(&[row + 1], n, &cost_fn);
+
+            let got = hungarian.total(n, &cost_fn);
+            assert_eq!(got, brute_force(n, n, &cost), "{n}x{n} {cost:?}");
         }
     }
 
