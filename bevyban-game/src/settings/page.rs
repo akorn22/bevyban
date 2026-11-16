@@ -197,7 +197,7 @@ pub fn toggle_page(
 struct Value {
     name: &'static str,
     value: String,
-    about: &'static str,
+    about: String,
     /// Whether the setting matters with the chosen solver: A*'s don't for
     /// BFS, which shows them greyed out but still lets them change.
     active: bool,
@@ -217,31 +217,31 @@ fn values(
             Value {
                 name: "Solver",
                 value: solver.solver.label().into(),
-                about: "BFS finds the fewest pushes too, but searches far more states. S cycles it while playing.",
+                about: "BFS finds the fewest pushes too, but searches far more states. S cycles it while playing.".into(),
                 active: true,
             },
             Value {
                 name: "Heuristic",
                 value: solver.heuristic.label().into(),
-                about: "How A* estimates the pushes left. E cycles it while playing.",
+                about: format!("{} E cycles it while playing.", solver.heuristic.description()),
                 active: a_star,
             },
             Value {
                 name: "Tunnels",
                 value: on(solver.tunnels),
-                about: "Push a box through a tunnel in one step.",
+                about: "Push a box through a tunnel in one step.".into(),
                 active: a_star,
             },
             Value {
                 name: "PI-corrals",
                 value: on(solver.corrals),
-                about: "When an area must be opened first, only push the boxes around it.",
+                about: "When an area must be opened first, only push the boxes around it.".into(),
                 active: a_star,
             },
             Value {
                 name: "Threads",
                 value: threads_label(solver.threads),
-                about: "Keeping a core free leaves the game and other apps smooth.",
+                about: "Keeping a core free leaves the game and other apps smooth.".into(),
                 active: a_star,
             },
         ],
@@ -249,7 +249,7 @@ fn values(
             Value {
                 name: "Speed",
                 value: format!("{} {}/s", speed.steps_per_second(), steps.unit()),
-                about: "+ and - change it during a replay.",
+                about: "+ and - change it during a replay.".into(),
                 active: true,
             },
             Value {
@@ -259,14 +259,14 @@ fn values(
                     ReplaySteps::PushesOnly => "only pushes",
                 }
                 .into(),
-                about: "W switches it while playing or replaying.",
+                about: "W switches it while playing or replaying.".into(),
                 active: true,
             },
         ],
         Section::Reset => vec![Value {
             name: "All keys",
             value: "reset".into(),
-            about: "Every section back to its default presets (this includes this settings page).",
+            about: "Every section back to its default presets (this includes this settings page).".into(),
             active: true,
         }],
         _ => Vec::new(),
@@ -1227,7 +1227,7 @@ fn spawn_value(content: &mut ChildSpawnerCommands, value: &Value, index: usize, 
                     .observe(on_press(Spot::Arrow(index, 1)));
             });
             let about = if value.active {
-                value.about.to_string()
+                value.about.clone()
             } else {
                 format!("A* only. {}", value.about)
             };

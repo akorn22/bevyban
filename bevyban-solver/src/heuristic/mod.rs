@@ -58,14 +58,35 @@ impl HeuristicKind {
         }
     }
 
-    /// Human-readable name.
+    /// Human-readable name, short enough for a status line.
     pub fn label(self) -> &'static str {
         match self {
             Self::SimpleLowerBound => "simple lower bound",
             Self::MinMatching => "minimum matching",
-            Self::MatchingLinearConflicts => "matching + linear conflicts",
-            Self::MatchingFrozen => "matching + frozen boxes",
-            Self::MatchingFrozenLinearConflicts => "matching + frozen boxes + linear conflicts",
+            Self::MatchingLinearConflicts => "matching + conflicts",
+            Self::MatchingFrozen => "matching + frozen",
+            Self::MatchingFrozenLinearConflicts => "frozen + conflicts",
+        }
+    }
+
+    /// What the heuristic estimates, in a sentence or two for players.
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::SimpleLowerBound => {
+                "Adds up each box's pushes to its nearest goal. Quick, but several boxes may count on the same goal."
+            }
+            Self::MinMatching => {
+                "Gives every box a goal of its own, as cheaply as possible, and adds up the pushes."
+            }
+            Self::MatchingLinearConflicts => {
+                "Minimum matching, plus 2 for two boxes side by side that stand in each other's way to the goals."
+            }
+            Self::MatchingFrozen => {
+                "Minimum matching, with boxes stuck on goals counted as walls the others have to go around."
+            }
+            Self::MatchingFrozenLinearConflicts => {
+                "Minimum matching with stuck boxes as walls, plus 2 for boxes in each other's way. Usually searches the fewest states."
+            }
         }
     }
 }
