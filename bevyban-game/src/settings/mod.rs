@@ -166,7 +166,8 @@ mod tests {
     #[test]
     fn heuristics_are_saved_by_id() {
         let text = ron::to_string(&SolverSettings::default()).unwrap();
-        assert!(text.contains(r#"heuristic:"matching""#), "{text}");
+        let id = HeuristicKind::default().id();
+        assert!(text.contains(&format!(r#"heuristic:"{id}""#)), "{text}");
         let unknown = ron::from_str::<SolverSettings>(r#"(heuristic: "none")"#);
         assert!(unknown.is_err());
     }
