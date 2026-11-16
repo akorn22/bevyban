@@ -145,6 +145,7 @@ mod tests {
                 tunnels: false,
                 corrals: true,
                 threads: NonZeroUsize::new(3),
+                check_moves: false,
             },
             replay_speed: ReplaySpeed::from(50),
             replay_steps: ReplaySteps::PushesOnly,

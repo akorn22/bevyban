@@ -5,6 +5,7 @@
 pub mod camera;
 pub mod hints;
 
+use crate::check::CheckText;
 use crate::level::{CurrentLevel, History, LevelPack, LevelPacks, StaticLevel};
 use crate::mode::{Mode, Replay};
 use crate::replay::{Playback, ReplayKind, ReplaySpeed, ReplaySteps};
@@ -317,7 +318,9 @@ pub fn spawn_hud(mut commands: Commands) {
                     ..default()
                 })
                 .with_children(|column| {
-                    column.spawn((Text::new(""), font(), SolverText));
+                    column
+                        .spawn((Text::new(""), font(), SolverText))
+                        .with_child((TextSpan::new(""), font(), TextColor(HINT_COLOR), CheckText));
                     column.spawn((
                         Text::new(""),
                         small_font(),

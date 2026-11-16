@@ -60,6 +60,9 @@ pub struct SolverSettings {
     /// Threads that expand states; `None` for all cores but one, which stays
     /// free for the game and whatever else runs on the machine.
     pub threads: Option<NonZeroUsize>,
+    /// Check after every move whether the level can still be solved, see
+    /// `check`.
+    pub check_moves: bool,
 }
 
 impl Default for SolverSettings {
@@ -70,6 +73,8 @@ impl Default for SolverSettings {
             tunnels: true,
             corrals: true,
             threads: None,
+            // A web build's background tasks share the game's only thread.
+            check_moves: cfg!(not(target_arch = "wasm32")),
         }
     }
 }

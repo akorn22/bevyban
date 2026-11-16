@@ -1,4 +1,5 @@
 pub mod board;
+pub mod check;
 pub mod chooser;
 pub mod hud;
 pub mod keymap;
@@ -12,6 +13,7 @@ pub mod replay;
 pub mod settings;
 pub mod solving;
 
+use crate::check::CheckPlugin;
 use crate::chooser::ChooserPlugin;
 use crate::hud::HudPlugin;
 use crate::keymap::KeymapPlugin;
@@ -56,6 +58,7 @@ fn main() {
             LevelPlugin,
             ReplayPlugin,
             SolvingPlugin,
+            CheckPlugin,
             PickPlugin,
             LookPlugin,
             HudPlugin,

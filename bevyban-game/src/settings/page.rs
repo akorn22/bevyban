@@ -244,6 +244,12 @@ fn values(
                 about: "Keeping a core free leaves the game and other apps smooth.".into(),
                 active: a_star,
             },
+            Value {
+                name: "Check moves",
+                value: on(solver.check_moves),
+                about: "After every move, a quick search says whether the level can still be solved.".into(),
+                active: true,
+            },
         ],
         Section::Replay => vec![
             Value {
@@ -317,6 +323,7 @@ fn change_value(
         (Section::Solver, 2) => solver.tunnels = !solver.tunnels,
         (Section::Solver, 3) => solver.corrals = !solver.corrals,
         (Section::Solver, 4) => solver.threads = step_in(&thread_choices(), solver.threads, step),
+        (Section::Solver, 5) => solver.check_moves = !solver.check_moves,
         (Section::Replay, 0) if step > 0 => speed.faster(),
         (Section::Replay, 0) => speed.slower(),
         (Section::Replay, 1) => steps.toggle(),
@@ -392,9 +399,14 @@ fn section_keys(section: Section, keys: &KeySettings) -> Option<KeyTable> {
 fn row_count(section: Section, keys: &KeySettings) -> usize {
     match section_keys(section, keys) {
         Some(table) => table.rows.len() + 1,
-        None if section == Section::Solver => 5,
-        None if section == Section::Reset => 1,
-        None => 2,
+        // The rows don't depend on the settings' values, only on the section.
+        None => values(
+            section,
+            &SolverSettings::default(),
+            &ReplaySpeed::default(),
+            ReplaySteps::default(),
+        )
+        .len(),
     }
 }
 
