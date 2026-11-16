@@ -897,6 +897,7 @@ impl Actions for OverlayKey {
         Self::Layer(Layer::ALL[2]),
         Self::Layer(Layer::ALL[3]),
         Self::Layer(Layer::ALL[4]),
+        Self::Layer(Layer::ALL[5]),
     ];
 
     const ROWS: &'static [Row<Self>] = &[Row {
@@ -913,6 +914,7 @@ impl Actions for OverlayKey {
             (Self::Layer(Layer::ALL[2]), Char('3')),
             (Self::Layer(Layer::ALL[3]), Char('4')),
             (Self::Layer(Layer::ALL[4]), Char('5')),
+            (Self::Layer(Layer::ALL[5]), Char('6')),
         ],
     }];
 
@@ -1836,7 +1838,7 @@ mod tests {
         let keymap = standard::<OverlayKey>();
         assert_eq!(keymap.label(OverlayKey::Panel), "Tab");
         assert_eq!(keymap.label(OverlayKey::Layer(Layer::ALL[0])), "1");
-        assert_eq!(keymap.label(OverlayKey::Layer(Layer::ALL[4])), "5");
+        assert_eq!(keymap.label(OverlayKey::Layer(Layer::ALL[5])), "6");
     }
 
     #[test]

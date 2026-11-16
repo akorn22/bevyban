@@ -2,6 +2,7 @@
 //! the board in layers. `Tab` opens a side panel listing them, where each
 //! layer's number toggles it; layers stay on with the panel closed.
 
+mod conflicts;
 mod corral;
 mod dead;
 mod distances;
@@ -12,12 +13,16 @@ mod panel;
 use crate::hud::camera::TilePixels;
 use crate::keymap::{Keys, OverlayKey};
 use crate::level::{History, StaticLevel};
-use crate::look::palette::{CORRAL_COLOR, DEAD_COLOR, DISTANCE_COLOR, FREEZE_COLOR, MATCH_COLOR};
+use crate::look::palette::{
+    CONFLICT_COLOR, CORRAL_COLOR, DEAD_COLOR, DISTANCE_COLOR, FREEZE_COLOR, MATCH_COLOR,
+    SETTLED_COLOR,
+};
 use crate::look::shapes::fit_shapes;
 use crate::mode::Mode;
 use bevy::prelude::*;
 use bevyban_core::{MoveState, Pos};
 use bevyban_solver::analysis::{Analysis, Corral, Matching};
+use conflicts::show_conflicts;
 use corral::show_corral;
 use dead::{fit_hatch, setup_hatch, show_dead_squares};
 use distances::show_distances;
@@ -62,11 +67,17 @@ impl Plugin for OverlayPlugin {
                                 .or_else(resource_changed::<TilePixels>),
                         ),
                     ),
-                    show_distances.after(analyse).run_if(
-                        resource_exists::<LevelAnalysis>.and_then(
+                    show_conflicts.after(analyse).run_if(
+                        resource_exists::<PositionAnalysis>.and_then(
                             resource_changed::<Layers>
-                                .or_else(resource_changed::<LevelAnalysis>)
-                                .or_else(resource_changed::<History>)
+                                .or_else(resource_changed::<PositionAnalysis>)
+                                .or_else(resource_changed::<TilePixels>),
+                        ),
+                    ),
+                    show_distances.after(analyse).run_if(
+                        resource_exists::<PositionAnalysis>.and_then(
+                            resource_changed::<Layers>
+                                .or_else(resource_changed::<PositionAnalysis>)
                                 .or_else(resource_changed::<TilePixels>),
                         ),
                     ),
@@ -92,16 +103,18 @@ pub enum Layer {
     FrozenBoxes,
     Corral,
     Matching,
+    Conflicts,
     Distances,
 }
 
 impl Layer {
     /// In panel order; a layer's number is its place here, from 1.
-    pub const ALL: [Layer; 5] = [
+    pub const ALL: [Layer; 6] = [
         Layer::DeadSquares,
         Layer::FrozenBoxes,
         Layer::Corral,
         Layer::Matching,
+        Layer::Conflicts,
         Layer::Distances,
     ];
 
@@ -112,21 +125,24 @@ impl Layer {
     pub(crate) fn label(self) -> &'static str {
         match self {
             Layer::DeadSquares => "Dead squares",
-            Layer::FrozenBoxes => "Freeze deadlocks",
+            Layer::FrozenBoxes => "Frozen boxes",
             Layer::Corral => "PI-corrals",
             Layer::Matching => "Box → goal matching",
+            Layer::Conflicts => "Linear conflicts",
             Layer::Distances => "Push distances",
         }
     }
 
-    /// The colour the layer is drawn in, for its swatch in the panel.
-    fn color(self) -> Color {
+    /// The colours the layer is drawn in, for its swatch in the panel: the
+    /// frozen boxes have one for deadlocks and one for settled boxes.
+    fn colors(self) -> (Color, Option<Color>) {
         match self {
-            Layer::DeadSquares => DEAD_COLOR,
-            Layer::FrozenBoxes => FREEZE_COLOR,
-            Layer::Corral => CORRAL_COLOR,
-            Layer::Matching => MATCH_COLOR,
-            Layer::Distances => DISTANCE_COLOR,
+            Layer::DeadSquares => (DEAD_COLOR, None),
+            Layer::FrozenBoxes => (FREEZE_COLOR, Some(SETTLED_COLOR)),
+            Layer::Corral => (CORRAL_COLOR, None),
+            Layer::Matching => (MATCH_COLOR, None),
+            Layer::Conflicts => (CONFLICT_COLOR, None),
+            Layer::Distances => (DISTANCE_COLOR, None),
         }
     }
 }
@@ -188,8 +204,15 @@ pub struct LevelAnalysis(pub Analysis);
 /// What the solver finds in the current position, kept until it changes.
 #[derive(Resource, Debug, Default)]
 pub struct PositionAnalysis {
-    /// Boxes that can never move again, in cell order.
+    /// Boxes that can never move again, with at least one of them off a
+    /// goal: a deadlock. In cell order.
     frozen: Vec<Pos>,
+    /// Boxes on goals that can never move again, in cell order.
+    settled: Vec<Pos>,
+    /// Pairs of boxes in each other's way, which the lower bound counts.
+    conflicts: Vec<[Pos; 2]>,
+    /// Each cell's pushes to the nearest free goal, around settled boxes.
+    distances: Vec<Option<u32>>,
     /// The PI-corral the solver would deal with first, if any.
     corral: Option<Corral>,
     /// The box-goal matching, `None` if there is none: a deadlock.
@@ -200,6 +223,9 @@ impl PositionAnalysis {
     fn new(analysis: &mut Analysis, state: &MoveState) -> Self {
         Self {
             frozen: analysis.frozen_boxes(state),
+            settled: analysis.settled_boxes(state),
+            conflicts: analysis.conflicts(state),
+            distances: analysis.goal_distances(state),
             corral: analysis.pi_corral(state),
             matching: analysis.matching(state),
         }

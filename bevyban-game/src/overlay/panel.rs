@@ -1,6 +1,7 @@
 //! The side panel: the layers with their keys, and what each enabled one
 //! reports about the position.
 
+use super::conflicts::conflicts_status;
 use super::corral::corral_status;
 use super::dead::dead_squares_status;
 use super::distances::distances_status;
@@ -126,6 +127,8 @@ fn spawn_keycap(parent: &mut ChildSpawnerCommands, key: &str) {
 /// A headline and an explanation for the panel, about an enabled layer.
 pub(super) struct Status {
     pub(super) head: String,
+    /// A line under the headline, always shown.
+    pub(super) detail: Option<String>,
     pub(super) body: &'static str,
     pub(super) color: Color,
     /// A deadlock is always explained, since the explanation says how to
@@ -168,9 +171,10 @@ pub(super) fn update_panel(
                 Layer::DeadSquares => {
                     dead_squares_status(&analysis, history.current().boxes.iter().copied())
                 }
-                Layer::FrozenBoxes => frozen_boxes_status(&position.frozen),
+                Layer::FrozenBoxes => frozen_boxes_status(&position.frozen, &position.settled),
                 Layer::Corral => corral_status(position.corral.as_ref()),
                 Layer::Matching => matching_status(position.matching.as_ref()),
+                Layer::Conflicts => conflicts_status(&position.conflicts),
                 Layer::Distances => distances_status(),
             };
             (layer, status)
@@ -196,17 +200,7 @@ pub(super) fn update_panel(
                     })
                     .with_children(|row| {
                         spawn_keycap(row, &keymap.label(OverlayKey::Layer(layer)));
-                        row.spawn((
-                            Node {
-                                width: px(12),
-                                height: px(12),
-                                border: UiRect::all(px(2)),
-                                border_radius: BorderRadius::all(px(3)),
-                                ..default()
-                            },
-                            BorderColor::all(layer.color()),
-                            BackgroundColor(if on { layer.color() } else { Color::NONE }),
-                        ));
+                        spawn_swatch(row, layer.colors(), on);
                         row.spawn((
                             Text::new(layer.label()),
                             small(),
@@ -234,10 +228,75 @@ pub(super) fn update_panel(
                 })
                 .with_children(|status_node| {
                     status_node.spawn((Text::new(status.head), small(), TextColor(status.color)));
+                    if let Some(detail) = status.detail {
+                        status_node.spawn((Text::new(detail), small(), TextColor(HINT_COLOR)));
+                    }
                     if explain {
                         status_node.spawn((Text::new(status.body), small(), TextColor(HINT_COLOR)));
                     }
                 });
             }
         });
+}
+
+/// A layer's colour square in the panel, filled while the layer is on. With
+/// a second colour, its right half is in that one.
+fn spawn_swatch(
+    parent: &mut ChildSpawnerCommands,
+    (left, right): (Color, Option<Color>),
+    on: bool,
+) {
+    let half = |color: Color, corners: BorderRadius, sides: UiRect| {
+        (
+            Node {
+                width: px(6),
+                height: px(12),
+                border: sides,
+                border_radius: corners,
+                ..default()
+            },
+            BorderColor::all(color),
+            BackgroundColor(if on { color } else { Color::NONE }),
+        )
+    };
+    match right {
+        None => {
+            parent.spawn((
+                Node {
+                    width: px(12),
+                    height: px(12),
+                    border: UiRect::all(px(2)),
+                    border_radius: BorderRadius::all(px(3)),
+                    ..default()
+                },
+                BorderColor::all(left),
+                BackgroundColor(if on { left } else { Color::NONE }),
+            ));
+        }
+        Some(right) => {
+            parent.spawn(Node::default()).with_children(|swatch| {
+                let (r, w) = (px(3), px(2));
+                swatch.spawn(half(
+                    left,
+                    BorderRadius::left(r),
+                    UiRect {
+                        left: w,
+                        top: w,
+                        bottom: w,
+                        ..default()
+                    },
+                ));
+                swatch.spawn(half(
+                    right,
+                    BorderRadius::right(r),
+                    UiRect {
+                        right: w,
+                        top: w,
+                        bottom: w,
+                        ..default()
+                    },
+                ));
+            });
+        }
+    }
 }

@@ -34,6 +34,10 @@ pub const CORRAL_COLOR: Color = Color::srgb_u8(0xb4, 0x8c, 0xff);
 pub const CORRAL_TINT_COLOR: Color = Color::srgba_u8(0xb4, 0x8c, 0xff, 0x29);
 /// Frozen boxes: their rings, the links between them and their badge.
 pub const FREEZE_COLOR: Color = Color::srgb_u8(0xff, 0x5a, 0x5a);
+/// Settled boxes, frozen on goals: their rings, and the distances they add.
+pub const SETTLED_COLOR: Color = FILLED_GOAL_COLOR;
+/// Linear conflicts: the bracket around both boxes and its push count.
+pub const CONFLICT_COLOR: Color = Color::srgb_u8(0xf4, 0x72, 0xb6);
 /// Dead squares: the colour of their layer, and its hatching at 55%.
 pub const DEAD_COLOR: Color = Color::srgb_u8(0xeb, 0x57, 0x57);
 pub const DEAD_HATCH_COLOR: Color = Color::srgba_u8(0xeb, 0x57, 0x57, 0x8c);

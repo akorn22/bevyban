@@ -82,7 +82,7 @@ const PADDING_OF_FONT: f32 = 0.35;
 /// The size of a count's frame, a pill, for a tile size in physical pixels.
 /// The frame is in whole physical pixels, even ones so that its edges are on
 /// pixels around a center on a tile edge.
-struct CountFrame {
+pub(super) struct CountFrame {
     /// In window pixels, which text is laid out in.
     font_size: f32,
     /// World units per physical pixel.
@@ -97,7 +97,7 @@ struct CountFrame {
 }
 
 impl CountFrame {
-    fn new(pushes: u32, tile: f32, pixels: f32) -> Self {
+    pub(super) fn new(count: &str, tile: f32, pixels: f32) -> Self {
         let font_size = (tile / pixels * FONT_OF_48 / 48.0)
             .round()
             .max(MIN_FONT_SIZE);
@@ -105,10 +105,7 @@ impl CountFrame {
         let even = |length: f32| (length / 2.0).round() * 2.0;
         let border = (tile / 48.0).round().max(1.0);
         let height = even(font * FRAME_OF_FONT);
-        let text = Vec2::new(
-            pushes.to_string().len() as f32 * ADVANCE_OF_FONT,
-            LINE_OF_FONT,
-        ) * font;
+        let text = Vec2::new(count.chars().count() as f32 * ADVANCE_OF_FONT, LINE_OF_FONT) * font;
         let width = even(text.x + 2.0 * (PADDING_OF_FONT * font + border));
         let text_at = Vec2::new(-text.x / 2.0, text.y / 2.0 - font * KEYCAP_TEXT_DROP).round();
         let per_pixel = TILE_SIZE / tile;
@@ -132,7 +129,7 @@ impl CountFrame {
 /// Where the line from `from` to `to` leaves the tile centered on `from`.
 /// Measured on the tile's square, not a circle, so the count always sits on
 /// the box's tile edge, at a corner for diagonal lines.
-fn tile_exit(from: Vec2, to: Vec2) -> Vec2 {
+pub(super) fn tile_exit(from: Vec2, to: Vec2) -> Vec2 {
     let along = to - from;
     from + along * (TILE_SIZE / 2.0) / along.x.abs().max(along.y.abs())
 }
@@ -204,52 +201,86 @@ pub(super) fn show_matching(
                 MeshMaterial2d(line_color.clone()),
                 Transform::from_translation(to.extend(Z_WALL + 0.55)),
             ));
-            let frame = CountFrame::new(pair.pushes, tile, pixels);
-            let at = tile_exit(from, to);
-            let fill = frame.size - 2.0 * frame.border;
-            // Text is drawn at window pixels per unit, so it's scaled down by
-            // the camera's zoom to keep one texel per physical pixel.
-            let text_scale = Vec3::splat(frame.per_pixel * pixels);
-            board
-                .spawn((
-                    MatchMark,
-                    Mesh2d(meshes.add(CountFrame::pill(frame.size))),
-                    MeshMaterial2d(frame_color.clone()),
-                    // Above walls, as it can stick out of the box's tile.
-                    Transform::from_translation(at.extend(Z_WALL + 0.6)),
-                ))
-                .with_children(|count| {
-                    count.spawn((
-                        Mesh2d(meshes.add(CountFrame::pill(fill))),
-                        MeshMaterial2d(fill_color.clone()),
-                        Transform::from_xyz(0.0, 0.0, 0.01),
-                    ));
-                    count.spawn((
-                        Text2d::new(pair.pushes.to_string()),
-                        TextFont {
-                            font_size: FontSize::Px(frame.font_size),
-                            ..default()
-                        },
-                        TextColor(MATCH_COLOR),
-                        Anchor::TOP_LEFT,
-                        Transform::from_translation(frame.text_at.extend(0.02))
-                            .with_scale(text_scale),
-                    ));
-                });
+            let count = Count {
+                text: pair.pushes.to_string(),
+                at: tile_exit(from, to),
+                frame: frame_color.clone(),
+                fill: fill_color.clone(),
+                color: MATCH_COLOR,
+            };
+            spawn_count(board, MatchMark, count, tile, pixels, &mut meshes);
         }
     });
+}
+
+/// A count to put on the board in a pill: its text, center and colours.
+pub(super) struct Count {
+    pub(super) text: String,
+    pub(super) at: Vec2,
+    pub(super) frame: Handle<ColorMaterial>,
+    pub(super) fill: Handle<ColorMaterial>,
+    pub(super) color: Color,
+}
+
+/// Spawns `count` in a pill sized for the tile size, marked with `mark`.
+pub(super) fn spawn_count(
+    board: &mut ChildSpawnerCommands,
+    mark: impl Component,
+    count: Count,
+    tile: f32,
+    pixels: f32,
+    meshes: &mut Assets<Mesh>,
+) {
+    let frame = CountFrame::new(&count.text, tile, pixels);
+    let fill = frame.size - 2.0 * frame.border;
+    // Text is drawn at window pixels per unit, so it's scaled down by the
+    // camera's zoom to keep one texel per physical pixel.
+    let text_scale = Vec3::splat(frame.per_pixel * pixels);
+    board
+        .spawn((
+            mark,
+            Mesh2d(meshes.add(CountFrame::pill(frame.size))),
+            MeshMaterial2d(count.frame),
+            // Above walls, as it can stick out of a box's tile.
+            Transform::from_translation(count.at.extend(Z_WALL + 0.6)),
+        ))
+        .with_children(|pill| {
+            pill.spawn((
+                Mesh2d(meshes.add(CountFrame::pill(fill))),
+                MeshMaterial2d(count.fill),
+                Transform::from_xyz(0.0, 0.0, 0.01),
+            ));
+            pill.spawn((
+                Text2d::new(count.text),
+                TextFont {
+                    font_size: FontSize::Px(frame.font_size),
+                    ..default()
+                },
+                TextColor(count.color),
+                Anchor::TOP_LEFT,
+                Transform::from_translation(frame.text_at.extend(0.02)).with_scale(text_scale),
+            ));
+        });
 }
 
 pub(super) fn matching_status(matching: Option<&Matching>) -> Status {
     match matching {
         Some(matching) => Status {
             head: format!("Pushes to go: at least {}", matching.lower_bound),
-            body: "Each box counted to the goal it's matched with, as if the other boxes weren't there.",
+            detail: (matching.lower_bound > matching.matched).then(|| {
+                format!(
+                    "{} matched + {} for conflicts",
+                    matching.matched,
+                    matching.lower_bound - matching.matched
+                )
+            }),
+            body: "Each box counted to the goal it's matched with, going around settled boxes, plus 2 for each linear conflict.",
             color: MATCH_COLOR,
             deadlock: false,
         },
         None => Status {
             head: "Deadlock: no matching".to_owned(),
+            detail: None,
             body: "The boxes can't all get onto goals of their own. Undo to get out.",
             color: MATCH_COLOR,
             deadlock: true,
@@ -299,7 +330,7 @@ mod tests {
 
     #[test]
     fn single_digits_get_a_round_frame() {
-        let frame = CountFrame::new(5, 96.0, 1.0);
+        let frame = CountFrame::new("5", 96.0, 1.0);
         assert_eq!(frame.size.x, frame.size.y);
     }
 }

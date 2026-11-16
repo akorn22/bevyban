@@ -116,6 +116,7 @@ pub(super) fn dead_squares_status(analysis: &Analysis, boxes: impl Iterator<Item
     if boxes.into_iter().any(|cell| dead.contains(&cell)) {
         Status {
             head: "Deadlock: boxes on dead squares".to_owned(),
+            detail: None,
             body: "Boxes on hatched squares can never reach a goal. Undo to get out.",
             color: DEAD_COLOR,
             deadlock: true,
@@ -123,6 +124,7 @@ pub(super) fn dead_squares_status(analysis: &Analysis, boxes: impl Iterator<Item
     } else {
         Status {
             head: format!("Dead squares: {}", dead.len()),
+            detail: None,
             body: "Boxes on hatched squares can never reach a goal.",
             color: DEAD_COLOR,
             deadlock: false,
