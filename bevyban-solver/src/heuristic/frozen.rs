@@ -1,0 +1,220 @@
+use crate::deadlock::freeze::FreezeCheck;
+use crate::heuristic::matching::distance_table;
+use crate::level::LevelData;
+use bevyban_core::Pos;
+use fixedbitset::FixedBitSet;
+use hashbrown::HashMap;
+use std::sync::Arc;
+
+/// Table entries kept in a `FrozenGoals` cache before it starts over: 64 MiB.
+const MAX_CACHED_ENTRIES: usize = 16 << 20;
+
+/// Boxes on goals that can never be pushed again, and the push distances of
+/// the other boxes with those boxes as walls.
+///
+/// A frozen box stays on its goal in every solution, so the other boxes have
+/// to go around it and to the other goals. Distances with frozen boxes as
+/// walls are thus still lower bounds, and never smaller than without them.
+///
+/// The frozen boxes only change when a pushed box ends up frozen on a goal:
+/// a box can only be frozen by walls, dead squares and boxes that are frozen
+/// too, so a push of any other box can't free one or freeze one.
+/// see: http://sokobano.de/wiki/index.php?title=Solver#Frozen_Boxes
+pub(crate) struct FrozenGoals {
+    data: Arc<LevelData>,
+    freeze: FreezeCheck,
+    /// Distance tables (see `distance_table`) by frozen boxes. Cleared when
+    /// it holds more than `MAX_CACHED_ENTRIES` entries in total.
+    tables: HashMap<FixedBitSet, Arc<[u32]>>,
+    cached_entries: usize,
+}
+
+#[cfg_attr(not(test), expect(dead_code, reason = "wired into A* next"))]
+impl FrozenGoals {
+    pub(crate) fn new(data: Arc<LevelData>) -> Self {
+        Self {
+            data,
+            freeze: FreezeCheck::default(),
+            tables: HashMap::new(),
+            cached_entries: 0,
+        }
+    }
+
+    /// Sets `frozen` to the boxes of `boxes` that are frozen on goals.
+    pub(crate) fn find(&mut self, boxes: &FixedBitSet, frozen: &mut FixedBitSet) {
+        let Self { data, freeze, .. } = self;
+        frozen.clear();
+        frozen.grow(data.size());
+        for cell in boxes.intersection(&data.level.goals) {
+            if freeze.is_frozen_on_goal(data, boxes, Pos(cell)) {
+                frozen.insert(cell);
+            }
+        }
+    }
+
+    /// Whether the box of `boxes` on `cell` is frozen on a goal.
+    pub(crate) fn is_frozen(&mut self, boxes: &FixedBitSet, cell: Pos) -> bool {
+        self.data.level.goals.contains(cell.0)
+            && self.freeze.is_frozen_on_goal(&self.data, boxes, cell)
+    }
+
+    /// The distance table with the boxes on `frozen` as walls, computed on
+    /// first use.
+    pub(crate) fn table(&mut self, frozen: &FixedBitSet) -> Arc<[u32]> {
+        if let Some(table) = self.tables.get(frozen) {
+            return Arc::clone(table);
+        }
+
+        let table: Arc<[u32]> = distance_table(&self.data.level, frozen).into();
+        if self.cached_entries + table.len() > MAX_CACHED_ENTRIES {
+            self.tables.clear();
+            self.cached_entries = 0;
+        }
+        self.cached_entries += table.len();
+        self.tables.insert(frozen.clone(), Arc::clone(&table));
+        table
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::FrozenGoals;
+    use crate::deadlock::dead_squares::UNREACHABLE;
+    use crate::level::LevelData;
+    use crate::state::expand::Expander;
+    use crate::test_helper::{level, pack};
+    use bevyban_core::Pos;
+    use fixedbitset::FixedBitSet;
+    use std::collections::{HashSet, VecDeque};
+    use std::sync::Arc;
+
+    /// The frozen boxes of the level's start position, as (x, y).
+    fn frozen_cells(xsb: &str) -> Vec<(usize, usize)> {
+        let (level, start) = level(xsb);
+        let mut goals = FrozenGoals::new(Arc::new(LevelData::new(&level)));
+        let mut frozen = FixedBitSet::new();
+        goals.find(&start.boxes, &mut frozen);
+        frozen.ones().map(|cell| level.xy(Pos(cell))).collect()
+    }
+
+    /// The wiki's example after the left box was pushed into the corner goal.
+    const WIKI_FROZEN: &str = "\
+##########
+####.    #
+#   $    #
+#  @*##  #
+##########
+";
+
+    #[test]
+    fn box_in_a_corner_goal_is_frozen() {
+        assert_eq!(frozen_cells(WIKI_FROZEN), [(4, 3)]);
+    }
+
+    #[test]
+    fn boxes_on_goals_holding_each_other_are_frozen() {
+        // Each holds the other horizontally; the walls hold both vertically.
+        assert_eq!(
+            frozen_cells("#######\n#@ ** #\n#######\n"),
+            [(3, 1), (4, 1)]
+        );
+    }
+
+    #[test]
+    fn box_on_a_goal_that_can_move_is_not_frozen() {
+        assert_eq!(frozen_cells("######\n#    #\n# *  #\n#  @ #\n######\n"), []);
+    }
+
+    #[test]
+    fn frozen_box_is_a_wall_for_the_others() {
+        // The upper box can't be pushed up anymore, since the player can't
+        // stand on the frozen box below it. It has to go right along the
+        // middle row to the first cell with floor below, up, and back left:
+        // 3 + 1 + 3 pushes instead of 1.
+        let (level, start) = level(WIKI_FROZEN);
+        let mut goals = FrozenGoals::new(Arc::new(LevelData::new(&level)));
+        let mut frozen = FixedBitSet::new();
+        goals.find(&start.boxes, &mut frozen);
+        let table = goals.table(&frozen);
+        let none = goals.table(&FixedBitSet::with_capacity(frozen.len()));
+
+        let columns = level.goals.count_ones(..);
+        let goal = |x, y| {
+            let cell = level.cell(x, y).0;
+            level.goals.ones().position(|g| g == cell).unwrap()
+        };
+        let at = |table: &[u32], x, y, goal| table[level.cell(x, y).0 * columns + goal];
+
+        assert_eq!(at(&none, 4, 2, goal(4, 1)), 1);
+        assert_eq!(at(&table, 4, 2, goal(4, 1)), 7);
+        // The frozen box only matches its own goal, and nothing else can.
+        assert_eq!(at(&table, 4, 3, goal(4, 3)), 0);
+        assert_eq!(at(&table, 4, 3, goal(4, 1)), UNREACHABLE);
+        assert_eq!(at(&table, 2, 3, goal(4, 3)), UNREACHABLE);
+        // Walls only make distances longer.
+        assert!(table.iter().zip(none.iter()).all(|(f, n)| f >= n));
+    }
+
+    #[test]
+    fn cached_tables_match_fresh_ones() {
+        let (level, start) = level(WIKI_FROZEN);
+        let data = Arc::new(LevelData::new(&level));
+        let mut cached = FrozenGoals::new(Arc::clone(&data));
+        let mut frozen = FixedBitSet::new();
+        cached.find(&start.boxes, &mut frozen);
+
+        let first = cached.table(&frozen);
+        let again = cached.table(&frozen);
+        assert!(Arc::ptr_eq(&first, &again));
+        assert_eq!(*first, *FrozenGoals::new(data).table(&frozen));
+    }
+
+    /// The frozen boxes of a successor are the parent's, unless the pushed
+    /// box ends up frozen, which is what lets a search carry them over.
+    #[test]
+    fn frozen_boxes_only_change_when_the_pushed_box_freezes() {
+        let mut changes = 0;
+
+        for file in ["Microban_155.xsb", "XSokoban_90.xsb"] {
+            for level in pack(file) {
+                let (level, start) = level.to_level();
+                let mut expander = Expander::<true>::new(Arc::new(LevelData::new(&level)));
+                let data = Arc::clone(expander.shared_data());
+                let mut goals = FrozenGoals::new(Arc::clone(&data));
+                let (mut parent_frozen, mut child_frozen) =
+                    (FixedBitSet::new(), FixedBitSet::new());
+
+                let init = expander.initial_state(&start);
+                let mut seen = HashSet::from([init.zobrist.0]);
+                let mut queue = VecDeque::from([init]);
+
+                for _ in 0..1000 {
+                    let Some(mut parent) = queue.pop_front() else {
+                        break;
+                    };
+                    goals.find(parent.boxes(), &mut parent_frozen);
+
+                    let mut successors = Vec::new();
+                    expander.expand(&mut parent, &mut successors);
+                    for successor in &successors {
+                        let mut child = parent.clone();
+                        successor.apply(&mut child, &data.zobrist);
+                        goals.find(child.boxes(), &mut child_frozen);
+
+                        if goals.is_frozen(child.boxes(), successor.box_to) {
+                            assert!(parent_frozen.is_subset(&child_frozen));
+                            changes += 1;
+                        } else {
+                            assert_eq!(child_frozen, parent_frozen);
+                        }
+                        if seen.insert(child.zobrist.0) {
+                            queue.push_back(child);
+                        }
+                    }
+                }
+            }
+        }
+
+        assert!(changes > 0, "no push froze a box");
+    }
+}

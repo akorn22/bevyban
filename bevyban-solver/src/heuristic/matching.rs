@@ -1,9 +1,9 @@
-use crate::deadlock::dead_squares::{UNREACHABLE, compute_distances_to};
+use crate::deadlock::dead_squares::{UNREACHABLE, compute_distances_with_walls};
 use crate::heuristic::{Heuristic, SuccessorHeuristic};
 use crate::level::LevelData;
 use crate::state::State;
 use crate::state::expand::Successor;
-use bevyban_core::Pos;
+use bevyban_core::{Pos, StaticLevel};
 use fixedbitset::FixedBitSet;
 
 /// Cost of a box-goal pair the box can't reach. Larger than any sum of real
@@ -39,6 +39,32 @@ pub(crate) struct MinMatching {
     work: Hungarian,
 }
 
+/// Push distances from every cell to every goal, laid out as
+/// `table[cell * goals + goal]` with goals counted in cell order.
+///
+/// The boxes on `frozen`, all on goals, can never be pushed again, so they
+/// count as walls: a frozen box can only be matched with its own goal, at no
+/// cost, and no other box can reach a frozen goal.
+pub(crate) fn distance_table(level: &StaticLevel, frozen: &FixedBitSet) -> Vec<u32> {
+    let goals = level.goals.count_ones(..);
+    let size = level.width * level.height;
+    let mut walls = level.walls.clone();
+    walls.union_with(frozen);
+
+    let mut table = vec![UNREACHABLE; size * goals];
+    for (goal, cell) in level.goals.ones().enumerate() {
+        if frozen.contains(cell) {
+            table[cell * goals + goal] = 0;
+            continue;
+        }
+        let distances = compute_distances_with_walls(level, &walls, Pos(cell));
+        for (cell, &d) in distances.iter().enumerate() {
+            table[cell * goals + goal] = d;
+        }
+    }
+    table
+}
+
 /// Cost of assigning `boxes[b]` to goal `g`.
 fn pair_cost<'a>(
     distance: &'a [u32],
@@ -61,23 +87,11 @@ impl Heuristic for MinMatching {
 
     fn new(data: &LevelData) -> Self {
         let level = &data.level;
-        let per_goal: Vec<Vec<u32>> = level
-            .goals
-            .ones()
-            .map(|goal| compute_distances_to(level, Pos(goal)))
-            .collect();
-        let goals = per_goal.len();
-
-        let mut distance = vec![UNREACHABLE; data.size() * goals];
-        for (goal, distances) in per_goal.iter().enumerate() {
-            for (cell, &d) in distances.iter().enumerate() {
-                distance[cell * goals + goal] = d;
-            }
-        }
+        let no_frozen = FixedBitSet::with_capacity(data.size());
 
         Self {
-            goals,
-            distance,
+            goals: level.goals.count_ones(..),
+            distance: distance_table(level, &no_frozen),
             boxes: Vec::new(),
             row_of_cell: vec![0; data.size()],
             // No boxes solved yet, so the first expansion solves from scratch.

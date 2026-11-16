@@ -49,6 +49,28 @@ impl FreezeCheck {
         };
         off_goal_vertically || off_goal_horizontally
     }
+
+    /// Whether the box on `cell`, which is on a goal, can never be pushed
+    /// again, and neither can the boxes blocking it, all of which are on
+    /// goals too.
+    #[cfg_attr(not(test), expect(dead_code, reason = "wired into A* next"))]
+    pub(crate) fn is_frozen_on_goal(
+        &mut self,
+        data: &LevelData,
+        boxes: &FixedBitSet,
+        cell: Pos,
+    ) -> bool {
+        debug_assert!(data.level.goals.contains(cell.0));
+        debug_assert!(self.path.is_empty());
+        let mut check = Check {
+            data,
+            boxes,
+            path: &mut self.path,
+        };
+
+        check.blocked(cell, Axis::Vertical) == Some(false)
+            && check.blocked(cell, Axis::Horizontal) == Some(false)
+    }
 }
 
 #[derive(Clone, Copy)]

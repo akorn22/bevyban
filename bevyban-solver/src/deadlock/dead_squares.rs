@@ -15,17 +15,32 @@ pub(crate) const UNREACHABLE: u32 = u32::MAX;
 /// see: http://sokobano.de/wiki/index.php?title=How_to_detect_deadlocks#Detecting_simple_deadlocks
 /// see: http://sokobano.de/wiki/index.php?title=Solver#Simple_Lower_Bound
 pub(crate) fn compute_goal_distances(map: &StaticLevel) -> Vec<u32> {
-    pull_distances(map, map.goals.ones().map(Pos))
+    pull_distances(map, &map.walls, map.goals.ones().map(Pos))
 }
 
 /// Like `compute_goal_distances`, but only towards `goal`.
 pub(crate) fn compute_distances_to(map: &StaticLevel, goal: Pos) -> Vec<u32> {
-    pull_distances(map, [goal])
+    pull_distances(map, &map.walls, [goal])
+}
+
+/// Like `compute_distances_to`, but with `walls` in place of the level's
+/// walls, e.g. with boxes that never move again added.
+pub(crate) fn compute_distances_with_walls(
+    map: &StaticLevel,
+    walls: &FixedBitSet,
+    goal: Pos,
+) -> Vec<u32> {
+    pull_distances(map, walls, [goal])
 }
 
 /// Pushes from each cell to the nearest of `targets`, found by pulling boxes
-/// backwards from all of them at once (a multi-source BFS).
-fn pull_distances(map: &StaticLevel, targets: impl IntoIterator<Item = Pos>) -> Vec<u32> {
+/// backwards from all of them at once (a multi-source BFS). Neither the box
+/// nor the player can enter `walls`.
+fn pull_distances(
+    map: &StaticLevel,
+    walls: &FixedBitSet,
+    targets: impl IntoIterator<Item = Pos>,
+) -> Vec<u32> {
     let size = map.width * map.height;
 
     let mut distances = vec![UNREACHABLE; size];
@@ -48,7 +63,7 @@ fn pull_distances(map: &StaticLevel, targets: impl IntoIterator<Item = Pos>) -> 
                 continue;
             };
 
-            if map.walls.contains(box_from.0) || map.walls.contains(player_from.0) {
+            if walls.contains(box_from.0) || walls.contains(player_from.0) {
                 continue;
             }
 
