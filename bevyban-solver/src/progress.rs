@@ -8,7 +8,11 @@ pub trait ProgressReporter {
 }
 
 pub struct ProgressReport {
+    /// States expanded, each counted once.
     pub expanded: usize,
+    /// Further expansions of states already expanded, by Partial Expansion
+    /// A*, which stores a state's successors a few at a time.
+    pub reexpanded: usize,
     pub generated: usize,
     pub visited: usize,
     pub frontier: usize,
@@ -38,9 +42,10 @@ impl fmt::Display for ProgressReport {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "generated={} expanded={} visited={} frontier={} pruned_dead={} pruned_freeze={} tunnel_pushes={} corral_states={}",
+            "generated={} expanded={} reexpanded={} visited={} frontier={} pruned_dead={} pruned_freeze={} tunnel_pushes={} corral_states={}",
             self.generated,
             self.expanded,
+            self.reexpanded,
             self.visited,
             self.frontier,
             self.pruned_dead_square,

@@ -9,8 +9,24 @@ use fixedbitset::FixedBitSet;
 use hashbrown::HashMap;
 use std::sync::Arc;
 
-/// A node of a round: its push count `g`, and the node itself.
-pub(crate) type Entry = (u32, Option<NodeId>);
+/// A node of a round.
+#[derive(Clone, Copy)]
+pub(crate) struct Entry {
+    /// Pushes to the node.
+    pub(crate) g: u32,
+    pub(crate) node: Option<NodeId>,
+    /// Whether the node was expanded before, partially (see `Deferred`).
+    pub(crate) again: bool,
+}
+
+/// A node that Partial Expansion A* expanded with some of its successors left
+/// out, because their `f` was above the round's. It is queued again with the
+/// lowest `f` among them, and its next expansion stores those.
+pub(crate) struct Deferred {
+    pub(crate) g: u32,
+    pub(crate) node: Option<NodeId>,
+    pub(crate) f: u32,
+}
 
 /// A successor that may be new to the tree, with its push count and estimate
 /// (`None` for a deadlock the heuristic found).
@@ -77,6 +93,15 @@ pub(crate) struct Worker<H, const TUNNELS: bool, const CORRALS: bool> {
     candidate: Vec<u64>,
 }
 
+/// What a chunk of a round produced: its children and deferred nodes, reused
+/// between rounds, and what expanding it did.
+#[derive(Default)]
+pub(crate) struct ChunkOutput {
+    pub(crate) children: Vec<Child>,
+    pub(crate) deferred: Vec<Deferred>,
+    pub(crate) result: RoundResult,
+}
+
 /// What a worker's part of a round did.
 #[derive(Default)]
 pub(crate) struct RoundResult {
@@ -117,8 +142,8 @@ impl<H: Heuristic, const TUNNELS: bool, const CORRALS: bool> Worker<H, TUNNELS, 
         self.heuristic.evaluate(state)
     }
 
-    /// Expands `batch` in order, appending the successors that may be new to
-    /// `tree` to `children`, with their estimates. The tree isn't changed: a
+    /// Expands `batch` in order, putting the successors that may be new to
+    /// `tree` into `output.children`, with their estimates. The tree isn't changed: a
     /// successor already stored with as few pushes is skipped, the rest are
     /// left for the caller to insert, which also catches duplicates within
     /// the round.
@@ -126,25 +151,45 @@ impl<H: Heuristic, const TUNNELS: bool, const CORRALS: bool> Worker<H, TUNNELS, 
     /// Each node's heuristic starts from its parent's snapshot when one of
     /// the `previous` tables has it, and leaves its own in `next`.
     ///
+    /// With `partial` set to the round's `f`, this is Partial Expansion A*: a
+    /// successor with a higher `f` is left out, and its node goes to
+    /// `deferred` with the lowest such `f`. Only the successors that A* would
+    /// expand next are stored then, while plain A* stores all of them and
+    /// most are never expanded. The price is that a node is expanded again
+    /// for each higher `f` among its successors.
+    /// see: Takayuki Yoshizumi, Teruhisa Miura, Toru Ishida, "A* with Partial
+    /// Expansion for Large Branching Factor Problems", AAAI 2000
+    ///
     /// Stops at the first solved state.
     pub(crate) fn expand_round(
         &mut self,
         tree: &SearchTree<u16>,
         batch: &[Entry],
+        partial: Option<u32>,
         previous: &[&WarmStarts<H::Snapshot>],
         next: &mut WarmStarts<H::Snapshot>,
-        children: &mut Vec<Child>,
-    ) -> RoundResult {
-        let mut counters = Counters::default();
+        output: &mut ChunkOutput,
+    ) {
+        let ChunkOutput {
+            children,
+            deferred,
+            result,
+        } = output;
+        children.clear();
+        deferred.clear();
+        *result = RoundResult::default();
+        let counters = &mut result.counters;
 
-        for (index, &(g, node)) in batch.iter().enumerate() {
+        for (index, &Entry { g, node, again }) in batch.iter().enumerate() {
             tree.load(node, &mut self.state);
-            counters.expanded += 1;
+            if again {
+                counters.reexpanded += 1;
+            } else {
+                counters.expanded += 1;
+            }
             if self.state.is_solved(self.expander.level()) {
-                return RoundResult {
-                    counters,
-                    solved: Some(index),
-                };
+                result.solved = Some(index);
+                return;
             }
 
             self.successors.clear();
@@ -158,14 +203,16 @@ impl<H: Heuristic, const TUNNELS: bool, const CORRALS: bool> Worker<H, TUNNELS, 
                 self.heuristic.warm_start(snapshot);
             }
             let mut estimates = self.heuristic.successors(&self.state);
+            // The lowest `f` of a successor left out, if any.
+            let mut next_f: Option<u32> = None;
             for successor in &self.successors {
                 counters.generated += 1;
 
-                let g = g + u32::from(successor.pushes.get());
-                let g = u16::try_from(g).expect("fewer than u16::MAX pushes");
+                let child_g = g + u32::from(successor.pushes.get());
+                let child_g = u16::try_from(child_g).expect("fewer than u16::MAX pushes");
                 if tree
                     .get(node, successor, &mut self.candidate)
-                    .is_some_and(|&best| best <= g)
+                    .is_some_and(|&best| best <= child_g)
                 {
                     continue;
                 }
@@ -174,22 +221,27 @@ impl<H: Heuristic, const TUNNELS: bool, const CORRALS: bool> Worker<H, TUNNELS, 
                 // can still detect a deadlock, e.g. boxes that can't all be
                 // matched to distinct goals.
                 let h = estimates.evaluate(successor);
+                if let (Some(round_f), Some(h)) = (partial, h) {
+                    let f = u32::from(child_g) + h;
+                    if f > round_f {
+                        next_f = Some(next_f.map_or(f, |next| next.min(f)));
+                        continue;
+                    }
+                }
                 children.push(Child {
                     parent: node,
                     successor: *successor,
-                    g,
+                    g: child_g,
                     h,
                 });
+            }
+            if let Some(f) = next_f {
+                deferred.push(Deferred { g, node, f });
             }
 
             // Estimating the successors leaves the node's own work intact.
             drop(estimates);
             self.heuristic.save(next.insert(node));
-        }
-
-        RoundResult {
-            counters,
-            solved: None,
         }
     }
 }

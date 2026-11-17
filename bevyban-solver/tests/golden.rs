@@ -164,6 +164,39 @@ fn microban_corrals_keep_push_counts() {
     assert!(compared > 100, "only {compared} levels compared");
 }
 
+/// Partial Expansion A* stores successors a few at a time, which must not
+/// change the push count on any level; plain A* is the reference.
+#[test]
+#[ignore]
+fn microban_partial_expansion_keeps_push_counts() {
+    let levels = parse_sok(
+        &std::fs::read_to_string("../bevyban-game/assets/levels/Microban_155.xsb").unwrap(),
+    )
+    .unwrap();
+    let limits = SearchLimits::default().with_max_expanded(1_000_000);
+
+    let mut compared = 0;
+    for (i, level) in levels.iter().enumerate() {
+        let (level, start) = level.to_level();
+        let pushes = |partial| {
+            let config = AStarConfig::new(&level).with_partial_expansion(partial);
+            let result =
+                SolverConfig::AStar(config)
+                    .create()
+                    .solve(&start, &limits, &mut NoopReporter);
+            let solution = result.solution()?;
+            let (_, pushes) = validate_solution(&level, &start, solution).expect("replays");
+            Some(pushes)
+        };
+
+        if let (Some(plain), Some(partial)) = (pushes(false), pushes(true)) {
+            assert_eq!(partial, plain, "level {}", i + 1);
+            compared += 1;
+        }
+    }
+    assert!(compared > 100, "only {compared} levels compared");
+}
+
 /// Threads split each round of A* into parts, but the search must not depend
 /// on how: any number of threads gives the same solution and stats.
 #[test]

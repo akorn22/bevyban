@@ -251,6 +251,7 @@ impl ProgressReporter for ChannelReporter {
     fn report_progress(&mut self, stats: &ProgressReport) -> ControlFlow<()> {
         let _ = self.sender.try_send(ProgressReport {
             expanded: stats.expanded,
+            reexpanded: stats.reexpanded,
             generated: stats.generated,
             visited: stats.visited,
             frontier: stats.frontier,

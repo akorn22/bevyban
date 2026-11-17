@@ -44,6 +44,11 @@ struct Args {
     #[arg(long)]
     no_corrals: bool,
 
+    /// Make the astar solver use Partial Expansion A*: far fewer stored
+    /// states, but states are expanded more than once
+    #[arg(long)]
+    partial_expansion: bool,
+
     /// Threads for the astar solver; all cores by default
     #[arg(long, value_name = "N")]
     threads: Option<NonZeroUsize>,
@@ -154,10 +159,11 @@ fn main() {
     let solver_pairs = match args.solver {
         Solver::Bfs => "solver=bfs".to_string(),
         Solver::AStar => format!(
-            "solver=astar heuristic={} tunnels={} corrals={} threads={threads}",
+            "solver=astar heuristic={} tunnels={} corrals={} partial_expansion={} threads={threads}",
             args.heuristic.id(),
             !args.no_tunnels,
             !args.no_corrals,
+            args.partial_expansion,
         ),
     };
 
@@ -174,6 +180,7 @@ fn main() {
                     .with_heuristic(args.heuristic)
                     .with_tunnels(!args.no_tunnels)
                     .with_corrals(!args.no_corrals)
+                    .with_partial_expansion(args.partial_expansion)
                     .with_threads(threads),
             )
             .create(),

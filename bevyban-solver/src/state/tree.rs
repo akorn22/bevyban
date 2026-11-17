@@ -52,6 +52,15 @@ impl NodeId {
     fn index(self) -> usize {
         self.0.get() as usize - 1
     }
+
+    /// `node` as a number, 0 for the root. `from_raw` turns it back.
+    pub(crate) fn to_raw(node: Option<NodeId>) -> u32 {
+        node.map_or(0, |id| id.0.get())
+    }
+
+    pub(crate) fn from_raw(raw: u32) -> Option<NodeId> {
+        NonZeroU32::new(raw).map(Self)
+    }
 }
 
 /// Every state the search has reached, each linked to the push that reached

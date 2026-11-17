@@ -1,5 +1,5 @@
 use super::control::{Counters, SearchControl};
-use super::worker::{Child, Entry, RoundResult, WarmStarts, Worker};
+use super::worker::{ChunkOutput, Entry, WarmStarts, Worker};
 use super::{SearchOutcome, SokobanSolver, SolverResult};
 use crate::heuristic::{Heuristic, HeuristicKind};
 use crate::level::LevelData;
@@ -20,6 +20,7 @@ pub struct AStarConfig<'a> {
     pub(super) tunnels: bool,
     pub(super) corrals: bool,
     pub(super) threads: NonZeroUsize,
+    pub(super) partial_expansion: bool,
 }
 
 impl<'a> AStarConfig<'a> {
@@ -30,6 +31,7 @@ impl<'a> AStarConfig<'a> {
             tunnels: true,
             corrals: true,
             threads: std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN),
+            partial_expansion: false,
         }
     }
 
@@ -56,6 +58,14 @@ impl<'a> AStarConfig<'a> {
     /// by default. The result and the stats are the same for any number.
     pub fn with_threads(mut self, threads: NonZeroUsize) -> Self {
         self.threads = threads;
+        self
+    }
+
+    /// Whether to use Partial Expansion A*, which stores far fewer states
+    /// but expands some of them several times (see `Worker::expand_round`).
+    /// Off by default. It keeps the solution push-optimal.
+    pub fn with_partial_expansion(mut self, partial_expansion: bool) -> Self {
+        self.partial_expansion = partial_expansion;
         self
     }
 }
@@ -95,31 +105,57 @@ const CHUNK_SIZE: usize = 16;
 pub(crate) struct AStarSolver<H, const TUNNELS: bool, const CORRALS: bool> {
     /// One per thread; the first one runs on the calling thread.
     workers: Vec<Worker<H, TUNNELS, CORRALS>>,
+    partial_expansion: bool,
 }
 
 impl<H: Heuristic, const TUNNELS: bool, const CORRALS: bool> AStarSolver<H, TUNNELS, CORRALS> {
-    pub(crate) fn new(level: &StaticLevel, threads: NonZeroUsize) -> Self {
-        let data = Arc::new(LevelData::new(level));
+    pub(crate) fn new(config: &AStarConfig) -> Self {
+        let data = Arc::new(LevelData::new(config.level));
         Self {
-            workers: (0..threads.get())
+            workers: (0..config.threads.get())
                 .map(|_| Worker::new(Arc::clone(&data)))
                 .collect(),
+            partial_expansion: config.partial_expansion,
         }
     }
 }
 
-/// What a chunk of a round produced: its children, reused between rounds,
-/// and what expanding it did.
-#[derive(Default)]
-struct ChunkOutput {
-    children: Vec<Child>,
-    result: RoundResult,
+/// A queued node, with whether it was expanded before (see `Entry`), in one
+/// `u32` like the node alone: node numbers stay below 2^31.
+#[derive(Clone, Copy)]
+struct Queued(u32);
+
+impl Queued {
+    const AGAIN: u32 = 1 << 31;
+
+    fn new(node: Option<NodeId>, again: bool) -> Self {
+        let raw = NodeId::to_raw(node);
+        assert!(raw < Self::AGAIN, "fewer than 2^31 nodes");
+        Self(raw | if again { Self::AGAIN } else { 0 })
+    }
+
+    fn node(self) -> Option<NodeId> {
+        NodeId::from_raw(self.0 & !Self::AGAIN)
+    }
+
+    fn again(self) -> bool {
+        self.0 & Self::AGAIN != 0
+    }
 }
 
-/// The calling thread's connection to a helper thread: it sends the round's
-/// parity to start a round, and the helper answers when it's done.
+/// What a helper thread needs to know to start a round.
+#[derive(Clone, Copy)]
+struct Round {
+    /// Which half of `Shared::warm` the round writes.
+    parity: usize,
+    /// The round's `f` when it is a partial expansion, see `expand_round`.
+    partial: Option<u32>,
+}
+
+/// The calling thread's connection to a helper thread: it sends a `Round` to
+/// start a round, and the helper answers when it's done.
 struct Helper {
-    rounds: Sender<usize>,
+    rounds: Sender<Round>,
     done: Receiver<()>,
 }
 
@@ -145,16 +181,17 @@ struct Shared<S> {
 }
 
 impl<S: Default> Shared<S> {
-    /// Expands chunks of the round with parity `parity` until none are
-    /// left, as worker `index`. Threads that are faster just claim more.
+    /// Expands chunks of `round` until none are left, as worker `index`.
+    /// Threads that are faster just claim more.
     fn work<H, const TUNNELS: bool, const CORRALS: bool>(
         &self,
         worker: &mut Worker<H, TUNNELS, CORRALS>,
         index: usize,
-        parity: usize,
+        round: Round,
     ) where
         H: Heuristic<Snapshot = S>,
     {
+        let Round { parity, partial } = round;
         let tree = read(&self.tree);
         let batch = read(&self.batch);
         let last = (1 - parity) * self.workers;
@@ -178,10 +215,15 @@ impl<S: Default> Shared<S> {
 
             let range = start..(start + CHUNK_SIZE).min(batch.len());
             let mut output = lock(&self.chunks[chunk]);
-            let ChunkOutput { children, result } = &mut *output;
-            children.clear();
-            *result = worker.expand_round(&tree, &batch[range], &previous, &mut next, children);
-            if result.solved.is_some() {
+            worker.expand_round(
+                &tree,
+                &batch[range],
+                partial,
+                &previous,
+                &mut next,
+                &mut output,
+            );
+            if output.result.solved.is_some() {
                 self.solved_chunk.fetch_min(chunk, Ordering::Relaxed);
             }
         }
@@ -217,8 +259,8 @@ impl<H: Heuristic + Send, const TUNNELS: bool, const CORRALS: bool> SokobanSolve
             return control.finish(SearchOutcome::Unsolvable, counters.report(0, 0));
         };
         // Generated but unexpanded states, `None` for the initial one
-        let mut open = BucketQueue::<Option<NodeId>>::default();
-        open.push(h, 0, None);
+        let mut open = BucketQueue::<Queued>::default();
+        open.push(h, 0, Queued::new(None, false));
 
         let shared = Shared {
             tree: RwLock::new(tree),
@@ -242,8 +284,8 @@ impl<H: Heuristic + Send, const TUNNELS: bool, const CORRALS: bool> SokobanSolve
                 let shared = &shared;
                 scope.spawn(move || {
                     // Ends when the search drops the round sender.
-                    for parity in round_receiver {
-                        shared.work(worker, offset + 1, parity);
+                    for round in round_receiver {
+                        shared.work(worker, offset + 1, round);
                         if done_sender.send(()).is_err() {
                             break;
                         }
@@ -274,10 +316,15 @@ impl<H: Heuristic + Send, const TUNNELS: bool, const CORRALS: bool> SokobanSolve
                 let mut batch = write(&shared.batch);
                 batch.clear();
                 while batch.len() < round_size && open.peek_f() == Some(f) {
-                    let (g, node) = open.pop().expect("peek_f found an item");
+                    let (g, queued) = open.pop().expect("peek_f found an item");
+                    let node = queued.node();
                     // A cheaper path to this state was found after it was queued.
                     if tree.is_current(node) {
-                        batch.push((g, node));
+                        batch.push(Entry {
+                            g,
+                            node,
+                            again: queued.again(),
+                        });
                     }
                 }
                 let chunks = batch.len().div_ceil(CHUNK_SIZE);
@@ -287,13 +334,17 @@ impl<H: Heuristic + Send, const TUNNELS: bool, const CORRALS: bool> SokobanSolve
                 // Phase A: all threads expand chunks until none are left.
                 shared.next_chunk.store(0, Ordering::Relaxed);
                 shared.solved_chunk.store(usize::MAX, Ordering::Relaxed);
+                let round = Round {
+                    parity,
+                    partial: self.partial_expansion.then_some(f),
+                };
                 for helper in &links {
                     helper
                         .rounds
-                        .send(parity)
+                        .send(round)
                         .expect("helper threads run until the search ends");
                 }
-                shared.work(first, 0, parity);
+                shared.work(first, 0, round);
                 for helper in &links {
                     helper.done.recv().expect("a helper thread panicked");
                 }
@@ -313,7 +364,7 @@ impl<H: Heuristic + Send, const TUNNELS: bool, const CORRALS: bool> SokobanSolve
                     let index = chunk * CHUNK_SIZE
                         + outputs[chunk].result.solved.expect("this chunk solved it");
                     let tree = read(&shared.tree);
-                    let node = read(&shared.batch)[index].1;
+                    let node = read(&shared.batch)[index].node;
                     let mut state = init.clone();
                     tree.load(node, &mut state);
                     let solution =
@@ -332,8 +383,14 @@ impl<H: Heuristic + Send, const TUNNELS: bool, const CORRALS: bool> SokobanSolve
                     };
                     if let Some(h) = child.h {
                         let g = u32::from(child.g);
-                        open.push(g + h, g, Some(id));
+                        open.push(g + h, g, Queued::new(Some(id), false));
                     }
+                }
+                // A deferred node whose state is stored again with fewer
+                // pushes before it is popped is dropped then, like any other.
+                for deferred in outputs.iter().flat_map(|output| &output.deferred) {
+                    let queued = Queued::new(deferred.node, true);
+                    open.push(deferred.f, deferred.g, queued);
                 }
             }
 

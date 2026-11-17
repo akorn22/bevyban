@@ -15,13 +15,13 @@ fn big_level() -> (StaticLevel, MoveState) {
     levels[0].to_level()
 }
 
-fn configs(level: &StaticLevel) -> [SolverConfig<'_>; 2] {
+fn configs(level: &StaticLevel) -> [SolverConfig<'_>; 3] {
+    // we explicitly use the simple lower bound heuristic here as it needs way more expansions
+    let astar = || AStarConfig::new(level).with_heuristic(HeuristicKind::SimpleLowerBound);
     [
         SolverConfig::Bfs(BfsConfig::new(level)),
-        // we explicitly use the simple lower bound heuristic here as it needs way more expansions
-        SolverConfig::AStar(
-            AStarConfig::new(level).with_heuristic(HeuristicKind::SimpleLowerBound),
-        ),
+        SolverConfig::AStar(astar()),
+        SolverConfig::AStar(astar().with_partial_expansion(true)),
     ]
 }
 

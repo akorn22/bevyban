@@ -12,7 +12,9 @@ use web_time::Instant;
 /// Search counters that don't live in the visited set or the frontier.
 #[derive(Default)]
 pub(crate) struct Counters {
+    /// States expanded for the first time; the expansion limit counts these.
     pub(crate) expanded: usize,
+    pub(crate) reexpanded: usize,
     pub(crate) generated: usize,
     pub(crate) pruned_dead_square: usize,
     pub(crate) pruned_freeze: usize,
@@ -24,6 +26,7 @@ impl Counters {
     /// Adds the counts of `other`, e.g. a round of expansions, to these.
     pub(crate) fn add(&mut self, other: &Counters) {
         self.expanded += other.expanded;
+        self.reexpanded += other.reexpanded;
         self.generated += other.generated;
         self.pruned_dead_square += other.pruned_dead_square;
         self.pruned_freeze += other.pruned_freeze;
@@ -42,6 +45,7 @@ impl Counters {
     pub(crate) fn report(&self, visited: usize, frontier: usize) -> ProgressReport {
         ProgressReport {
             expanded: self.expanded,
+            reexpanded: self.reexpanded,
             generated: self.generated,
             visited,
             frontier,

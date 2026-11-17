@@ -48,12 +48,11 @@ impl SolverConfig<'_> {
 }
 
 fn astar<H: Heuristic + Send + 'static>(config: &AStarConfig) -> Box<dyn SokobanSolver> {
-    let (level, threads) = (config.level, config.threads);
     match (config.tunnels, config.corrals) {
-        (false, false) => Box::new(AStarSolver::<H, false, false>::new(level, threads)),
-        (false, true) => Box::new(AStarSolver::<H, false, true>::new(level, threads)),
-        (true, false) => Box::new(AStarSolver::<H, true, false>::new(level, threads)),
-        (true, true) => Box::new(AStarSolver::<H, true, true>::new(level, threads)),
+        (false, false) => Box::new(AStarSolver::<H, false, false>::new(config)),
+        (false, true) => Box::new(AStarSolver::<H, false, true>::new(config)),
+        (true, false) => Box::new(AStarSolver::<H, true, false>::new(config)),
+        (true, true) => Box::new(AStarSolver::<H, true, true>::new(config)),
     }
 }
 
