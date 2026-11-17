@@ -375,9 +375,14 @@ impl<H: Heuristic + Send, const TUNNELS: bool, const CORRALS: bool> SokobanSolve
 
                 // Phase B: store the new successors, in round order.
                 let mut tree = write(&shared.tree);
-                for child in outputs.iter().flat_map(|output| &output.children) {
+                let words = tree.key_words();
+                let children = outputs
+                    .iter()
+                    .flat_map(|output| output.children.iter().zip(output.keys.chunks_exact(words)));
+                for (child, key) in children {
                     let cheaper = |&best: &u16| child.g < best;
-                    let Some(id) = tree.insert(child.parent, &child.successor, child.g, cheaper)
+                    let Some(id) =
+                        tree.insert_packed(child.parent, &child.successor, key, child.g, cheaper)
                     else {
                         continue;
                     };

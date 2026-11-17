@@ -3,7 +3,7 @@ use crate::heuristic::{Heuristic, SuccessorHeuristic};
 use crate::level::LevelData;
 use crate::state::State;
 use crate::state::expand::{Expander, Successor};
-use crate::state::tree::{NodeId, SearchTree};
+use crate::state::tree::{NodeId, Scratch, SearchTree};
 use bevyban_core::{MoveState, Pos};
 use fixedbitset::FixedBitSet;
 use hashbrown::HashMap;
@@ -90,7 +90,7 @@ pub(crate) struct Worker<H, const TUNNELS: bool, const CORRALS: bool> {
     /// The successors of `state`.
     successors: Vec<Successor>,
     /// Scratch space to look successors up in the tree.
-    candidate: Vec<u64>,
+    scratch: Scratch,
 }
 
 /// What a chunk of a round produced: its children and deferred nodes, reused
@@ -98,6 +98,9 @@ pub(crate) struct Worker<H, const TUNNELS: bool, const CORRALS: bool> {
 #[derive(Default)]
 pub(crate) struct ChunkOutput {
     pub(crate) children: Vec<Child>,
+    /// The packed boxes of each child, `SearchTree::key_words` each, for
+    /// `SearchTree::insert_packed`.
+    pub(crate) keys: Vec<u64>,
     pub(crate) deferred: Vec<Deferred>,
     pub(crate) result: RoundResult,
 }
@@ -125,7 +128,7 @@ impl<H: Heuristic, const TUNNELS: bool, const CORRALS: bool> Worker<H, TUNNELS, 
             heuristic,
             state,
             successors: Vec::new(),
-            candidate: Vec::new(),
+            scratch: Scratch::default(),
         }
     }
 
@@ -172,16 +175,19 @@ impl<H: Heuristic, const TUNNELS: bool, const CORRALS: bool> Worker<H, TUNNELS, 
     ) {
         let ChunkOutput {
             children,
+            keys,
             deferred,
             result,
         } = output;
         children.clear();
+        keys.clear();
         deferred.clear();
         *result = RoundResult::default();
         let counters = &mut result.counters;
+        let mut lookup = tree.lookup(&mut self.scratch);
 
         for (index, &Entry { g, node, again }) in batch.iter().enumerate() {
-            tree.load(node, &mut self.state);
+            lookup.load(node, &mut self.state);
             if again {
                 counters.reexpanded += 1;
             } else {
@@ -210,8 +216,8 @@ impl<H: Heuristic, const TUNNELS: bool, const CORRALS: bool> Worker<H, TUNNELS, 
 
                 let child_g = g + u32::from(successor.pushes.get());
                 let child_g = u16::try_from(child_g).expect("fewer than u16::MAX pushes");
-                if tree
-                    .get(node, successor, &mut self.candidate)
+                if lookup
+                    .get(node, successor)
                     .is_some_and(|&best| best <= child_g)
                 {
                     continue;
@@ -228,6 +234,7 @@ impl<H: Heuristic, const TUNNELS: bool, const CORRALS: bool> Worker<H, TUNNELS, 
                         continue;
                     }
                 }
+                keys.extend_from_slice(lookup.key());
                 children.push(Child {
                     parent: node,
                     successor: *successor,
