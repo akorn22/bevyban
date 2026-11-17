@@ -12,6 +12,7 @@ use bevy::prelude::*;
 use bevy::tasks::futures::check_ready;
 use bevy::tasks::{AsyncComputeTaskPool, Task};
 use bevyban_core::MoveState;
+use bevyban_core::pathing::player_path;
 use bevyban_solver::limits::{SearchLimits, StopReason};
 use bevyban_solver::progress::{ProgressReport, ProgressReporter};
 use bevyban_solver::solver::astar::AStarConfig;
@@ -141,7 +142,7 @@ fn check_moves(
         return;
     }
     let state = history.current().to_move_state(&static_lvl);
-    if static_lvl.is_changed() || check_state.position.as_ref() != Some(&state) {
+    if static_lvl.is_changed() || needs_check(check_state.position.as_ref(), &state, &static_lvl) {
         check_state.cancel();
         let solved = static_lvl.all_on_goals(history.current().boxes.iter().copied());
         if solved {
@@ -158,8 +159,8 @@ fn check_moves(
                 started: Instant::now(),
             });
         }
-        check_state.position = Some(state);
     }
+    check_state.position = Some(state);
     let Some(running) = check_state.running.as_mut() else {
         return;
     };
@@ -169,6 +170,20 @@ fn check_moves(
             check_state.verdict = verdict;
         }
     }
+}
+
+/// Whether `position` needs a check of its own after `checked`, the position
+/// checked last. Walking without pushes changes neither the verdict nor the
+/// pushes left, so a position the player walked to from `checked` doesn't.
+fn needs_check(
+    checked: Option<&MoveState>,
+    position: &MoveState,
+    level: &bevyban_core::StaticLevel,
+) -> bool {
+    checked.is_none_or(|checked| {
+        checked.boxes != position.boxes
+            || player_path(level, &position.boxes, checked.player, position.player).is_none()
+    })
 }
 
 /// Leaving play, e.g. for a search or a replay, stops the check; it starts
@@ -230,14 +245,29 @@ fn verdict_text(verdict: Verdict) -> (String, Color) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Verdict, check};
-    use bevyban_core::parse_sok;
+    use super::{Verdict, check, needs_check};
+    use bevyban_core::{Direction, parse_sok};
     use std::sync::Arc;
     use std::sync::atomic::AtomicBool;
 
     fn verdict(xsb: &str) -> Option<Verdict> {
         let (level, start) = parse_sok(xsb).unwrap()[0].to_level();
         check(&level, &start, Arc::new(AtomicBool::new(false)))
+    }
+
+    #[test]
+    fn walking_needs_no_new_check() {
+        let (level, start) = parse_sok("######\n#@ $.#\n######\n").unwrap()[0].to_level();
+        assert!(needs_check(None, &start, &level));
+        assert!(!needs_check(Some(&start), &start, &level));
+
+        let mut walked = start.clone();
+        walked.move_player(Direction::Right, &level);
+        assert!(!needs_check(Some(&start), &walked, &level));
+
+        let mut pushed = walked.clone();
+        pushed.move_player(Direction::Right, &level);
+        assert!(needs_check(Some(&walked), &pushed, &level));
     }
 
     #[test]

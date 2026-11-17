@@ -16,8 +16,6 @@ use bevy::prelude::*;
 #[cfg(not(target_arch = "wasm32"))]
 use loader::discover_level_packs_in_dir;
 use spawn::spawn_from_ir;
-#[cfg(not(target_arch = "wasm32"))]
-use std::path::Path;
 
 pub struct LevelPlugin;
 
@@ -70,10 +68,11 @@ impl CurrentLevel {
 
 pub fn discover_level_packs(mut commands: Commands, asset_server: Res<AssetServer>) {
     #[cfg(not(target_arch = "wasm32"))]
-    let packs = discover_level_packs_in_dir(
-        Path::new("bevyban-game/assets/levels").to_path_buf(),
-        &asset_server,
-    );
+    let packs = {
+        // The folder the asset server loads from, wherever the game is started.
+        let assets = bevy::asset::io::file::FileAssetReader::get_base_path().join("assets");
+        discover_level_packs_in_dir(&assets, &asset_server)
+    };
     #[cfg(target_arch = "wasm32")]
     let packs = loader::web_level_packs(&asset_server);
 
@@ -92,10 +91,12 @@ pub fn discover_level_packs(mut commands: Commands, asset_server: Res<AssetServe
 /// Puts the level `LoadLevel` asks for on the board, once its pack has
 /// loaded, and makes it the `CurrentLevel`. A level the pack doesn't have
 /// leaves the board as it is.
+#[allow(clippy::too_many_arguments)]
 pub fn load_level(
     request: Res<LoadLevel>,
     packs: Res<LevelPacks>,
     pack_assets: Res<Assets<LevelPack>>,
+    asset_server: Res<AssetServer>,
     player_shape: Res<PlayerShape>,
     mut progress_text: Query<&mut Text, With<ProgressText>>,
     mut pick: ResMut<NextState<Pick>>,
@@ -107,8 +108,15 @@ pub fn load_level(
         commands.remove_resource::<LoadLevel>();
         return;
     };
-    // Still loading: try again next frame.
     let Some(pack) = pack_assets.get(&pack_info.handle) else {
+        if let bevy::asset::LoadState::Failed(error) = asset_server.load_state(&pack_info.handle) {
+            warn!("Can't load {}: {error}", pack_info.name);
+            if let Ok(mut text) = progress_text.single_mut() {
+                text.0 = format!("Can't load {}: {error}", pack_info.name);
+            }
+            commands.remove_resource::<LoadLevel>();
+        }
+        // Otherwise still loading: try again next frame.
         return;
     };
     commands.remove_resource::<LoadLevel>();

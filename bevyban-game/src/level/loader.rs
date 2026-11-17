@@ -15,7 +15,7 @@ use bevy::tasks::ConditionalSendFuture;
 use bevyban_core::{LevelParseError, Pack, decode_pack, parse_pack};
 use std::fmt;
 #[cfg(not(target_arch = "wasm32"))]
-use std::{fs, path::PathBuf};
+use std::{fs, path::Path};
 
 #[derive(Debug)]
 pub enum LevelLoadError {
@@ -101,12 +101,17 @@ pub fn pack_name(file_stem: &str) -> String {
     name.replace('_', " ")
 }
 
-/// Finds the packs in `dir` and starts loading all of them, so their level
-/// counts and notes are known before one is played.
+/// Finds the packs in the `levels` folder of `assets`, the asset server's
+/// folder, and starts loading all of them, so their level counts and notes
+/// are known before one is played.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn discover_level_packs_in_dir(dir: PathBuf, asset_server: &AssetServer) -> Vec<LevelPackInfo> {
-    let mut packs = fs::read_dir(dir)
-        .expect("Failed to read assets/levels")
+pub fn discover_level_packs_in_dir(
+    assets: &Path,
+    asset_server: &AssetServer,
+) -> Vec<LevelPackInfo> {
+    let dir = assets.join("levels");
+    let mut packs = fs::read_dir(&dir)
+        .unwrap_or_else(|error| panic!("Can't read {}: {error}", dir.display()))
         .filter_map(Result::ok)
         .filter_map(|entry| {
             let path = entry.path();
@@ -120,7 +125,7 @@ pub fn discover_level_packs_in_dir(dir: PathBuf, asset_server: &AssetServer) -> 
             let name = pack_name(path.file_stem().and_then(|name| name.to_str())?);
 
             let path = path
-                .strip_prefix("bevyban-game/assets")
+                .strip_prefix(assets)
                 .ok()?
                 .to_string_lossy()
                 .replace('\\', "/");

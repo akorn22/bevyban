@@ -7,6 +7,7 @@ pub trait ProgressReporter {
     fn report_progress(&mut self, stats: &ProgressReport) -> ControlFlow<()>;
 }
 
+#[derive(Clone)]
 pub struct ProgressReport {
     /// States expanded, each counted once.
     pub expanded: usize,

@@ -69,12 +69,8 @@ struct Args {
 }
 
 fn heuristic_parser() -> impl TypedValueParser<Value = HeuristicKind> {
-    PossibleValuesParser::new(HeuristicKind::ALL.map(HeuristicKind::id)).map(|id| {
-        HeuristicKind::ALL
-            .into_iter()
-            .find(|h| h.id() == id)
-            .expect("clap only accepts listed ids")
-    })
+    PossibleValuesParser::new(HeuristicKind::ALL.map(HeuristicKind::id))
+        .map(|id| HeuristicKind::from_id(&id).expect("clap only accepts listed ids"))
 }
 
 fn parse_seconds(value: &str) -> Result<Duration, String> {
@@ -145,6 +141,13 @@ fn main() {
         LevelSelection::Range(range) => range.into_iter().collect(),
         LevelSelection::All => (1..pack.len() + 1).collect(),
     };
+    if let Some(missing) = levels
+        .iter()
+        .find(|&&level| level == 0 || level > pack.len())
+    {
+        eprintln!("The pack has levels 1 to {}, not {missing}", pack.len());
+        std::process::exit(2);
+    }
 
     let limits = SearchLimits {
         max_expanded: args.max_expanded,

@@ -58,6 +58,11 @@ impl HeuristicKind {
         }
     }
 
+    /// The heuristic with this `id`, if any.
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|heuristic| heuristic.id() == id)
+    }
+
     /// Human-readable name, short enough for a status line.
     pub fn label(self) -> &'static str {
         match self {
@@ -195,8 +200,8 @@ impl SuccessorHeuristic for SimpleSuccessors<'_> {
 #[cfg(test)]
 mod tests {
     use super::{
-        ConflictMatching, FrozenConflictMatching, FrozenMatching, Heuristic, MinMatching,
-        SimpleLowerBound, SuccessorHeuristic,
+        ConflictMatching, FrozenConflictMatching, FrozenMatching, Heuristic, HeuristicKind,
+        MinMatching, SimpleLowerBound, SuccessorHeuristic,
     };
     use crate::level::LevelData;
     use crate::state::expand::Expander;
@@ -250,6 +255,14 @@ mod tests {
         }
 
         deadlocks
+    }
+
+    #[test]
+    fn heuristics_are_found_by_id() {
+        for heuristic in HeuristicKind::ALL {
+            assert_eq!(HeuristicKind::from_id(heuristic.id()), Some(heuristic));
+        }
+        assert_eq!(HeuristicKind::from_id("none"), None);
     }
 
     #[test]

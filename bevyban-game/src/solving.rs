@@ -11,7 +11,7 @@ use bevy::prelude::*;
 use bevy::tasks::futures::check_ready;
 use bevy::tasks::{AsyncComputeTaskPool, Task};
 use bevyban_core::MoveState;
-use bevyban_solver::limits::SearchLimits;
+use bevyban_solver::limits::{SearchLimits, StopReason};
 use bevyban_solver::progress::{ProgressReport, ProgressReporter};
 use bevyban_solver::solver::astar::AStarConfig;
 use bevyban_solver::solver::bfs::BfsConfig;
@@ -35,6 +35,11 @@ impl Plugin for SolvingPlugin {
             );
     }
 }
+
+/// States a search may expand before it gives up, so one left running on a
+/// hard level can't fill the memory. A* stores about one state of some 40
+/// bytes per expanded state, so it stops at around 12 GB.
+const MAX_EXPANDED: usize = 300_000_000;
 
 #[derive(Resource, Debug)]
 pub struct SolutionTask {
@@ -91,9 +96,7 @@ mod heuristic_id {
 
     pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<HeuristicKind, D::Error> {
         let id = String::deserialize(d)?;
-        HeuristicKind::ALL
-            .into_iter()
-            .find(|heuristic| heuristic.id() == id)
+        HeuristicKind::from_id(&id)
             .ok_or_else(|| D::Error::custom(format!("unknown heuristic {id:?}")))
     }
 }
@@ -171,8 +174,8 @@ pub fn start_solving(
     }
     .create();
     let mut reporter = ChannelReporter::new(sender, cancel.clone());
-    let task = thread_pool
-        .spawn(async move { solver.solve(&state, &SearchLimits::default(), &mut reporter) });
+    let limits = SearchLimits::default().with_max_expanded(MAX_EXPANDED);
+    let task = thread_pool.spawn(async move { solver.solve(&state, &limits, &mut reporter) });
     commands.insert_resource(SolutionTask {
         task,
         receiver,
@@ -205,6 +208,10 @@ pub fn check_for_solution(
             SearchOutcome::Unsolvable => {
                 mode.set(Mode::Playing);
                 "No solution exists".to_string()
+            }
+            SearchOutcome::Stopped(StopReason::ExpansionLimit) => {
+                mode.set(Mode::Playing);
+                format!("Solver gave up after {MAX_EXPANDED} states")
             }
             SearchOutcome::Stopped(reason) => {
                 mode.set(Mode::Playing);
@@ -249,17 +256,7 @@ impl ChannelReporter {
 
 impl ProgressReporter for ChannelReporter {
     fn report_progress(&mut self, stats: &ProgressReport) -> ControlFlow<()> {
-        let _ = self.sender.try_send(ProgressReport {
-            expanded: stats.expanded,
-            reexpanded: stats.reexpanded,
-            generated: stats.generated,
-            visited: stats.visited,
-            frontier: stats.frontier,
-            pruned_dead_square: stats.pruned_dead_square,
-            pruned_freeze: stats.pruned_freeze,
-            tunnel_pushes: stats.tunnel_pushes,
-            corral_states: stats.corral_states,
-        });
+        let _ = self.sender.try_send(stats.clone());
         if self.cancel.load(Ordering::Relaxed) {
             ControlFlow::Break(())
         } else {
