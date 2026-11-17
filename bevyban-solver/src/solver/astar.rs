@@ -31,7 +31,7 @@ impl<'a> AStarConfig<'a> {
             tunnels: true,
             corrals: true,
             threads: std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN),
-            partial_expansion: false,
+            partial_expansion: true,
         }
     }
 
@@ -63,7 +63,7 @@ impl<'a> AStarConfig<'a> {
 
     /// Whether to use Partial Expansion A*, which stores far fewer states
     /// but expands some of them several times (see `Worker::expand_round`).
-    /// Off by default. It keeps the solution push-optimal.
+    /// On by default. It keeps the solution push-optimal.
     pub fn with_partial_expansion(mut self, partial_expansion: bool) -> Self {
         self.partial_expansion = partial_expansion;
         self

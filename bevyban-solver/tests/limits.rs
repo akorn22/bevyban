@@ -21,7 +21,7 @@ fn configs(level: &StaticLevel) -> [SolverConfig<'_>; 3] {
     [
         SolverConfig::Bfs(BfsConfig::new(level)),
         SolverConfig::AStar(astar()),
-        SolverConfig::AStar(astar().with_partial_expansion(true)),
+        SolverConfig::AStar(astar().with_partial_expansion(false)),
     ]
 }
 

@@ -44,10 +44,11 @@ struct Args {
     #[arg(long)]
     no_corrals: bool,
 
-    /// Make the astar solver use Partial Expansion A*: far fewer stored
-    /// states, but states are expanded more than once
+    /// Make the astar solver store all successors of a state at once instead
+    /// of using Partial Expansion A*: no state is expanded twice, but far
+    /// more states are stored
     #[arg(long)]
-    partial_expansion: bool,
+    no_partial_expansion: bool,
 
     /// Threads for the astar solver; all cores by default
     #[arg(long, value_name = "N")]
@@ -163,7 +164,7 @@ fn main() {
             args.heuristic.id(),
             !args.no_tunnels,
             !args.no_corrals,
-            args.partial_expansion,
+            !args.no_partial_expansion,
         ),
     };
 
@@ -180,7 +181,7 @@ fn main() {
                     .with_heuristic(args.heuristic)
                     .with_tunnels(!args.no_tunnels)
                     .with_corrals(!args.no_corrals)
-                    .with_partial_expansion(args.partial_expansion)
+                    .with_partial_expansion(!args.no_partial_expansion)
                     .with_threads(threads),
             )
             .create(),
