@@ -62,6 +62,9 @@ pub(crate) struct ExpandCounts {
 /// corral's boxes (see `CorralFinder`). Both keep solutions push-optimal.
 ///
 /// Const parameters rather than fields, so unused branches are compiled out.
+/// Freeze pruning is a field instead (see `without_freeze`): it's on in every
+/// search except the ablation runs, so it isn't worth doubling the solver
+/// variants.
 pub(crate) struct Expander<const TUNNELS: bool = false, const CORRALS: bool = false> {
     /// Shared with the search tree, and later with other threads.
     data: Arc<LevelData>,
@@ -69,7 +72,8 @@ pub(crate) struct Expander<const TUNNELS: bool = false, const CORRALS: bool = fa
     /// Box cells of the state being expanded, so pushes can be applied to the
     /// state while iterating over them.
     box_cells: Vec<Pos>,
-    freeze: FreezeCheck,
+    /// `None` when pushes that freeze boxes off a goal aren't pruned.
+    freeze: Option<FreezeCheck>,
     corrals: CorralFinder,
 }
 
@@ -82,9 +86,16 @@ impl<const TUNNELS: bool, const CORRALS: bool> Expander<TUNNELS, CORRALS> {
             data,
             scratch,
             box_cells: Vec::new(),
-            freeze: FreezeCheck::default(),
+            freeze: Some(FreezeCheck::default()),
             corrals,
         }
+    }
+
+    /// Stops pruning pushes that freeze boxes off a goal. The search stays
+    /// complete and push-optimal, it just visits states that can't be solved.
+    pub(crate) fn without_freeze(mut self) -> Self {
+        self.freeze = None;
+        self
     }
 
     pub(crate) fn shared_data(&self) -> &Arc<LevelData> {
@@ -148,7 +159,7 @@ impl<const TUNNELS: bool, const CORRALS: bool> Expander<TUNNELS, CORRALS> {
                 let Some(to) = around.get(ring::slot(direction)) else {
                     continue;
                 };
-                match try_push(data, &mut self.freeze, state, box_pos, to) {
+                match try_push(data, self.freeze.as_mut(), state, box_pos, to) {
                     Ok(()) => {}
                     Err(Rejected::Blocked) => continue,
                     Err(Rejected::DeadSquare) => {
@@ -162,7 +173,7 @@ impl<const TUNNELS: bool, const CORRALS: bool> Expander<TUNNELS, CORRALS> {
                 }
 
                 let (to, pushes) = if TUNNELS {
-                    push_through_tunnel(data, &mut self.freeze, state, direction, box_pos, to)
+                    push_through_tunnel(data, self.freeze.as_mut(), state, direction, box_pos, to)
                 } else {
                     (to, NonZeroU8::MIN)
                 };
@@ -213,14 +224,15 @@ enum Rejected {
 
 /// Pushes the box on `from` to `to`, a non-wall neighbour, in `state`,
 /// unless another box is in the way, `to` is a dead square, or the push
-/// freezes boxes off a goal; then `state` is left as it was.
+/// freezes boxes off a goal (only checked with a `freeze`); then `state` is
+/// left as it was.
 ///
 /// The freeze check comes before the player region, the most expensive
 /// part of a push.
 #[inline(always)]
 fn try_push(
     data: &LevelData,
-    freeze: &mut FreezeCheck,
+    freeze: Option<&mut FreezeCheck>,
     state: &mut State,
     from: Pos,
     to: Pos,
@@ -233,7 +245,7 @@ fn try_push(
     }
 
     state.move_box(from, to, &data.zobrist);
-    if freeze.check_for_deadlock(data, state.boxes(), to) {
+    if freeze.is_some_and(|freeze| freeze.check_for_deadlock(data, state.boxes(), to)) {
         state.move_box(to, from, &data.zobrist);
         return Err(Rejected::Freeze);
     }
@@ -250,7 +262,7 @@ fn try_push(
 #[inline]
 fn push_through_tunnel(
     data: &LevelData,
-    freeze: &mut FreezeCheck,
+    mut freeze: Option<&mut FreezeCheck>,
     state: &mut State,
     direction: Direction,
     box_from: Pos,
@@ -267,7 +279,7 @@ fn push_through_tunnel(
         let Some(next) = data.ring.around(to).get(ahead) else {
             break;
         };
-        if try_push(data, freeze, state, to, next).is_err() {
+        if try_push(data, freeze.as_deref_mut(), state, to, next).is_err() {
             break;
         }
 

@@ -19,6 +19,7 @@ pub struct AStarConfig<'a> {
     pub(super) heuristic: HeuristicKind,
     pub(super) tunnels: bool,
     pub(super) corrals: bool,
+    pub(super) freeze: bool,
     pub(super) threads: NonZeroUsize,
     pub(super) partial_expansion: bool,
 }
@@ -30,6 +31,7 @@ impl<'a> AStarConfig<'a> {
             heuristic: HeuristicKind::default(),
             tunnels: true,
             corrals: true,
+            freeze: true,
             threads: std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN),
             partial_expansion: true,
         }
@@ -51,6 +53,13 @@ impl<'a> AStarConfig<'a> {
     /// boxes. On by default; it keeps the solution push-optimal.
     pub fn with_corrals(mut self, corrals: bool) -> Self {
         self.corrals = corrals;
+        self
+    }
+
+    /// Whether pushes that leave boxes frozen off a goal are pruned. On by
+    /// default; it keeps the solution push-optimal.
+    pub fn with_freeze(mut self, freeze: bool) -> Self {
+        self.freeze = freeze;
         self
     }
 
@@ -113,7 +122,7 @@ impl<H: Heuristic, const TUNNELS: bool, const CORRALS: bool> AStarSolver<H, TUNN
         let data = Arc::new(LevelData::new(config.level));
         Self {
             workers: (0..config.threads.get())
-                .map(|_| Worker::new(Arc::clone(&data)))
+                .map(|_| Worker::new(Arc::clone(&data), config.freeze))
                 .collect(),
             partial_expansion: config.partial_expansion,
         }

@@ -197,6 +197,42 @@ fn microban_partial_expansion_keeps_push_counts() {
     assert!(compared > 100, "only {compared} levels compared");
 }
 
+/// Freeze pruning only drops states that can't be solved, so it must not
+/// change the push count on any level; without it, nothing is pruned as frozen.
+#[test]
+#[ignore]
+fn microban_freeze_keeps_push_counts() {
+    let levels = parse_sok(
+        &std::fs::read_to_string("../bevyban-game/assets/levels/Microban_155.xsb").unwrap(),
+    )
+    .unwrap();
+    let limits = SearchLimits::default().with_max_expanded(1_000_000);
+
+    let mut compared = 0;
+    for (i, level) in levels.iter().enumerate() {
+        let (level, start) = level.to_level();
+        let pushes = |freeze| {
+            let config = AStarConfig::new(&level).with_freeze(freeze);
+            let result =
+                SolverConfig::AStar(config)
+                    .create()
+                    .solve(&start, &limits, &mut NoopReporter);
+            if !freeze {
+                assert_eq!(result.stats.pruned_freeze, 0, "level {}", i + 1);
+            }
+            let solution = result.solution()?;
+            let (_, pushes) = validate_solution(&level, &start, solution).expect("replays");
+            Some(pushes)
+        };
+
+        if let (Some(without), Some(with)) = (pushes(false), pushes(true)) {
+            assert_eq!(with, without, "level {}", i + 1);
+            compared += 1;
+        }
+    }
+    assert!(compared > 100, "only {compared} levels compared");
+}
+
 /// Threads split each round of A* into parts, but the search must not depend
 /// on how: any number of threads gives the same solution and stats.
 #[test]

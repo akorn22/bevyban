@@ -114,7 +114,8 @@ pub(crate) struct RoundResult {
 }
 
 impl<H: Heuristic, const TUNNELS: bool, const CORRALS: bool> Worker<H, TUNNELS, CORRALS> {
-    pub(crate) fn new(data: Arc<LevelData>) -> Self {
+    /// `freeze`: whether pushes that freeze boxes off a goal are pruned.
+    pub(crate) fn new(data: Arc<LevelData>, freeze: bool) -> Self {
         let heuristic = H::new(&data);
         // A placeholder until the first round loads a state.
         let state = State::new(
@@ -123,8 +124,13 @@ impl<H: Heuristic, const TUNNELS: bool, const CORRALS: bool> Worker<H, TUNNELS, 
             &data.zobrist,
         );
 
+        let expander = Expander::new(data);
         Self {
-            expander: Expander::new(data),
+            expander: if freeze {
+                expander
+            } else {
+                expander.without_freeze()
+            },
             heuristic,
             state,
             successors: Vec::new(),

@@ -44,6 +44,11 @@ struct Args {
     #[arg(long)]
     no_corrals: bool,
 
+    /// Make the astar solver keep pushes that leave boxes frozen off a goal,
+    /// though such states can never be solved
+    #[arg(long)]
+    no_freeze: bool,
+
     /// Make the astar solver store all successors of a state at once instead
     /// of using Partial Expansion A*: no state is expanded twice, but far
     /// more states are stored
@@ -159,14 +164,15 @@ fn main() {
         .unwrap_or_else(|| std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN));
 
     // logfmt pairs naming the solver, e.g.
-    // `solver=astar heuristic=simple tunnels=true corrals=true threads=8`.
+    // `solver=astar heuristic=simple tunnels=true corrals=true freeze=true ...`.
     let solver_pairs = match args.solver {
         Solver::Bfs => "solver=bfs".to_string(),
         Solver::AStar => format!(
-            "solver=astar heuristic={} tunnels={} corrals={} partial_expansion={} threads={threads}",
+            "solver=astar heuristic={} tunnels={} corrals={} freeze={} partial_expansion={} threads={threads}",
             args.heuristic.id(),
             !args.no_tunnels,
             !args.no_corrals,
+            !args.no_freeze,
             !args.no_partial_expansion,
         ),
     };
@@ -184,6 +190,7 @@ fn main() {
                     .with_heuristic(args.heuristic)
                     .with_tunnels(!args.no_tunnels)
                     .with_corrals(!args.no_corrals)
+                    .with_freeze(!args.no_freeze)
                     .with_partial_expansion(!args.no_partial_expansion)
                     .with_threads(threads),
             )
