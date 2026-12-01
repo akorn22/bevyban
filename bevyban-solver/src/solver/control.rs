@@ -15,6 +15,8 @@ pub(crate) struct Counters {
     /// States expanded for the first time; the expansion limit counts these.
     pub(crate) expanded: usize,
     pub(crate) reexpanded: usize,
+    /// Expanded states stored again because a cheaper path to them turned up.
+    pub(crate) reopened: usize,
     pub(crate) generated: usize,
     pub(crate) pruned_dead_square: usize,
     pub(crate) pruned_freeze: usize,
@@ -27,6 +29,7 @@ impl Counters {
     pub(crate) fn add(&mut self, other: &Counters) {
         self.expanded += other.expanded;
         self.reexpanded += other.reexpanded;
+        self.reopened += other.reopened;
         self.generated += other.generated;
         self.pruned_dead_square += other.pruned_dead_square;
         self.pruned_freeze += other.pruned_freeze;
@@ -46,6 +49,7 @@ impl Counters {
         ProgressReport {
             expanded: self.expanded,
             reexpanded: self.reexpanded,
+            reopened: self.reopened,
             generated: self.generated,
             visited,
             frontier,

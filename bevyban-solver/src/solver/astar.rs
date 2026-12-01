@@ -1,5 +1,5 @@
 use super::control::{Counters, SearchControl};
-use super::worker::{ChunkOutput, Entry, WarmStarts, Worker};
+use super::worker::{Best, ChunkOutput, Entry, WarmStarts, Worker};
 use super::{SearchOutcome, SokobanSolver, SolverResult};
 use crate::heuristic::{Heuristic, HeuristicKind};
 use crate::level::LevelData;
@@ -172,7 +172,7 @@ struct Helper {
 /// `batch`; phase B, on the calling thread, writes them while the helpers
 /// wait for the next round.
 struct Shared<S> {
-    tree: RwLock<SearchTree<u16>>,
+    tree: RwLock<SearchTree<Best>>,
     batch: RwLock<Vec<Entry>>,
     /// The next chunk of the batch to claim.
     next_chunk: AtomicUsize,
@@ -264,7 +264,7 @@ impl<H: Heuristic + Send, const TUNNELS: bool, const CORRALS: bool> SokobanSolve
         // Every state seen so far with the fewest pushes found to it, and the
         // pushes for reconstruction. A state can be generated through a worse
         // path first and improved before it is expanded.
-        let Some(tree) = SearchTree::new(Arc::clone(&data), &init, 0u16) else {
+        let Some(tree) = SearchTree::new(Arc::clone(&data), &init, Best::new(0)) else {
             return control.finish(SearchOutcome::Unsolvable, counters.report(0, 0));
         };
         // Generated but unexpanded states, `None` for the initial one
@@ -306,7 +306,9 @@ impl<H: Heuristic + Send, const TUNNELS: bool, const CORRALS: bool> SokobanSolve
             let mut parity = 0;
 
             loop {
-                let tree = read(&shared.tree);
+                // Written only to mark the round's nodes as expanded; the
+                // helpers wait for the round meanwhile.
+                let mut tree = write(&shared.tree);
                 if let Some(reason) = control.checkpoint(&counters, tree.len(), open.len()) {
                     let stats = counters.report(tree.len(), open.len());
                     return control.finish(SearchOutcome::Stopped(reason), stats);
@@ -329,6 +331,7 @@ impl<H: Heuristic + Send, const TUNNELS: bool, const CORRALS: bool> SokobanSolve
                     let node = queued.node();
                     // A cheaper path to this state was found after it was queued.
                     if tree.is_current(node) {
+                        tree.extra_mut(node).mark_expanded();
                         batch.push(Entry {
                             g,
                             node,
@@ -389,9 +392,16 @@ impl<H: Heuristic + Send, const TUNNELS: bool, const CORRALS: bool> SokobanSolve
                     .iter()
                     .flat_map(|output| output.children.iter().zip(output.keys.chunks_exact(words)));
                 for (child, key) in children {
-                    let cheaper = |&best: &u16| child.g < best;
+                    // A cheaper path to an expanded state re-opens it, which
+                    // only happens with an inconsistent estimate.
+                    let cheaper = |best: &Best| {
+                        let cheaper = child.g < best.g();
+                        counters.reopened += usize::from(cheaper && best.expanded());
+                        cheaper
+                    };
+                    let best = Best::new(child.g);
                     let Some(id) =
-                        tree.insert_packed(child.parent, &child.successor, key, child.g, cheaper)
+                        tree.insert_packed(child.parent, &child.successor, key, best, cheaper)
                     else {
                         continue;
                     };

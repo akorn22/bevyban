@@ -9,6 +9,33 @@ use fixedbitset::FixedBitSet;
 use hashbrown::HashMap;
 use std::sync::Arc;
 
+/// What the search tree stores per A* node: the fewest pushes found to its
+/// state, and whether the node was expanded. One `u16` like the pushes alone,
+/// with the flag in the top bit, so it costs no memory per state.
+#[derive(Clone, Copy)]
+pub(crate) struct Best(u16);
+
+impl Best {
+    const EXPANDED: u16 = 1 << 15;
+
+    pub(crate) fn new(g: u16) -> Self {
+        assert!(g < Self::EXPANDED, "fewer than 2^15 pushes");
+        Self(g)
+    }
+
+    pub(crate) fn g(self) -> u16 {
+        self.0 & !Self::EXPANDED
+    }
+
+    pub(crate) fn expanded(self) -> bool {
+        self.0 & Self::EXPANDED != 0
+    }
+
+    pub(crate) fn mark_expanded(&mut self) {
+        self.0 |= Self::EXPANDED;
+    }
+}
+
 /// A node of a round.
 #[derive(Clone, Copy)]
 pub(crate) struct Entry {
@@ -172,7 +199,7 @@ impl<H: Heuristic, const TUNNELS: bool, const CORRALS: bool> Worker<H, TUNNELS, 
     /// Stops at the first solved state.
     pub(crate) fn expand_round(
         &mut self,
-        tree: &SearchTree<u16>,
+        tree: &SearchTree<Best>,
         batch: &[Entry],
         partial: Option<u32>,
         previous: &[&WarmStarts<H::Snapshot>],
@@ -224,7 +251,7 @@ impl<H: Heuristic, const TUNNELS: bool, const CORRALS: bool> Worker<H, TUNNELS, 
                 let child_g = u16::try_from(child_g).expect("fewer than u16::MAX pushes");
                 if lookup
                     .get(node, successor)
-                    .is_some_and(|&best| best <= child_g)
+                    .is_some_and(|best| best.g() <= child_g)
                 {
                     continue;
                 }

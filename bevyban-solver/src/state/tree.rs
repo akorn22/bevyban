@@ -251,6 +251,11 @@ impl<T> SearchTree<T> {
         }
     }
 
+    /// The `T` stored with `node`.
+    pub(crate) fn extra_mut(&mut self, node: Option<NodeId>) -> &mut T {
+        &mut self.extra[slot_of(node)]
+    }
+
     /// Whether `node` is still the current node of its state, i.e. no cheaper
     /// path to the state was stored after it.
     pub(crate) fn is_current(&self, node: Option<NodeId>) -> bool {

@@ -233,6 +233,47 @@ fn microban_freeze_keeps_push_counts() {
     assert!(compared > 100, "only {compared} levels compared");
 }
 
+/// Only an inconsistent heuristic finds a cheaper path to an expanded state:
+/// the consistent ones never re-open one on Microban, while the default one
+/// does on Grigr2001 level 65, where a freeze drops its estimate by 3.
+#[test]
+#[ignore]
+fn only_the_inconsistent_heuristic_reopens_states() {
+    let microban = parse_sok(
+        &std::fs::read_to_string("../bevyban-game/assets/levels/Microban_155.xsb").unwrap(),
+    )
+    .unwrap();
+    let limits = SearchLimits::default().with_max_expanded(1_000_000);
+    let reopened = |level: &bevyban_core::LevelIR, heuristic| {
+        let (level, start) = level.to_level();
+        let config = AStarConfig::new(&level).with_heuristic(heuristic);
+        let result = SolverConfig::AStar(config)
+            .create()
+            .solve(&start, &limits, &mut NoopReporter);
+        result.stats.reopened
+    };
+
+    for heuristic in HeuristicKind::ALL {
+        if heuristic == HeuristicKind::MatchingFrozenLinearConflicts {
+            continue;
+        }
+        for (i, level) in microban.iter().enumerate() {
+            assert_eq!(
+                reopened(level, heuristic),
+                0,
+                "{heuristic:?}, level {}",
+                i + 1
+            );
+        }
+    }
+
+    let grigr = parse_sok(
+        &std::fs::read_to_string("../bevyban-game/assets/levels/Grigr2001_100.xsb").unwrap(),
+    )
+    .unwrap();
+    assert!(reopened(&grigr[64], HeuristicKind::MatchingFrozenLinearConflicts) > 0);
+}
+
 /// Threads split each round of A* into parts, but the search must not depend
 /// on how: any number of threads gives the same solution and stats.
 #[test]

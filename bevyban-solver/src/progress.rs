@@ -14,6 +14,9 @@ pub struct ProgressReport {
     /// Further expansions of states already expanded, by Partial Expansion
     /// A*, which stores a state's successors a few at a time.
     pub reexpanded: usize,
+    /// Expanded states that A* stored and queued again because it found a
+    /// cheaper path to them, which only an inconsistent heuristic causes.
+    pub reopened: usize,
     pub generated: usize,
     pub visited: usize,
     pub frontier: usize,
@@ -43,10 +46,11 @@ impl fmt::Display for ProgressReport {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "generated={} expanded={} reexpanded={} visited={} frontier={} pruned_dead={} pruned_freeze={} tunnel_pushes={} corral_states={}",
+            "generated={} expanded={} reexpanded={} reopened={} visited={} frontier={} pruned_dead={} pruned_freeze={} tunnel_pushes={} corral_states={}",
             self.generated,
             self.expanded,
             self.reexpanded,
+            self.reopened,
             self.visited,
             self.frontier,
             self.pruned_dead_square,
