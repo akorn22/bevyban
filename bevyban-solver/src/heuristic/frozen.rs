@@ -16,9 +16,12 @@ const MAX_CACHED_ENTRIES: usize = 16 << 20;
 /// to go around it and to the other goals. Distances with frozen boxes as
 /// walls are thus still lower bounds, and never smaller than without them.
 ///
-/// The frozen boxes only change when a pushed box ends up frozen on a goal:
-/// a box can only be frozen by walls, dead squares and boxes that are frozen
-/// too, so a push of any other box can't free one or freeze one.
+/// The frozen boxes only change when a box is pushed onto a goal: a box can
+/// only be frozen by walls, dead squares and boxes that are frozen too, so a
+/// push of any other box can't free one or freeze one. The pushed box need
+/// not count as frozen on its goal itself: if it is frozen together with a
+/// box off a goal, which only happens without freeze pruning, it can still
+/// freeze its neighbours on goals.
 /// see: http://sokobano.de/wiki/index.php?title=Solver#Frozen_Boxes
 pub(crate) struct FrozenGoals {
     data: Arc<LevelData>,
@@ -66,15 +69,15 @@ impl GoalDistances for FrozenGoals {
             parent_frozen,
             ..
         } = self;
-        let froze =
-            data.level.goals.contains(to.0) && freeze.is_frozen_on_goal(data, parent_boxes, to);
-        if froze {
+        let mut froze = false;
+        if data.level.goals.contains(to.0) {
             // Only boxes that weren't frozen yet need checking.
             key.clone_from(parent_frozen);
             key.grow(data.size());
             for cell in parent_boxes.intersection(&data.level.goals) {
                 if !key.contains(cell) && freeze.is_frozen_on_goal(data, parent_boxes, Pos(cell)) {
                     key.insert(cell);
+                    froze = true;
                 }
             }
         }
@@ -114,13 +117,6 @@ impl FrozenGoals {
         }
     }
 
-    /// Whether the box of `boxes` on `cell` is frozen on a goal.
-    #[cfg(test)]
-    pub(crate) fn is_frozen(&mut self, boxes: &FixedBitSet, cell: Pos) -> bool {
-        self.data.level.goals.contains(cell.0)
-            && self.freeze.is_frozen_on_goal(&self.data, boxes, cell)
-    }
-
     /// The table with the boxes on `frozen` as walls, computed on first use.
     pub(crate) fn table(&mut self, frozen: &FixedBitSet) -> Arc<GoalTable> {
         // Keys have one bit per cell, but an empty default set may have none.
@@ -148,7 +144,7 @@ impl FrozenGoals {
 mod tests {
     use super::FrozenGoals;
     use crate::deadlock::dead_squares::UNREACHABLE;
-    use crate::heuristic::matching::GoalTable;
+    use crate::heuristic::matching::{GoalDistances, GoalTable};
     use crate::heuristic::{FrozenMatching, Heuristic, MinMatching};
     use crate::level::LevelData;
     use crate::state::State;
@@ -307,16 +303,23 @@ mod tests {
         }
     }
 
-    /// The frozen boxes of a successor are the parent's, unless the pushed
-    /// box ends up frozen, which is what lets a search carry them over.
+    /// A successor's frozen boxes, as `successor_key` derives them from the
+    /// parent's, include every box `find` finds frozen, with and without
+    /// freeze pruning, so an expanded state's table never has more walls
+    /// than the one its estimate came from.
     #[test]
-    fn frozen_boxes_only_change_when_the_pushed_box_freezes() {
+    fn successor_keys_cover_the_frozen_boxes() {
+        assert_successor_keys_cover(Expander::<true>::new);
+        assert_successor_keys_cover(|data| Expander::<true>::new(data).without_freeze());
+    }
+
+    fn assert_successor_keys_cover(new_expander: impl Fn(Arc<LevelData>) -> Expander<true>) {
         let mut changes = 0;
 
         for file in ["Microban_155.xsb", "XSokoban_90.xsb"] {
             for level in pack(file) {
                 let (level, start) = level.to_level();
-                let mut expander = Expander::<true>::new(Arc::new(LevelData::new(&level)));
+                let mut expander = new_expander(Arc::new(LevelData::new(&level)));
                 let data = Arc::clone(expander.shared_data());
                 let mut goals = FrozenGoals::new(Arc::clone(&data));
                 let (mut parent_frozen, mut child_frozen) =
@@ -331,6 +334,7 @@ mod tests {
                         break;
                     };
                     goals.find(parent.boxes(), &mut parent_frozen);
+                    goals.set_parent(parent.boxes(), &parent_frozen);
 
                     let mut successors = Vec::new();
                     expander.expand(&mut parent, &mut successors);
@@ -339,11 +343,14 @@ mod tests {
                         successor.apply(&mut child, &data.zobrist);
                         goals.find(child.boxes(), &mut child_frozen);
 
-                        if goals.is_frozen(child.boxes(), successor.box_to) {
-                            assert!(parent_frozen.is_subset(&child_frozen));
+                        // A box frozen off a goal can keep `find` from counting
+                        // its neighbours as frozen, but they still never move.
+                        let mut key = FixedBitSet::new();
+                        if goals.successor_key(successor.box_from, successor.box_to, &mut key) {
+                            assert!(child_frozen.is_subset(&key));
                             changes += 1;
                         } else {
-                            assert_eq!(child_frozen, parent_frozen);
+                            assert!(child_frozen.is_subset(&parent_frozen));
                         }
                         if seen.insert(child.zobrist.0) {
                             queue.push_back(child);
